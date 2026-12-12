@@ -69,6 +69,31 @@ class OverlayService : Service() {
    if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else engine?.start()
   }
   details.addView(command); details.addView(interval)
+  val presets=Spinner(this)
+  fun loadPresets():List<String>{
+   val raw=prefs.getString("presets","[]") ?: "[]"
+   return try{val a=org.json.JSONArray(raw);(0 until a.length()).map{a.getString(it)}}catch(e:org.json.JSONException){emptyList()}
+  }
+  fun refreshPresets(){presets.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("Выберите команду")+loadPresets());presets.setSelection(0)}
+  refreshPresets()
+  details.addView(presets)
+  val presetBar=LinearLayout(this)
+  presetBar.addView(Button(this).apply{text="Сохранить";setOnClickListener{
+   val value=command.text.toString().trim()
+   if(value.isNotEmpty()&&value.length<=16000){
+    val items=(listOf(value)+loadPresets().filter{it!=value}).take(20)
+    prefs.edit().putString("presets",org.json.JSONArray(items).toString()).apply();refreshPresets()
+   }
+  }})
+  presetBar.addView(Button(this).apply{text="Применить";setOnClickListener{
+   loadPresets().getOrNull(presets.selectedItemPosition-1)?.let{command.setText(it)}
+  }})
+  presetBar.addView(Button(this).apply{text="Удалить";setOnClickListener{
+   val index=presets.selectedItemPosition-1
+   val items=loadPresets().filterIndexed{i,_->i!=index}
+   prefs.edit().putString("presets",org.json.JSONArray(items).toString()).apply();refreshPresets()
+  }})
+  details.addView(presetBar)
   val limit=EditText(this).apply { inputType=2; setText(prefs.getInt("maxIterations",100).toString()); hint="Максимум итераций" }
   details.addView(TextView(this).apply{text="Максимум итераций (1–1000)"});details.addView(limit)
   limit.addTextChangedListener(object:android.text.TextWatcher {
