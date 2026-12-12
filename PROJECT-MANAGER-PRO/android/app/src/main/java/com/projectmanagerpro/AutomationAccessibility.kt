@@ -98,7 +98,7 @@ class AutomationAccessibility : AccessibilityService() {
    staged!=null && field?.value==staged->ChatState(true,"Ожидание кнопки отправки")
    field?.empty(sends==1 && disabled)!=true->ChatState(false,"Возможный черновик · ${field?.diagnostic()} · отправка: $sends, отключена: $disabled")
    sends==0 && !knownComposer->ChatState(false,"Кнопка отправки не подтверждена")
-   else->ChatState(true,"Элементы обнаружены")
+   else->ChatState(true,"Поле готово · "+field.diagnostic())
   }
  }
  private val gate=ResponseGate()

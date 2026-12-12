@@ -8,11 +8,19 @@ fun knownHint(value:String?)=value?.lowercase()?.trimEnd('.','…') in hints
 
 data class Composer(val value:String,val hint:String?,val showingHint:Boolean,
  val chrome:Boolean,val selectionStart:Int,val selectionEnd:Int) {
+ // contenteditable may expose a single line break or zero-width filler.
+ private fun filler()=value.singleOrNull() in setOf('\n','\r','\u200B','\uFEFF','\u00A0','\u2028','\u2029')
+ private fun kind()=when {
+  filler()->"служебный U+"+value.single().code.toString(16).uppercase().padStart(4,'0')
+  value==" "->"обычный пробел"
+  else->"символов "+value.length
+ }
  fun empty(disabledSend:Boolean):Boolean {
   if(value.isEmpty() || showingHint)return true
   // Chromium may expose placeholder text as the value. Never rely on wording alone.
   if(!chrome || !disabledSend || selectionStart>0 || selectionEnd>0)return false
+  if(filler())return selectionStart==0 && selectionEnd==0
   return knownHint(value) && (hint.isNullOrEmpty() || hint==value)
  }
- fun diagnostic()="символов ${value.length}, подсказка ${showingHint || knownHint(hint) || knownHint(value)}, курсор $selectionStart/$selectionEnd"
+ fun diagnostic()="${kind()}, подсказка ${showingHint || knownHint(hint) || knownHint(value)}, курсор $selectionStart/$selectionEnd"
 }
