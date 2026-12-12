@@ -25,6 +25,14 @@ class PanelWindow : Form {
  var refresh=new Button{Text="Обновить список",AutoSize=true};refresh.Click+=(_,_)=>RefreshTargets();details.Controls.Add(refresh);
  RefreshTargets();
  details.Controls.Add(new Label { Text="Команда" });var command=new TextBox { Text=profile.Command, Width=205 };details.Controls.Add(command);
+ var favorites=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=205};details.Controls.Add(favorites);
+ void RefreshFavorites(){try{favorites.DataSource=FavoritesStore.Load();favorites.SelectedIndex=-1;}catch(Exception){Text="Не удалось загрузить избранное";}}
+ void ChangeFavorites(bool remove){try{var items=FavoritesStore.Load();if(remove){if(favorites.SelectedItem is string selected)FavoritesStore.Save(items.Where(x=>x!=selected));}else FavoritesStore.Save(new[]{command.Text.Trim()}.Concat(items));RefreshFavorites();}catch(Exception){MessageBox.Show("Не удалось сохранить избранное");}}
+ var favoriteBar=new FlowLayoutPanel{AutoSize=true};
+ var addFavorite=new Button{Text="Сохранить"};addFavorite.Click+=(_,_)=>ChangeFavorites(false);
+ var useFavorite=new Button{Text="Применить"};useFavorite.Click+=(_,_)=>{if(favorites.SelectedItem is string selected)command.Text=selected;};
+ var deleteFavorite=new Button{Text="Удалить"};deleteFavorite.Click+=(_,_)=>ChangeFavorites(true);
+ favoriteBar.Controls.AddRange(new Control[]{addFavorite,useFavorite,deleteFavorite});details.Controls.Add(favoriteBar);RefreshFavorites();
  details.Controls.Add(new Label { Text="Интервал, сек." });var interval=new NumericUpDown { Minimum=1,Maximum=3600,Value=profile.IntervalSeconds };details.Controls.Add(interval);
  var limit=new NumericUpDown { Minimum=1,Maximum=1000,Value=profile.MaxIterations };details.Controls.Add(new Label{Text="Лимит итераций"});details.Controls.Add(limit);
  var opacity=new TrackBar { Minimum=20,Maximum=100,Value=profile.Opacity,Width=205 };opacity.ValueChanged+=(_,_)=>Opacity=opacity.Value/100.0;
