@@ -15,6 +15,9 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      APK_VERSION_CODE: ${{ github.run_number }}
+      APK_VERSION_NAME: 0.1.${{ github.run_number }}
     defaults:
       run:
         working-directory: PROJECT-MANAGER-PRO/android
