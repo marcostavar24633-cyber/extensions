@@ -35,7 +35,40 @@ class OverlayService : Service() {
   val details = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; visibility=View.GONE }
   val command=EditText(this).apply { setText(prefs.getString("command","Продолжай разработку")); hint="Команда" }
   val interval=EditText(this).apply { inputType=2; setText(prefs.getInt("interval",10).toString()); hint="Интервал, сек." }
+  val targets = listOf("ChatGPT", "Chrome", "Другой браузер")
+  val target = Spinner(this).apply {
+   adapter = ArrayAdapter(this@OverlayService, android.R.layout.simple_spinner_dropdown_item, targets)
+   setSelection(prefs.getInt("target",0).coerceIn(0,targets.lastIndex))
+   onItemSelectedListener = object: AdapterView.OnItemSelectedListener {
+    override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){prefs.edit().putInt("target",position).apply()}
+    override fun onNothingSelected(parent:AdapterView<*>?) {}
+   }
+  }
+  details.addView(TextView(this).apply { text="Целевое приложение (профиль)" })
+  details.addView(target)
   details.addView(command); details.addView(interval)
+  val watcher=object:android.text.TextWatcher {
+   override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+   override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){
+    prefs.edit().putString("command",command.text.toString()).apply()
+    interval.text.toString().toIntOrNull()?.takeIf{it in 1..3600}?.let{prefs.edit().putInt("interval",it).apply()}
+   }
+   override fun afterTextChanged(s:android.text.Editable?){}
+  }
+  command.addTextChangedListener(watcher); interval.addTextChangedListener(watcher)
+  val size=SeekBar(this).apply {max=60;progress=prefs.getInt("size",100).coerceIn(70,130)-70}
+  fun applySize(percent:Int){
+   status.textSize=14f*percent/100f
+   expand.textSize=14f*percent/100f
+   handle.textSize=24f*percent/100f
+  }
+  applySize(size.progress+70)
+  details.addView(TextView(this).apply{text="Размер элементов"});details.addView(size)
+  size.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+   override fun onProgressChanged(s:SeekBar?,p:Int,u:Boolean){applySize(p+70);prefs.edit().putInt("size",p+70).apply()}
+   override fun onStartTrackingTouch(s:SeekBar?){}
+   override fun onStopTrackingTouch(s:SeekBar?){}
+  })
   val opacity=SeekBar(this).apply { max=80; progress=prefs.getInt("opacity",100)-20 }
   root.alpha=(opacity.progress+20)/100f
   details.addView(TextView(this).apply { text="Прозрачность" }); details.addView(opacity)
