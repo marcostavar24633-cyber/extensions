@@ -83,6 +83,14 @@ class OverlayService : Service() {
   var completed=0
   var sessionLimit=prefs.getInt("maxIterations",100)
   var editing=false
+  var restorePanel=false
+  var manualNotice=false
+  val manualSend=Switch(this).apply{
+   text="Отправлять стрелкой вручную"
+   isChecked=prefs.getBoolean("manualSend",false)
+   setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("manualSend",checked).apply()}
+  }
+  details.addView(manualSend)
   engine=SessionEngine(object:SessionEngine.Adapter {
    override fun editing()=editing
    override fun progress()=AutomationAccessibility.instance?.progress
@@ -98,15 +106,34 @@ class OverlayService : Service() {
    override fun completedResponse():String?=AutomationAccessibility.instance?.completedResponse(prefs.getBoolean("strict",false))
    override fun attempt(command:String):SessionEngine.Result {
     if(AutomationAccessibility.instance?.bound==null)return SessionEngine.Result.BLOCKED
-    return AutomationAccessibility.instance?.attempt(command) ?: SessionEngine.Result.BLOCKED
+    val service=AutomationAccessibility.instance ?: return SessionEngine.Result.BLOCKED
+    if(service.preparingSend && scroll.visibility==View.VISIBLE){
+     restorePanel=true
+     expand.performClick()
+     return SessionEngine.Result.WAIT
+    }
+    val result=service.attempt(command,manualSend.isChecked)
+    if(service.awaitingDelivery && manualSend.isChecked && !manualNotice){
+     manualNotice=true
+     Toast.makeText(this@OverlayService,"Нажмите стрелку отправки в чате",Toast.LENGTH_LONG).show()
+    }
+    return result
    }
   }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),sessionLimit,prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false)) }, { state ->
    running=state.running;completed=state.completed
    target.isEnabled=!running
+   manualSend.isEnabled=!running
+   val service=AutomationAccessibility.instance
+   if(!running || (service?.preparingSend!=true && service?.awaitingDelivery!=true)){
+    manualNotice=false
+    if(restorePanel && root.isAttachedToWindow && scroll.visibility!=View.VISIBLE)expand.performClick()
+    restorePanel=false
+   }
    if(!running)AutomationAccessibility.instance?.resetPending()
    status.text=if(running) "СТОП" else "ПУСК"
    status.background=surface(if(running) 0xff15803d.toInt() else 0xffb91c1c.toInt(),14)
    summary.text="Отправлено: "+state.completed+" "+state.reason+if(state.remainingSeconds>0) " · "+state.remainingSeconds+" с" else ""
+   if(!running && root.isAttachedToWindow)diagnostic.text=runCatching{service?.report()}.getOrNull() ?: "Служба отключена"
    if(!running && state.reason.isNotBlank())Toast.makeText(this,state.reason,Toast.LENGTH_SHORT).show()
   })
   status.setOnClickListener {

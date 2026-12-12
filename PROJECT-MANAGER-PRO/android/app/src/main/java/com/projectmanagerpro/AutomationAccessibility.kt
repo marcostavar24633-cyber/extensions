@@ -123,6 +123,9 @@ class AutomationAccessibility : AccessibilityService() {
   val state=inspectChat()
   return gate.observe(if(state.ready)answer() else null,!state.ready,android.os.SystemClock.elapsedRealtime(),strict)
  }
+ val preparingSend get()=staged!=null
+ val awaitingDelivery get()=pendingWindow!=null
+ private var manual=false
  private var preparedButton:Node?=null
  private var releasedFocus=false
  private var pendingWindow:Int?=null
@@ -137,15 +140,20 @@ class AutomationAccessibility : AccessibilityService() {
   progress=reason
   return SessionEngine.Result.UNCERTAIN
  }
- fun resetPending(){preparedButton=null;releasedFocus=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
- fun attempt(command:String):SessionEngine.Result {
+ fun resetPending(){manual=false;preparedButton=null;releasedFocus=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
+ fun attempt(command:String,manualSend:Boolean=false):SessionEngine.Result {
   progress=null
   pendingWindow?.let { window ->
    val current=targetRoot() ?: return SessionEngine.Result.UNCERTAIN
    if(current.windowId!=window || !trusted(current)){resetPending();return SessionEngine.Result.UNCERTAIN}
    val snapshot=inspectChat()
    if(!snapshot.ready && !snapshot.generating && !snapshot.transientFocus)return fail(snapshot.reason)
-   progress=when(receipt(age(),snapshot.commandPresent,snapshot.generating)){
+   if(manual && !snapshot.generating){
+    if(age()>=60000L)return fail("Ручная отправка не подтверждена за минуту")
+    progress=if(snapshot.commandPresent)"Нажмите стрелку отправки в чате" else "Ждём ответ после ручной отправки"
+    return SessionEngine.Result.WAIT
+   }
+   progress=when(receipt(if(manual)0L else age(),snapshot.commandPresent,snapshot.generating)){
     Receipt.CONFIRMED->{resetPending();return SessionEngine.Result.CONFIRMED}
     Receipt.TIMEOUT_TEXT->return fail("После нажатия текст остался в поле. Проверьте историю. Повтор отменён")
     Receipt.TIMEOUT_RESPONSE->return fail("Ответ не подтверждён за 20 с. Проверьте историю. Повтор отменён")
@@ -182,6 +190,7 @@ class AutomationAccessibility : AccessibilityService() {
    val args=android.os.Bundle().apply{putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,command)}
    if(!editor.performAction(Node.ACTION_SET_TEXT,args))return SessionEngine.Result.UNCERTAIN
    progress="Текст введён · ждём кнопку"
+   manual=manualSend
    staged=command;stagedEditor=editor;pendingSince=android.os.SystemClock.elapsedRealtime()
    return SessionEngine.Result.WAIT
   }
@@ -189,6 +198,14 @@ class AutomationAccessibility : AccessibilityService() {
   if(command!=expected)return fail("Команда изменена до отправки")
   if(editor!=stagedEditor && !editor.composerHint())return fail("После ввода изменилось поле чата")
   if(!editor.snapshot().matchesInput(expected))return fail("Текст изменился до отправки")
+  if(manual){
+   clickedText=expected
+   staged=null;stagedEditor=null
+   pendingWindow=root.windowId
+   pendingSince=android.os.SystemClock.elapsedRealtime()
+   progress="Нажмите стрелку отправки в чате"
+   return SessionEngine.Result.WAIT
+  }
   val controls=current.filter{it.sendControl()}
   val send=controls.singleOrNull()
   val elapsed=age()
