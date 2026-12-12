@@ -37,6 +37,22 @@ class PanelWindow : Form {
  command.TextChanged+=(_,_)=>Schedule();interval.ValueChanged+=(_,_)=>Schedule();limit.ValueChanged+=(_,_)=>Schedule();opacity.ValueChanged+=(_,_)=>Schedule();
  FormClosing+=(_,_)=>{saveTimer.Stop();Save();saveTimer.Dispose();};
  expand.Click+=(_,_)=>{details.Visible=!details.Visible;expand.Text=details.Visible?"▲":"▼";};
- toggle.Click+=(_,_)=>MessageBox.Show("Исполнительный модуль пока не подключён.");
+ var engine=new SessionEngine();
+ CancellationTokenSource? session=null;
+ var diagnostic=new Label{AutoSize=true,Text="Остановлено"};details.Controls.Add(diagnostic);
+ toggle.Click+=async (_,_)=>{
+  if(session!=null){session.Cancel();return;}
+  if(targets.SelectedItem is not WindowDiscovery.Target target){MessageBox.Show("Выберите окно ChatGPT");return;}
+  if(!string.Equals(target.Name,"ChatGPT",StringComparison.OrdinalIgnoreCase)){MessageBox.Show("Поддерживается только ChatGPT");return;}
+  using var cts=new CancellationTokenSource();session=cts;
+  targets.Enabled=false;refresh.Enabled=false;
+  details.Visible=false;expand.Text="▼";
+  try{
+   await engine.RunAsync(()=>new SessionEngine.Config(command.Text,(int)interval.Value,(int)limit.Value),
+    (text,token)=>Task.Run(()=>{token.ThrowIfCancellationRequested();return AutomationInspector.Prepare(target,text);},token),
+    state=>{if(IsDisposed||Disposing)return;toggle.Text=state.Running?"РАБОТАЕТ":"СТОП";toggle.BackColor=state.Running?Color.ForestGreen:Color.Firebrick;diagnostic.Text=$"Отправлено: {state.Completed} {state.Reason}";},cts.Token);
+  }finally{session=null;if(!IsDisposed&&!Disposing){targets.Enabled=true;refresh.Enabled=true;}}
+ };
+ FormClosing+=(_,_)=>session?.Cancel();
  }
 }
