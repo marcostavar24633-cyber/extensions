@@ -68,7 +68,7 @@ class AutomationAccessibility : AccessibilityService() {
   return id in setOf("prompt-textarea","composer","message_input") ||
    knownHint(hint)
  }
- data class ChatState(val ready:Boolean,val reason:String,val transientFocus:Boolean=false,val commandPresent:Boolean=false,val generating:Boolean=false)
+ data class ChatState(val ready:Boolean,val reason:String,val transientFocus:Boolean=false,val commandPresent:Boolean=false,val generating:Boolean=false,val inputClear:Boolean=false)
  fun inspectChat():ChatState {
   val root=rootInActiveWindow
   if(root==null || root.packageName?.toString()==packageName ||
@@ -113,15 +113,33 @@ class AutomationAccessibility : AccessibilityService() {
    staged!=null && field?.matchesInput(staged.orEmpty())==true->ChatState(true,"Ожидание кнопки отправки")
    staged!=null->ChatState(false,"После ввода текст изменился · "+field?.diagnostic())
    field?.canPrepare(sends,disabled,knownComposer)==true->ChatState(true,
-    (if(sends==0)"Поле готово · ждём кнопку после ввода" else "Поле готово")+" · "+field.diagnostic())
+    (if(sends==0)"Поле готово · ждём кнопку после ввода" else "Поле готово")+" · "+field.diagnostic(),inputClear=true)
    field?.empty(sends==1 && disabled)!=true->ChatState(false,"Возможный черновик · ${field?.diagnostic()} · отправка: $sends, отключена: $disabled")
    else->ChatState(false,"Поле чата не подтверждено")
   }
  }
  private val gate=ResponseGate()
+ private val fastReply=FastReply()
+ private var webTurns:Int?=null
+ fun clearSession(){
+  resetPending()
+  sentCommand=null;acceptedAnswer=null;gate.begin(null);fastReply.begin(null)
+ }
+ private var sentCommand:String?=null
+ private var acceptedAnswer:String?=null
+ fun intervalProblem():String? {
+  val accepted=acceptedAnswer ?: return "Нет подтверждённого ответа"
+  return if(answer()==accepted)null else "Последний ответ изменился или недоступен. Проверьте чат"
+ }
  fun completedResponse(strict:Boolean):String? {
   val state=inspectChat()
-  return gate.observe(if(state.ready)answer() else null,!state.ready,android.os.SystemClock.elapsedRealtime(),strict)
+  val candidate=if(state.ready)answer() else null
+  progress=when {
+   state.generating->"Ответ генерируется"
+   candidate==null->"Не виден полный ответ. Покажите конец диалога"
+   else->"Проверяем стабильность ответа"
+  }
+  return gate.observe(candidate,!state.ready,android.os.SystemClock.elapsedRealtime(),strict)?.also{acceptedAnswer=it}
  }
  val preparingSend get()=staged!=null
  val awaitingDelivery get()=pendingWindow!=null
@@ -148,6 +166,15 @@ class AutomationAccessibility : AccessibilityService() {
    if(current.windowId!=window || !trusted(current)){resetPending();return SessionEngine.Result.UNCERTAIN}
    val snapshot=inspectChat()
    if(!snapshot.ready && !snapshot.generating && !snapshot.transientFocus)return fail(snapshot.reason)
+   if(current.packageName?.toString()=="com.android.chrome" && !snapshot.generating){
+    val empty=snapshot.inputClear
+    val candidate=if(empty)answer() else null
+    if(fastReply.observe(webTurns,candidate,empty)){
+     gate.begin(null)
+     resetPending()
+     return SessionEngine.Result.CONFIRMED
+    }
+   }
    if(manual && !snapshot.generating){
     if(age()>=60000L)return fail("Ручная отправка не подтверждена за минуту")
     progress=if(snapshot.commandPresent)"Нажмите стрелку отправки в чате" else "Ждём ответ после ручной отправки"
@@ -181,7 +208,9 @@ class AutomationAccessibility : AccessibilityService() {
   }
   val expected=staged
   if(expected==null){
+   sentCommand=command;acceptedAnswer=null
    gate.begin(answer())
+   fastReply.begin(webTurns)
    val controls=current.filter{it.sendControl()}
    val control=controls.singleOrNull()
    val disabled=control!=null && control.refresh() && control.sendControl() && !control.isEnabled
@@ -243,18 +272,35 @@ class AutomationAccessibility : AccessibilityService() {
   return SessionEngine.Result.WAIT
  }
  private fun answer():String? {
+  webTurns=null
   val root=targetRoot() ?: return null
   if(!trusted(root)||inspectChat().reason=="Ответ генерируется")return null
   val q=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>();q.add(root)
+  val web=root.packageName?.toString()=="com.android.chrome"
+  val parts=mutableListOf<WebPart>()
   val answers=mutableListOf<String>();var count=0
   while(q.isNotEmpty()&&count++<1500){
    val n=q.removeFirst()
    val id=n.viewIdResourceName?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
-   if(n.isVisibleToUser&&!n.isEditable&&id in setOf("assistant_message","assistant_response","assistant_message_text")){
+   if(n.isEditable || n.isPassword)continue
+   if(web){
+    val button=n.className?.toString()=="android.widget.Button"
+    val heading=android.os.Build.VERSION.SDK_INT>=28 && n.isHeading
+    val content=if(button || heading)n.contentDescription?.takeIf{it.isNotBlank()} ?: n.text else n.text
+    if(content!=null && content.isNotBlank() && (heading || button || n.childCount==0))
+     parts.add(WebPart(content.toString(),heading,button))
+    if(button)continue
+   }
+   if(n.isVisibleToUser&&id in setOf("assistant_message","assistant_response","assistant_message_text")){
     n.text?.toString()?.takeIf{it.isNotBlank()}?.let{answers.add(it)}
    }
-   for(i in 0 until n.childCount)n.getChild(i)?.let{q.add(it)}
+   for(i in n.childCount-1 downTo 0)q.addFirst(n.getChild(i) ?: return null)
   }
-  return if(q.isEmpty())answers.lastOrNull() else null
+  if(q.isNotEmpty())return null
+  if(web){
+   webTurns=userTurns(parts)
+   return webReply(parts,sentCommand ?: return null)
+  }
+  return answers.lastOrNull()
  }
 }

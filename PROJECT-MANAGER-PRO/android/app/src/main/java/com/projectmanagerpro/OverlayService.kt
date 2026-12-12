@@ -93,6 +93,10 @@ class OverlayService : Service() {
   details.addView(manualSend)
   engine=SessionEngine(object:SessionEngine.Adapter {
    override fun editing()=editing
+   override fun intervalProblem():String? {
+    val service=AutomationAccessibility.instance ?: return "Служба отключена"
+    return service.intervalProblem()
+   }
    override fun progress()=AutomationAccessibility.instance?.progress
    private var transient=false
    override fun transientFocus()=transient
@@ -129,7 +133,7 @@ class OverlayService : Service() {
     if(restorePanel && root.isAttachedToWindow && scroll.visibility!=View.VISIBLE)expand.performClick()
     restorePanel=false
    }
-   if(!running)AutomationAccessibility.instance?.resetPending()
+   if(!running)AutomationAccessibility.instance?.clearSession()
    status.text=if(running) "СТОП" else "ПУСК"
    status.background=surface(if(running) 0xff15803d.toInt() else 0xffb91c1c.toInt(),14)
    summary.text="Отправлено: "+state.completed+" "+state.reason+if(state.remainingSeconds>0) " · "+state.remainingSeconds+" с" else ""

@@ -1,0 +1,55 @@
+package com.projectmanagerpro
+import org.junit.Test
+
+class WebReplyTest {
+ private val command="Продолжай разработку"
+ private val turn=listOf(WebPart("Вы сказали:",heading=true),WebPart(command),
+  WebPart("ChatGPT сказал:",heading=true),WebPart("Сборка"),WebPart("готова"),
+  WebPart("Копировать",button=true),WebPart("Хороший ответ",button=true))
+ @Test fun readsOnlyLatest(){
+  check(webReply(turn,command)=="Сборка\nготова")
+  check(webReply(turn+turn.dropLast(1),command)==null)
+  check(webReply(turn+turn.take(2),command)==null)
+  check(webReply(turn,"другая команда")==null)
+ }
+ @Test fun noTextAsControl(){
+  check(webReply(turn.dropLast(1)+WebPart("Хороший ответ"),command)==null)
+  check(webReply(turn.map{it.copy(heading=false)},command)==null)
+  check(webReply(turn+WebPart("ChatGPT",heading=true),command)==null)
+ }
+ @Test fun fastReplyNeedsNewTurn(){
+  val fast=FastReply()
+  fast.begin(userTurns(turn))
+  check(!fast.observe(1,"old",true))
+  check(!fast.observe(1,"old",true))
+  check(!fast.observe(2,"done",false))
+  check(!fast.observe(2,"done",true))
+  check(!fast.observe(2,"changed",true))
+  check(fast.observe(2,"changed",true))
+  check(!fast.observe(3,"changed",true))
+  fast.begin(null)
+  check(!fast.observe(1,"changed",true))
+  check(!fast.observe(1,"changed",true))
+ }
+ @Test fun english(){
+  val parts=listOf(WebPart("You said:",true),WebPart("go"),WebPart("ChatGPT said:",true),
+   WebPart("Done"),WebPart("Bad response",button=true))
+  check(webReply(parts,"go")=="Done")
+ }
+ @Test fun changedChatCancelsCountdown(){
+  var time=0L
+  var state=SessionEngine.State()
+  var attempts=0
+  val queue=java.util.ArrayDeque<Runnable>()
+  val engine=SessionEngine(object:SessionEngine.Adapter{
+   override fun attempt(command:String):SessionEngine.Result{attempts++;return SessionEngine.Result.CONFIRMED}
+   override fun completedResponse()=webReply(turn,command)
+   override fun intervalProblem()=if(time>=5000L)"Чат изменился" else null
+  },{SessionEngine.Config(command,4)},{state=it},{time},{r,_->queue.add(r)})
+  engine.start();queue.remove().run()
+  time=1000;queue.remove().run()
+  check(state.remainingSeconds==4 && state.completed==1)
+  time=5000;queue.remove().run()
+  check(!state.running && attempts==1 && state.reason=="Чат изменился")
+ }
+}
