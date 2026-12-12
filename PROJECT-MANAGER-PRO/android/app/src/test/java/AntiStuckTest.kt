@@ -1,0 +1,56 @@
+package com.projectmanagerpro
+import org.junit.Test
+
+class AntiStuckTest {
+ private val engine=AntiStuckEngine()
+ @Test fun alternating(){
+  repeat(9){check(engine.evaluate("ответ ${it%2}",5).command==null)}
+  check(engine.evaluate("ответ 1",5).step==1)
+ }
+ @Test fun escalation(){
+  repeat(2){i->
+   check(engine.evaluate("Ошибка сети",2).command==null)
+   check(engine.evaluate("Ошибка сети",2).step==i+1)
+  }
+  engine.evaluate("Ошибка сети",2)
+  check(engine.evaluate("Ошибка сети",2).stop!=null)
+ }
+ @Test fun progress(){
+  engine.evaluate("Сейчас проверю сборку",2)
+  check(engine.evaluate("Попробую ещё раз",2).step==1)
+  check(engine.evaluate("Не исправил сборку",2).note.isBlank())
+  check(engine.evaluate("Исправил сборку, тесты прошли",2).note.isNotBlank())
+  engine.evaluate("Без изменений",2)
+  check(engine.evaluate("Нет прогресса",2).step==1)
+ }
+ @Test fun codeAndConsent(){
+  check(engine.evaluate("Код `value?.trim() ?: empty`",2).stop==null)
+  for(text in listOf("Удалить?","Введите пароль","Код `a?.b`. Продолжать?","Подтвердите доступ","")){
+   check(engine.evaluate(text,2,true,false).stop!=null)
+  }
+ }
+ @Test fun liveCorrections(){
+  for(enabled in listOf(true,false)){
+   var now=0L
+   val sent=mutableListOf<String>()
+   val queue=java.util.ArrayDeque<Runnable>()
+   var config=SessionEngine.Config("Цель",1,repeatThreshold=2)
+   val session=SessionEngine(object:SessionEngine.Adapter{
+    override fun attempt(command:String):SessionEngine.Result{
+     sent.add(command)
+     return SessionEngine.Result.CONFIRMED
+    }
+    override fun completedResponse()=if(sent.size<3)"Ошибка сети" else "Исправил сеть"
+   },{config},{},{now},{task,_->queue.add(task)})
+   fun tick(){now+=1000;queue.remove().run()}
+   session.start()
+   repeat(4){tick()}
+   config=config.copy(first="Проверь сеть",antiStuck=enabled)
+   tick()
+   check(sent.size==3 && sent.last().startsWith("Цель"))
+   check(("Проверь сеть" in sent.last())==enabled)
+   tick();tick()
+   check(sent.size==4 && sent.last()=="Цель")
+  }
+ }
+}

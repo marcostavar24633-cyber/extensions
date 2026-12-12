@@ -99,6 +99,8 @@ class OverlayService : Service() {
   })
   var completed=0
   var sessionLimit=prefs.getInt("maxIterations",100)
+  val decisions=TextView(this).apply{text="Решений пока нет"}
+  val events=mutableListOf<String>()
   var editing=false
   var restorePanel=false
   var manualNotice=false
@@ -162,10 +164,19 @@ class OverlayService : Service() {
     }
     return result
    }
-  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),sessionLimit,prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false)) }, { state ->
+  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),sessionLimit,prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false),prefs.getString("first","").orEmpty(),prefs.getString("second","").orEmpty()) }, { state ->
    val now=android.os.SystemClock.elapsedRealtime()
    if(!running && state.running)trace.begin(now,mode())
    if(completed<state.completed)trace.record(now,"Подтверждена отправка №"+state.completed)
+   if(!running && state.running){events.clear();decisions.text="Решений пока нет"}
+   if(state.reason.startsWith("Антитупик") || state.reason.startsWith("Новый результат") || state.reason.startsWith("Автоподтверждение") || state.reason=="Нужен ответ пользователя"){
+    val event="№${state.completed} · ${state.reason}"
+    if(events.lastOrNull()!=event){
+     events.add(event)
+     if(events.size>5)events.removeAt(0)
+     decisions.text=events.asReversed().joinToString("\n")
+    }
+   }
    trace.record(now,state.reason)
    running=state.running;completed=state.completed
    target.isEnabled=!running
@@ -225,8 +236,10 @@ class OverlayService : Service() {
    params.flags=if(on) WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
    wm.updateViewLayout(root,params)
   }
+  val first=EditText(this).apply{hint="Шаг 1 · проверить прогресс";setText(prefs.getString("first",""))}
+  val second=EditText(this).apply{hint="Шаг 2 · сменить подход";setText(prefs.getString("second",""))}
   var limitEdited=false
-  for(field in listOf(command,interval,limit))field.setOnTouchListener{_,event->
+  for(field in listOf(command,interval,limit,first,second))field.setOnTouchListener{_,event->
    if(event.actionMasked==MotionEvent.ACTION_DOWN){
     if(field===limit)limitEdited=true
     focusPanel(true);field.requestFocus()
@@ -241,7 +254,7 @@ class OverlayService : Service() {
     Toast.makeText(this,"Проверьте команду, интервал и лимит",Toast.LENGTH_SHORT).show();return false
    }
    if(limitEdited){sessionLimit=(if(running)completed else 0)+count;limitEdited=false}
-   prefs.edit().putString("command",command.text.toString()).putInt("interval",seconds).putInt("maxIterations",count).apply()
+   prefs.edit().putString("command",command.text.toString()).putInt("interval",seconds).putInt("maxIterations",count).putString("first",first.text.toString()).putString("second",second.text.toString()).apply()
    focusPanel(false)
    return true
   }
@@ -284,14 +297,21 @@ class OverlayService : Service() {
   val aiStart=details.childCount
   details.addView(Switch(this).apply{text="Ждать стабильный ответ 5 с вместо 2";isChecked=prefs.getBoolean("strict",false);setOnCheckedChangeListener{_,v->prefs.edit().putBoolean("strict",v).apply()}})
   details.addView(Switch(this).apply{text="Антитупик";isChecked=prefs.getBoolean("antiStuck",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("antiStuck",checked).apply()}})
-  details.addView(TextView(this).apply{text="Повторных ответов до вмешательства (2–5)"})
+  val thresholdLabel=TextView(this).apply{text="Порог повторов · "+prefs.getInt("repeatThreshold",3)}
+  details.addView(thresholdLabel)
   details.addView(SeekBar(this).apply{max=3;progress=prefs.getInt("repeatThreshold",3).coerceIn(2,5)-2;setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
-   override fun onProgressChanged(s:SeekBar?,p:Int,u:Boolean){prefs.edit().putInt("repeatThreshold",p+2).apply()}
+   override fun onProgressChanged(s:SeekBar?,p:Int,u:Boolean){thresholdLabel.text="Порог повторов · "+(p+2);prefs.edit().putInt("repeatThreshold",p+2).apply()}
    override fun onStartTrackingTouch(s:SeekBar?){}
    override fun onStopTrackingTouch(s:SeekBar?){}
   })})
   details.addView(Switch(this).apply{text="Автоподтверждение продолжения";isChecked=prefs.getBoolean("autoConfirm",false);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoConfirm",checked).apply()}})
   root.addView(scroll,LinearLayout.LayoutParams(dp(280), (resources.displayMetrics.heightPixels*0.48f).toInt()))
+  details.addView(TextView(this).apply{text="Дополнение к основной команде. Оставьте пустым для автоматического выбора."})
+  details.addView(first)
+  details.addView(second)
+  details.addView(Button(this).apply{text="Применить";setOnClickListener{save()}})
+  details.addView(TextView(this).apply{text="Последние решения сессии"})
+  details.addView(decisions)
   val aiEnd=details.childCount
   val autoCollapse=Switch(this).apply{text="Сворачивать при запуске";isChecked=prefs.getBoolean("autoCollapse",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoCollapse",checked).apply()}}
   details.addView(autoCollapse)

@@ -3,3 +3,8 @@ Prioritize Android and retain Windows and Chrome support. Keep com.projectmanage
 Run Android unit tests, lint, assembly and emulator upgrade tests. Report device coverage separately. Verify Chrome, WebAPK and native binding on Realme, including panel focus, navigation, live edits and response completion. Check Actions after pushing to feature/autoclicker-safe-sessions.
 
 The user authorized one touch at the current center of the semantically verified Chrome send button. Require stable bounds, active bound window, trusted origin, unchanged staged text and a clear target. Never use stored coordinates or retry a touch.
+
+Android anti-stuck rules
+- Analyze completed replies locally. Keep a bounded, session-only history and exclude chat content and custom commands from diagnostics.
+- Test distinct errors, alternating cycles, progress after intervention, safe confirmation and live changes. Apply corrections only to the next command and keep the original goal intact.
+- A reported result is a heuristic. Never treat it as independent verification or as authorization for protected actions.

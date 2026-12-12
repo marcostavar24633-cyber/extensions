@@ -74,6 +74,7 @@ class SessionTest {
   check(engine.evaluate("Продолжить разработку?",2,true).command!=null)
   check(engine.evaluate("Продолжить разработку?",2,true).stop!=null)
   engine.evaluate("Ошибка 1",2)
+  check(engine.evaluate("Ошибка 2",2).command==null)
   check(engine.evaluate("Ошибка 2",2).command!=null)
  }
 }
