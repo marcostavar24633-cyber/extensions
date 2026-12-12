@@ -44,7 +44,17 @@ class AutomationAccessibility : AccessibilityService() {
    else->ChatState(true,"Элементы обнаружены")
   }
  }
+ private var pendingWindow:Int?=null
+ private var pendingSince=0L
+ fun resetPending(){pendingWindow=null}
  fun attempt(command:String):SessionEngine.Result {
+  pendingWindow?.let { window ->
+   val current=rootInActiveWindow ?: return SessionEngine.Result.UNCERTAIN
+   if(current.windowId!=window || current.packageName?.toString()!="com.openai.chatgpt"){resetPending();return SessionEngine.Result.UNCERTAIN}
+   if(inspectChat().reason=="Ответ генерируется"){resetPending();return SessionEngine.Result.CONFIRMED}
+   if(android.os.SystemClock.elapsedRealtime()-pendingSince>=15000L){resetPending();return SessionEngine.Result.UNCERTAIN}
+   return SessionEngine.Result.WAIT
+  }
   val state=inspectChat()
   if(!state.ready)return if(state.reason=="Ответ генерируется") SessionEngine.Result.WAIT else SessionEngine.Result.BLOCKED
   val root=rootInActiveWindow ?: return SessionEngine.Result.BLOCKED
@@ -69,9 +79,9 @@ class AutomationAccessibility : AccessibilityService() {
    n.isVisibleToUser&&n.isEnabled&&n.isClickable&&label in setOf("send","send message","отправить","отправить сообщение")
   }.singleOrNull() ?: return SessionEngine.Result.UNCERTAIN
   if(!send.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))return SessionEngine.Result.UNCERTAIN
-  // A successful accessibility action is not proof of server acceptance.
-  // Stop rather than repeat until asynchronous confirmation is available.
-  return SessionEngine.Result.UNCERTAIN
+  pendingWindow=updated.windowId
+  pendingSince=android.os.SystemClock.elapsedRealtime()
+  return SessionEngine.Result.WAIT
  }
  fun activeSupportedPackage():String? {
   val root=rootInActiveWindow ?: return null
