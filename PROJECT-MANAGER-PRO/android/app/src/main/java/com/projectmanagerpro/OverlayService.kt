@@ -53,6 +53,7 @@ class OverlayService : Service() {
   details.addView(target)
   details.addView(permission); details.addView(inspect); details.addView(diagnostic)
   engine=SessionEngine(object:SessionEngine.Adapter {
+   override fun responseBusy():Boolean=AutomationAccessibility.instance?.inspectChat()?.reason=="Ответ генерируется"
    override fun completedResponse():String?=AutomationAccessibility.instance?.completedResponse()
    override fun attempt(command:String):SessionEngine.Result {
     if(prefs.getInt("target",0)!=0)return SessionEngine.Result.BLOCKED
