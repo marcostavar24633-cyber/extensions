@@ -60,6 +60,15 @@ class OverlayService : Service() {
   details.addView(target)
   details.addView(Button(this).apply{text="Обновить список";setOnClickListener{if(!running)refreshTarget()}})
   refreshTarget()
+  details.addView(Button(this).apply{
+   text="Открыть ChatGPT в Chrome"
+   setOnClickListener{
+    if(!running){
+     val launch=Intent(Intent.ACTION_VIEW,android.net.Uri.parse("https://chatgpt.com/")).setPackage("com.android.chrome").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+     try{startActivity(launch)}catch(e:ActivityNotFoundException){diagnostic.text="Chrome не установлен"}
+    }
+   }
+  })
   details.addView(permission); details.addView(inspect); details.addView(diagnostic)
   engine=SessionEngine(object:SessionEngine.Adapter {
    override fun responseBusy():Boolean=AutomationAccessibility.instance?.inspectChat()?.reason=="Ответ генерируется"
