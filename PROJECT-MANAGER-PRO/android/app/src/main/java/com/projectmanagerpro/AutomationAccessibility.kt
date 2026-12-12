@@ -113,6 +113,12 @@ class AutomationAccessibility : AccessibilityService() {
   }
   return if(q.isEmpty())answers.lastOrNull() else null
  }
+ fun detectedPackage():String? {
+  val active=rootInActiveWindow?.packageName?.toString()
+  if(active in setOf("com.android.chrome","com.openai.chatgpt"))return active
+  if(active!=null && active!=packageName)return null
+  return windows.filter{it.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION}.mapNotNull{it.root?.packageName?.toString()}.filter{it in setOf("com.android.chrome","com.openai.chatgpt")}.distinct().singleOrNull()
+ }
  fun activeSupportedPackage():String? {
   val root=targetRoot() ?: return null
   return root.packageName?.toString()?.takeIf{it=="com.openai.chatgpt"||it=="com.android.chrome"}
