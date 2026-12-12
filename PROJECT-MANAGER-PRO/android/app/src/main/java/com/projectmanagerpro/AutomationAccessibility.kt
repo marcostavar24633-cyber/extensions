@@ -68,11 +68,15 @@ class AutomationAccessibility : AccessibilityService() {
   return id in setOf("prompt-textarea","composer","message_input") ||
    knownHint(hint)
  }
- data class ChatState(val ready:Boolean,val reason:String)
+ data class ChatState(val ready:Boolean,val reason:String,val transientFocus:Boolean=false,val commandPresent:Boolean=false,val generating:Boolean=false)
  fun inspectChat():ChatState {
-  val root=foreground() ?: return ChatState(false,"Активное окно неоднозначно или недоступно")
+  val root=rootInActiveWindow
+  if(root==null || root.packageName?.toString()==packageName ||
+    windows.any{it.type==Win.TYPE_INPUT_METHOD && it.id==root.windowId}){
+   val otherApp=windows.any{it.type==Win.TYPE_APPLICATION && (it.isActive || it.isFocused) && it.id!=bound?.id}
+   return ChatState(false,"Ждём возврата фокуса в выбранное окно",!otherApp && bound!=null)
+  }
   if(root.key()!=bound)return ChatState(false,"Вернитесь в выбранное окно или привяжите его")
-  if(rootInActiveWindow?.key()!=bound)return ChatState(false,"Верните фокус выбранному окну")
   if(!trusted(root))return ChatState(false,"Адрес не подтверждён. Откройте chatgpt.com в Chrome с видимой строкой адреса")
   val queue=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
   queue.add(root)
@@ -87,7 +91,7 @@ class AutomationAccessibility : AccessibilityService() {
    val node=queue.removeFirst()
    if(node.isVisibleToUser){
     val label=node.label()
-    if(node.isClickable && label in setOf("stop","остановить","stop generating","stop response","остановить генерацию","остановить ответ"))busy=true
+    if(node.canClick() && label in setOf("stop generating response","остановить создание ответа","остановить генерацию ответа","stop","остановить","stop generating","stop response","остановить генерацию","остановить ответ"))busy=true
     if(node.editor()){
      editors++;knownComposer=node.composerHint()
      field=node.snapshot()
@@ -99,13 +103,15 @@ class AutomationAccessibility : AccessibilityService() {
   return when {
    queue.isNotEmpty()->ChatState(false,"Интерфейс слишком сложный")
    busy && staged!=null->ChatState(false,"Генерация началась до отправки")
-   busy->ChatState(false,"Ответ генерируется")
+   pendingWindow!=null && editors==1 && field?.matchesInput(clickedText.orEmpty())==true->
+    ChatState(true,"Команда ещё в поле · повтор отключён",commandPresent=true)
+   pendingWindow!=null && editors==0->ChatState(true,"Ждём обновления поля")
+   busy && (pendingWindow==null || (editors==1 && field?.empty(true)==true))->ChatState(false,"Ответ генерируется",generating=true)
    staged!=null && editors==0 && age()<10000->ChatState(true,"Ожидание поля")
    editors!=1->ChatState(false,"Найдено полей: $editors · требуется одно")
    sends>1->ChatState(false,"Несколько кнопок отправки")
    staged!=null && field?.matchesInput(staged.orEmpty())==true->ChatState(true,"Ожидание кнопки отправки")
    staged!=null->ChatState(false,"После ввода текст изменился · "+field?.diagnostic())
-   pendingWindow!=null && field?.matchesInput(clickedText.orEmpty())==true->ChatState(true,"Ждём начало ответа")
    field?.canPrepare(sends,disabled,knownComposer)==true->ChatState(true,
     (if(sends==0)"Поле готово · ждём кнопку после ввода" else "Поле готово")+" · "+field.diagnostic())
    field?.empty(sends==1 && disabled)!=true->ChatState(false,"Возможный черновик · ${field?.diagnostic()} · отправка: $sends, отключена: $disabled")
@@ -117,6 +123,8 @@ class AutomationAccessibility : AccessibilityService() {
   val state=inspectChat()
   return gate.observe(if(state.ready)answer() else null,!state.ready,android.os.SystemClock.elapsedRealtime(),strict)
  }
+ private var preparedButton:Node?=null
+ private var releasedFocus=false
  private var pendingWindow:Int?=null
  private var pendingSince=0L
  private var staged:String?=null
@@ -129,15 +137,21 @@ class AutomationAccessibility : AccessibilityService() {
   progress=reason
   return SessionEngine.Result.UNCERTAIN
  }
- fun resetPending(){progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
+ fun resetPending(){preparedButton=null;releasedFocus=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
  fun attempt(command:String):SessionEngine.Result {
   progress=null
   pendingWindow?.let { window ->
    val current=targetRoot() ?: return SessionEngine.Result.UNCERTAIN
    if(current.windowId!=window || !trusted(current)){resetPending();return SessionEngine.Result.UNCERTAIN}
-   if(inspectChat().reason=="Ответ генерируется"){resetPending();return SessionEngine.Result.CONFIRMED}
-   if(age()>=15000L)return fail("Нажатие выполнено. Начало ответа не подтверждено, повтор отменён")
-   progress="Нажатие выполнено · ждём начало ответа"
+   val snapshot=inspectChat()
+   if(!snapshot.ready && !snapshot.generating && !snapshot.transientFocus)return fail(snapshot.reason)
+   progress=when(receipt(age(),snapshot.commandPresent,snapshot.generating)){
+    Receipt.CONFIRMED->{resetPending();return SessionEngine.Result.CONFIRMED}
+    Receipt.TIMEOUT_TEXT->return fail("После нажатия текст остался в поле. Проверьте историю. Повтор отменён")
+    Receipt.TIMEOUT_RESPONSE->return fail("Ответ не подтверждён за 20 с. Проверьте историю. Повтор отменён")
+    Receipt.WAIT_TEXT->"Android принял нажатие · текст ещё в поле"
+    Receipt.WAIT_RESPONSE->"Ждём подтверждение ответа"
+   }
    return SessionEngine.Result.WAIT
   }
   val state=inspectChat()
@@ -180,6 +194,7 @@ class AutomationAccessibility : AccessibilityService() {
   val elapsed=age()
   val status=sendReady(elapsed,controls.size,send!=null && send.isEnabled && send.sendButton())
   if(status!=null){
+   preparedButton=null
    if(elapsed>=10000 || controls.size>1)return fail(status)
    progress="$status · ${elapsed/1000}/10 с"
    return SessionEngine.Result.WAIT
@@ -187,10 +202,25 @@ class AutomationAccessibility : AccessibilityService() {
   if(send==null || targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.editor() ||
     !editor.snapshot().matchesInput(expected) || !send.refresh() || !send.isEnabled || !send.sendButton())
    return fail("Перед нажатием изменились окно, поле или кнопка")
+  // Chrome can reflow its virtual controls while the IME is opening.
+  // Never send Back or press a second time. Re-read everything on the next tick.
+  if(!releasedFocus && editor.isFocused && windows.any{it.type==Win.TYPE_INPUT_METHOD}){
+   releasedFocus=true
+   preparedButton=null
+   editor.performAction(Node.ACTION_CLEAR_FOCUS)
+   progress="Текст проверен · ждём обновления клавиатуры"
+   return SessionEngine.Result.WAIT
+  }
+  if(preparedButton!=send){
+   preparedButton=send
+   progress="Проверяем стабильность кнопки отправки"
+   return SessionEngine.Result.WAIT
+  }
+  if(targetRoot()?.key()!=root.key())return fail("Фокус изменился до отправки")
   staged=null;stagedEditor=null
   if(!send.performAction(Node.ACTION_CLICK))return fail("Android не подтвердил нажатие. Повтор отменён")
   clickedText=expected
-  progress="Кнопка нажата · ждём начало ответа"
+  progress="Android принял нажатие · отправка не подтверждена"
   pendingWindow=root.windowId
   pendingSince=android.os.SystemClock.elapsedRealtime()
   return SessionEngine.Result.WAIT

@@ -18,3 +18,13 @@ fun sendReady(age:Long,controls:Int,enabled:Boolean):String?=when {
  !enabled || controls==0->"Ожидание кнопки отправки"
  else->null
 }
+
+// A successful ACTION_CLICK only acknowledges the Android action.
+enum class Receipt { WAIT_TEXT, WAIT_RESPONSE, CONFIRMED, TIMEOUT_TEXT, TIMEOUT_RESPONSE }
+fun receipt(age:Long,commandPresent:Boolean,generating:Boolean):Receipt=when {
+ age>=20000 && commandPresent->Receipt.TIMEOUT_TEXT
+ age>=20000->Receipt.TIMEOUT_RESPONSE
+ commandPresent->Receipt.WAIT_TEXT
+ generating->Receipt.CONFIRMED
+ else->Receipt.WAIT_RESPONSE
+}

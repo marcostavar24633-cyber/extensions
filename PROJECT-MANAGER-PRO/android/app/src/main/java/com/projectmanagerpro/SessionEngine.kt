@@ -10,10 +10,11 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  data class Config(val command:String,val intervalSeconds:Int,val maxIterations:Int=1000,val antiStuck:Boolean=true,val repeatThreshold:Int=3,val autoConfirm:Boolean=false)
  data class State(val running:Boolean=false,val completed:Int=0,val reason:String="",val remainingSeconds:Int=0)
  enum class Result { CONFIRMED, WAIT, BLOCKED, UNCERTAIN }
- interface Adapter { fun progress():String?=null; fun attempt(command:String):Result; fun completedResponse():String?=null; fun problem():String?=null; fun editing():Boolean=false }
+ interface Adapter { fun transientFocus():Boolean=false; fun progress():String?=null; fun attempt(command:String):Result; fun completedResponse():String?=null; fun problem():String?=null; fun editing():Boolean=false }
  private val antiStuck=AntiStuckEngine()
  private var responseDue=false
  private var nextCommand:String?=null
+ private var lostSince:Long?=null
  private var generation=0
  private fun later(delay:Long){
   val token=generation
@@ -27,6 +28,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   if(state.running)return
   val c=settings()
   if(c.command.isBlank()){publish(State(reason="Пустая команда"));return}
+  lostSince=null
   antiStuck.reset();responseDue=false;nextCommand=null
   lastConfirmed=null
   waitStarted=clock()
@@ -40,7 +42,19 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   if(!state.running)return
   val c=settings()
   if(adapter.editing()){publish(state.copy(reason="Редактирование",remainingSeconds=0));later(500);return}
-  adapter.problem()?.let{stop(it);return}
+  val problem=adapter.problem()
+  if(problem!=null){
+   if(adapter.transientFocus()){
+    val time=clock()
+    val since=lostSince ?: time.also{lostSince=it}
+    if(time-since<4000L){
+     publish(state.copy(reason=problem,remainingSeconds=0));later(250);return
+    }
+    stop("Фокус не вернулся за 4 с. Проверьте чат перед запуском");return
+   }
+   stop(problem);return
+  }
+  lostSince=null
   if(!responseDue && (c.command.isBlank()||state.completed>=c.maxIterations)){stop("Лимит или пустая команда");return}
   val now=clock()
   val remaining=lastConfirmed?.let{(it+c.intervalSeconds.coerceIn(1,3600)*1000L-now).coerceAtLeast(0L)} ?: 0L
