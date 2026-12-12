@@ -14,7 +14,8 @@ fun sendName(label:String):Boolean {
 
 fun Composer.matchesInput(expected:String):Boolean {
  if(showingHint || expected.isBlank())return false
- return value==expected || (chrome && !expected.endsWith("\n") && value==expected+"\n")
+ return value==expected || (chrome && !expected.endsWith("\n") && value==expected+"\n" &&
+  selectionStart<=expected.length && selectionEnd<=expected.length)
 }
 
 fun sendReady(age:Long,controls:Int,enabled:Boolean):String?=when {

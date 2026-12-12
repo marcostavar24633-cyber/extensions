@@ -61,11 +61,9 @@ internal fun Node.submitOnce(input:Node,expected:String,chrome:Boolean):Boolean 
  return performAction(Node.ACTION_CLICK)
 }
 
-// A single hardware-style Enter keystroke. Never follow it with ACTION_CLICK.
-internal fun enterKey(dispatch:(android.view.KeyEvent)->Unit) {
- val time=android.os.SystemClock.uptimeMillis()
- fun event(action:Int)=android.view.KeyEvent(time,time,action,android.view.KeyEvent.KEYCODE_ENTER,
-  0,0,android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,0,0,android.view.InputDevice.SOURCE_KEYBOARD)
- dispatch(event(android.view.KeyEvent.ACTION_DOWN))
- dispatch(event(android.view.KeyEvent.ACTION_UP))
+// A multiline editor treats Enter as a line break. Focus the actual control,
+// then let the caller re-read the tree before a single semantic click.
+internal fun Node.prepareSendButton() {
+ if(!refresh() || !sendButton() || !isEnabled || isFocused)return
+ if(actionList.any{it.id==Node.ACTION_FOCUS})performAction(Node.ACTION_FOCUS)
 }

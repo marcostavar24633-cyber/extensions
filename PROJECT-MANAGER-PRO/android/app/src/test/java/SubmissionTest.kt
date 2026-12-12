@@ -6,6 +6,8 @@ class SubmissionTest {
   val command="Продолжить разработку"
   val field=Composer(command+"\n",null,false,true,0,0)
   check(field.matchesInput(command))
+  val afterBreak=command.length+1
+  check(!field.copy(selectionStart=afterBreak,selectionEnd=afterBreak).matchesInput(command))
   check(!field.copy(chrome=false).matchesInput(command))
   for(s in listOf(" ", "!", "\n\n"," другой текст"))check(!field.copy(value=command+s).matchesInput(command))
  }

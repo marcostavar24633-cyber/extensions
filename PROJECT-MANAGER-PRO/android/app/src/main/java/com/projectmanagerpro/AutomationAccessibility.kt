@@ -135,7 +135,7 @@ class AutomationAccessibility : AccessibilityService() {
  private var route="Кнопка"
  private var requestedFocus:Node?=null
  private var preparedButton:Node?=null
- private var releasedFocus=false
+ private var focusRequested=false
  private var pendingWindow:Int?=null
  private var pendingSince=0L
  private var staged:String?=null
@@ -148,7 +148,7 @@ class AutomationAccessibility : AccessibilityService() {
   progress=reason
   return SessionEngine.Result.UNCERTAIN
  }
- fun resetPending(){route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;releasedFocus=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
+ fun resetPending(){route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;focusRequested=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
  fun attempt(command:String,manualSend:Boolean=false):SessionEngine.Result {
   progress=null
   pendingWindow?.let { window ->
@@ -241,18 +241,6 @@ class AutomationAccessibility : AccessibilityService() {
   // Chrome can reflow its virtual controls while the IME is opening.
   // Never send Back or press a second time. Re-read everything on the next tick.
   val chrome=bound?.pkg=="com.android.chrome"
-  val useEditor=android.os.Build.VERSION.SDK_INT>=33 && chrome && editor.isFocused &&
-   root.findFocus(Node.FOCUS_INPUT)==editor && inputMethod?.currentInputStarted==true &&
-   inputMethod?.currentInputEditorInfo?.packageName==bound?.pkg && inputMethod?.currentInputConnection!=null
-  if(!useEditor && !releasedFocus && editor.isFocused && windows.any{it.type==Win.TYPE_INPUT_METHOD}){
-   if(targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.snapshot().matchesInput(expected))
-    return fail("Изменилось поле перед обновлением клавиатуры")
-   releasedFocus=true
-   preparedButton=null
-   editor.performAction(Node.ACTION_CLEAR_FOCUS)
-   progress="Текст проверен · ждём обновления клавиатуры"
-   return SessionEngine.Result.WAIT
-  }
   val controls=current.filter{it.sendControl()}
   val send=controls.singleOrNull()
   val elapsed=age()
@@ -268,7 +256,11 @@ class AutomationAccessibility : AccessibilityService() {
    return fail("Перед нажатием изменились окно, поле или кнопка")
   if(preparedButton!=send){
    preparedButton=send
-   progress="Проверяем стабильность кнопки отправки"
+   if(chrome && !focusRequested){
+    focusRequested=true
+    send.prepareSendButton()
+   }
+   progress="Проверяем кнопку после смены фокуса"
    return SessionEngine.Result.WAIT
   }
   val active=targetRoot() ?: return fail("Фокус изменился до отправки")
@@ -278,19 +270,8 @@ class AutomationAccessibility : AccessibilityService() {
   clickedText=expected
   pendingWindow=root.windowId
   pendingSince=android.os.SystemClock.elapsedRealtime()
-  if(android.os.Build.VERSION.SDK_INT>=33 && useEditor){
-   val ime=inputMethod ?: return fail("Редактор Chrome отключён")
-   val connection=ime.currentInputConnection ?: return fail("Нет связи с редактором Chrome")
-   if(!ime.currentInputStarted || ime.currentInputEditorInfo?.packageName!="com.android.chrome" ||
-     !editor.refresh() || !editor.editor() || !editor.isFocused || active.findFocus(Node.FOCUS_INPUT)!=editor ||
-     !editor.snapshot().matchesInput(expected) || !send.refresh() || !send.isEnabled || !send.sendButton() ||
-     targetRoot()?.key()!=root.key())return fail("Перед Enter изменились фокус, текст или кнопка")
-   route="Enter"
-   enterKey{connection.sendKeyEvent(it)}
-  }else{
-   route="Кнопка"
-   if(!send.submitOnce(editor,expected,chrome))return fail("Android не подтвердил нажатие. Повтор отменён")
-  }
+  route=if(send.isFocused)"Стрелка в фокусе" else "Стрелка"
+  if(!send.submitOnce(editor,expected,chrome))return fail("Android не подтвердил нажатие. Повтор отменён")
   progress="$route · отправка не подтверждена"
   return SessionEngine.Result.WAIT
  }
