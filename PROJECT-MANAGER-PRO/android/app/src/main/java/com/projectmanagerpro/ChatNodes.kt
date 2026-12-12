@@ -4,14 +4,41 @@ import android.view.accessibility.AccessibilityNodeInfo as Node
 
 internal fun Node.label()=(contentDescription?.takeIf{it.isNotBlank()} ?: text ?: "").toString().trim().lowercase(java.util.Locale.ROOT)
 internal fun Node.canClick()=isClickable || actionList.any{it.id==Node.ACTION_CLICK}
+private fun Node.namedSend():Boolean {
+ val name=label()
+ if(name.isNotEmpty())return sendName(name)
+ val tooltip=if(android.os.Build.VERSION.SDK_INT>=28)tooltipText else null
+ if(!tooltip.isNullOrBlank())return sendName(tooltip.toString())
+ return actionList.any{it.id==Node.ACTION_CLICK && sendName(it.label?.toString().orEmpty())}
+}
+
 internal fun Node.sendControl():Boolean {
-  if(!isVisibleToUser || isEditable || (!canClick() && className?.toString()!="android.widget.Button"))return false
-  if(sendName(label()))return true
-  if(label().isNotEmpty() || className?.toString()!="android.widget.Button")return false
-  if(viewIdResourceName?.substringAfterLast('/') =="send-button")return true
-  val child=if(childCount==1)getChild(0) else null
-  return child!=null && child.isVisibleToUser && !child.canClick() && sendName(child.label())
+ if(!isVisibleToUser || isEditable || isPassword)return false
+ val button=className?.toString() in setOf("android.widget.Button","android.widget.ImageButton")
+ if(!canClick() && !button)return false
+ if(namedSend())return true
+ if(label().isNotEmpty())return false
+ if(button && viewIdResourceName?.substringAfterLast('/')=="send-button")return true
+ // Some Chromium builds expose the accessible name on a nested icon.
+ var node=this
+ repeat(3){
+  if(node.childCount!=1)return false
+  node=node.getChild(0) ?: return false
+  if(!node.isVisibleToUser || node.isEditable || node.canClick())return false
+  if(node.namedSend())return true
+  if(node.label().isNotEmpty())return false
  }
+ return false
+}
+
+internal fun List<Node>.buttonReport():String {
+ val buttons=filter{it.isVisibleToUser && it.canClick() && !it.isEditable}
+ val named=buttons.count{it.label().isNotBlank()}
+ val candidates=buttons.map{it.label()}.filter{
+  it.startsWith("отправить ") || it.startsWith("send ")
+ }.distinct().map{it.length}
+ return "Активных элементов ${buttons.size}, с названием $named, длины меток отправки $candidates"
+}
 internal fun Node.sendButton()=sendControl() && canClick()
 internal fun Node.editor()=isVisibleToUser && isEditable && isEnabled && !isPassword && viewIdResourceName!="com.android.chrome:id/url_bar"
 internal fun nodes(start:Node):List<Node>{

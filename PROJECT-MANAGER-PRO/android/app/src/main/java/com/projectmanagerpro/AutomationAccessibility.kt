@@ -207,8 +207,20 @@ class AutomationAccessibility : AccessibilityService() {
     return SessionEngine.Result.WAIT
    }
    if(requestedFocus!=null && editor!=requestedFocus && !editor.composerHint())return fail("После фокусировки изменилось поле")
-   if(!editor.enterCommand(command))return fail("Android не подтвердил ввод текста")
-   progress="Текст введён · ждём кнопку"
+   // Select exactly one insertion method before writing. Never fall back after commitText.
+   val connection=if(android.os.Build.VERSION.SDK_INT>=33 && bound?.pkg=="com.android.chrome" &&
+     editor.isFocused && editor.textSelectionStart==0 && editor.textSelectionEnd==0 &&
+     inputMethod?.currentInputStarted==true && inputMethod?.currentInputEditorInfo?.packageName==bound?.pkg &&
+     root.findFocus(Node.FOCUS_INPUT)==editor)inputMethod?.currentInputConnection else null
+   if(android.os.Build.VERSION.SDK_INT>=33 && connection!=null){
+    if(targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.isFocused ||
+      !editor.snapshot().canPrepare(controls.size,disabled,editor.composerHint()))return fail("Поле изменилось перед вводом")
+    connection.commitText(command,1,null)
+    progress="Ввод через редактор Chrome · ждём кнопку"
+   }else{
+    if(!editor.enterCommand(command))return fail("Android не подтвердил ввод текста")
+    progress="Ввод через Android · ждём кнопку"
+   }
    manual=manualSend
    staged=command;stagedEditor=editor;pendingSince=android.os.SystemClock.elapsedRealtime()
    return SessionEngine.Result.WAIT
@@ -225,28 +237,30 @@ class AutomationAccessibility : AccessibilityService() {
    progress="Нажмите стрелку отправки в чате"
    return SessionEngine.Result.WAIT
   }
-  val controls=current.filter{it.sendControl()}
-  val send=controls.singleOrNull()
-  val elapsed=age()
-  val status=sendReady(elapsed,controls.size,send!=null && send.isEnabled && send.sendButton())
-  if(status!=null){
-   preparedButton=null
-   if(elapsed>=10000 || controls.size>1)return fail(status)
-   progress="$status · ${elapsed/1000}/10 с"
-   return SessionEngine.Result.WAIT
-  }
-  if(send==null || targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.editor() ||
-    !editor.snapshot().matchesInput(expected) || !send.refresh() || !send.isEnabled || !send.sendButton())
-   return fail("Перед нажатием изменились окно, поле или кнопка")
   // Chrome can reflow its virtual controls while the IME is opening.
   // Never send Back or press a second time. Re-read everything on the next tick.
   if(!releasedFocus && editor.isFocused && windows.any{it.type==Win.TYPE_INPUT_METHOD}){
+   if(targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.snapshot().matchesInput(expected))
+    return fail("Изменилось поле перед обновлением клавиатуры")
    releasedFocus=true
    preparedButton=null
    editor.performAction(Node.ACTION_CLEAR_FOCUS)
    progress="Текст проверен · ждём обновления клавиатуры"
    return SessionEngine.Result.WAIT
   }
+  val controls=current.filter{it.sendControl()}
+  val send=controls.singleOrNull()
+  val elapsed=age()
+  val status=sendReady(elapsed,controls.size,send!=null && send.isEnabled && send.sendButton())
+  if(status!=null){
+   preparedButton=null
+   if(elapsed>=10000 || controls.size>1)return fail(status+" · "+current.buttonReport())
+   progress="$status · ${elapsed/1000}/10 с"
+   return SessionEngine.Result.WAIT
+  }
+  if(send==null || targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.editor() ||
+    !editor.snapshot().matchesInput(expected) || !send.refresh() || !send.isEnabled || !send.sendButton())
+   return fail("Перед нажатием изменились окно, поле или кнопка")
   if(preparedButton!=send){
    preparedButton=send
    progress="Проверяем стабильность кнопки отправки"

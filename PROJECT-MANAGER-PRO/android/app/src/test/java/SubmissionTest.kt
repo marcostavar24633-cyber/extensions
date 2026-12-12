@@ -9,6 +9,13 @@ class SubmissionTest {
   check(!field.copy(chrome=false).matchesInput(command))
   for(s in listOf(" ", "!", "\n\n"," другой текст"))check(!field.copy(value=command+s).matchesInput(command))
  }
+ @Test fun browserLabels(){
+  check(sendName("Отправить сообщение (Enter)"))
+  check(sendName("Send follow-up"))
+  check(!sendName("Send feedback"))
+  check(!sendName("Отправить ссылку"))
+  check(!sendName("Отправить сообщение другу"))
+ }
  @Test fun delayedButton(){
   check(sendReady(1000,0,false)!=null)
   check(sendReady(6000,1,false)!=null)

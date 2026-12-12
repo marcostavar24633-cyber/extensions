@@ -2,9 +2,15 @@ package com.projectmanagerpro
 
 private val sendNames=setOf("send","send message","send prompt","submit prompt","send a message",
  "отправить подсказку","отправить","отправить сообщение","отправить запрос","отправить промпт",
- "отправить задачу","submit task","send task")
+ "отправить задачу","submit task","send task","send follow-up","send follow-up message",
+ "отправить уточнение","отправить последующее сообщение","отправить команду","send command",
+ "send request","send to chatgpt","отправить в chatgpt")
 
-fun sendName(label:String)=label.trim().lowercase() in sendNames
+private val spacing=Regex("[\\s\u00a0\u202f]+")
+fun sendName(label:String):Boolean {
+ val name=label.lowercase().replace(spacing," ").trim().removeSuffix(" (enter)").removeSuffix(" (ввод)")
+ return name in sendNames
+}
 
 fun Composer.matchesInput(expected:String):Boolean {
  if(showingHint || expected.isBlank())return false

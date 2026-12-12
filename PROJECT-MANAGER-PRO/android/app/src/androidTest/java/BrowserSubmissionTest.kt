@@ -26,8 +26,9 @@ class BrowserSubmissionTest {
 
  @Test fun delayedWebSend(){
   ActivityScenario.launch(MainActivity::class.java).use{scenario->
+   lateinit var page:WebView
    scenario.onActivity{activity->
-    val page=WebView(activity)
+    page=WebView(activity)
     activity.setContentView(page)
     page.settings.blockNetworkLoads=true
     page.settings.javaScriptEnabled=true
@@ -54,7 +55,11 @@ class BrowserSubmissionTest {
    if(!input.isFocused)input.performAction(Node.ACTION_FOCUS)
    SystemClock.sleep(1000)
    check(input.refresh())
-   check(input.enterCommand("Continue"))
+   check(input.isFocused)
+   scenario.onActivity{
+    val connection=checkNotNull(page.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+    check(connection.commitText("Continue",1))
+   }
    val send=awaitNode("enabled send"){it.sendButton() && it.isEnabled}
    check(!send.submitOnce(input,"Changed",true))
    check(send.submitOnce(input,"Continue",true))
