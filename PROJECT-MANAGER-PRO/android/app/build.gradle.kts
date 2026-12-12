@@ -7,4 +7,9 @@ android {
  namespace = "com.projectmanagerpro"
  compileSdk = 35
  defaultConfig { applicationId = "com.projectmanagerpro.compat"; minSdk = 26; targetSdk = 35; versionCode = 2; versionName = "0.1.1-compat" }
+ flavorDimensions += "edition"
+ productFlavors {
+  create("full") { dimension = "edition" }
+  create("lite") { dimension = "edition"; applicationId = "com.projectmanagerpro.lite" }
+ }
 }
