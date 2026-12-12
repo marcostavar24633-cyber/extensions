@@ -5,7 +5,7 @@ import android.os.Looper
 
 /** Adapter must verify readiness and never retry an uncertain submission. */
 class SessionEngine(private val adapter: Adapter, private val settings: () -> Config, private val changed: (State) -> Unit) {
- data class Config(val command:String,val intervalSeconds:Int,val maxIterations:Int=1000,val antiStuck:Boolean=true,val repeatThreshold:Int=3)
+ data class Config(val command:String,val intervalSeconds:Int,val maxIterations:Int=1000,val antiStuck:Boolean=true,val repeatThreshold:Int=3,val autoConfirm:Boolean=false)
  data class State(val running:Boolean=false,val completed:Int=0,val reason:String="",val remainingSeconds:Int=0)
  enum class Result { CONFIRMED, WAIT, BLOCKED, UNCERTAIN }
  interface Adapter { fun attempt(command:String):Result; fun completedResponse():String?=null; fun responseBusy():Boolean=false }
@@ -48,7 +48,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    if(response!=null){
     responseDue=false
     if(c.antiStuck){
-     val decision=antiStuck.evaluate(response,c.repeatThreshold)
+     val decision=antiStuck.evaluate(response,c.repeatThreshold,c.autoConfirm)
      if(decision.stop!=null){stop(decision.stop);return}
      nextCommand=decision.command
      if(decision.note.isNotBlank())publish(state.copy(reason=decision.note))
