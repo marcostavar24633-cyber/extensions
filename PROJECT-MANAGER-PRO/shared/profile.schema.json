@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Project Manager Pro profile",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "name",
+    "command",
+    "intervalSeconds"
+  ],
+  "properties": {
+    "version": {
+      "const": 1
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 120
+    },
+    "command": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 16000
+    },
+    "intervalSeconds": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 3600
+    },
+    "target": {
+      "enum": [
+        "chatgpt",
+        "chrome",
+        "browser"
+      ]
+    },
+    "maxIterations": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 1000
+    },
+    "opacity": {
+      "type": "integer",
+      "minimum": 20,
+      "maximum": 100
+    },
+    "size": {
+      "type": "integer",
+      "minimum": 70,
+      "maximum": 130
+    }
+  }
+}
