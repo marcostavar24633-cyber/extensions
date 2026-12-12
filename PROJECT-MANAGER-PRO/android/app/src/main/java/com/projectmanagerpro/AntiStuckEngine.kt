@@ -8,8 +8,11 @@ class AntiStuckEngine {
  fun evaluate(response:String?,threshold:Int,autoConfirm:Boolean=false):Decision{
   if(response.isNullOrBlank())return Decision(note="Ответ недоступен для анализа")
   val normalized=response.lowercase(java.util.Locale.ROOT).replace(Regex("\\s+")," ").trim()
-  val question=normalized.trim().substringAfterLast('\n').trim()
+  val question=normalized
+  if(normalized.contains("требуется подтверждение пользователя")||normalized.contains("требуется вмешательство пользователя")||normalized.contains("требуется ваше подтверждение")||normalized.contains("requires your confirmation"))return Decision(stop="Антитупик: требуется подтверждение пользователя")
   if(autoConfirm && question in setOf("продолжить разработку?","продолжать работу?","перейти к следующему этапу?","продолжить?")){
+   if(previous==normalized)return Decision(stop="Повторный запрос подтверждения: нужна проверка")
+   previous=normalized
    return Decision(command="Да, продолжай",note="Автоподтверждение продолжения")
   }
   val old=previous
