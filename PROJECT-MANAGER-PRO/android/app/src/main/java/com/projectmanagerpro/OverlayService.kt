@@ -59,6 +59,7 @@ class OverlayService : Service() {
    }
   }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10)) }, { state ->
    running=state.running
+   if(!running)AutomationAccessibility.instance?.resetPending()
    status.text=if(running) "РАБОТАЕТ" else "СТОП"
    status.setBackgroundColor(if(running) 0xff15803d.toInt() else 0xffb91c1c.toInt())
    diagnostic.text="Отправлено: "+state.completed+" "+state.reason
