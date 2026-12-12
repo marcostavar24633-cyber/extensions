@@ -27,7 +27,13 @@ class OverlayService : Service() {
  override fun onBind(intent: Intent?): IBinder? = null
  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
   if (intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
-  if(intent?.action=="TILE_TOGGLE"){tileToggle?.invoke();refreshTile();return START_NOT_STICKY}
+  if(intent?.action=="TILE_START" || intent?.action=="TILE_STOP"){
+   val desired=intent.action=="TILE_START"
+   if(panelAvailable && running!=desired)tileToggle?.invoke()
+   if(!panelAvailable)stopSelf(startId)
+   refreshTile()
+   return START_NOT_STICKY
+  }
   val manager = getSystemService(NotificationManager::class.java)
   manager.createNotificationChannel(NotificationChannel("overlay", "Плавающая панель", NotificationManager.IMPORTANCE_LOW))
   val stop = PendingIntent.getService(this, 1, Intent(this, OverlayService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
