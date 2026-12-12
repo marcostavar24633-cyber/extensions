@@ -10,3 +10,11 @@ Native Kotlin APK, separate from Chrome extension. Main activity requests overla
 
 ## Acceptance
 Test overlay permission denial/revocation, drag bounds, rotation, collapse, stop, process death, manual drafts, duplicate prevention, offline recovery and unsupported UI. APK build and physical device testing required before release.
+
+## Обновление и подпись
+
+Для push в feature/autoclicker-safe-sessions настройте GitHub Actions Secrets RELEASE_KEYSTORE_BASE64, RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS, RELEASE_KEY_PASSWORD и RELEASE_CERT_SHA256 (строчные hex без разделителей из apksigner verify --print-certs). Используйте постоянный защищённый ключ и храните резервную копию вне Git. Отпечаток сверяйте с первой доверенной версией. Не передавайте ключ в PR. APK_KEYSTORE_BASE64 относится к старой debug-сборке. Если сертификат установленной версии отличается, Android не поддерживает обычную установку поверх неё. Не удаляйте приложение без резервной копии данных.
+
+После проверки подписанного артефакта опубликуйте project-manager-pro-<versionCode>.apk в последнем стабильном GitHub Release этого репозитория. Приложение обращается к публичному API GitHub при запуске панели, сравнивает номер в имени, при ручном обновлении проверяет digest GitHub, пакет, версию и сертификат. Установка требует подтверждения Android. Закрытые репозитории и ответы без digest не поддерживаются.
+
+CI проверяет замену более низкой версии той же debug-сборки с сохранением файла данных. Отдельно проверяйте переход с реального предыдущего APK и сохранение избранного. На Realme проверяйте смену окна, раскрытие панели, адресную строку в режиме редактирования, черновик, исчезновение индикатора генерации и смену вкладки. Если нет доверенного адреса Chrome, WebAPK доступен только для выбора. Если дерево не предоставляет assistant_message, assistant_response или assistant_message_text, продолжение блокируется.

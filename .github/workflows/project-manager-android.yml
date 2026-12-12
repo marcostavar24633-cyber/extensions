@@ -31,6 +31,7 @@ jobs:
         with:
           gradle-version: '8.9'
       - name: Restore persistent signing key
+        if: github.event_name != 'pull_request'
         env:
           APK_KEYSTORE_BASE64: ${{ secrets.APK_KEYSTORE_BASE64 }}
         run: |
@@ -41,6 +42,10 @@ jobs:
             printf '%s' "$APK_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
             chmod 600 "$HOME/.android/debug.keystore"
           fi
+      - name: Prepare lower version for upgrade test
+        run: |
+          APK_VERSION_CODE=$((APK_VERSION_CODE - 1)) gradle assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/previous.apk"
       - run: gradle --no-daemon testDebugUnitTest assembleDebug lintDebug assembleRelease
       - name: Verify APK signature
         run: |
@@ -57,9 +62,49 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          script: adb install PROJECT-MANAGER-PRO/android/app/build/outputs/apk/debug/app-debug.apk && adb shell pm path com.projectmanagerpro.compat
+          script: |
+            adb install "$RUNNER_TEMP/previous.apk"
+            adb shell run-as com.projectmanagerpro.compat mkdir -p shared_prefs
+            adb shell run-as com.projectmanagerpro.compat touch shared_prefs/upgrade-marker
+            adb install -r PROJECT-MANAGER-PRO/android/app/build/outputs/apk/debug/app-debug.apk
+            adb shell run-as com.projectmanagerpro.compat test -f shared_prefs/upgrade-marker
+            adb shell pm path com.projectmanagerpro.compat
       - uses: actions/upload-artifact@v4
         with:
           name: project-manager-pro-android-debug
           path: PROJECT-MANAGER-PRO/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
+      - name: Sign release and check pinned certificate
+        id: release
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feature/autoclicker-safe-sessions'
+        env:
+          STORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD }}
+          CERT: ${{ secrets.RELEASE_CERT_SHA256 }}
+        run: |
+          if [ -z "$STORE" ]; then
+            echo "::warning::Release signing is not configured. Debug only."
+            exit 0
+          fi
+          set -eu
+          umask 077
+          key=$(mktemp)
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$STORE" | base64 -d > "$key"
+          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          apk="project-manager-pro-$APK_VERSION_CODE.apk"
+          "$signer" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          "$signer" verify --verbose --print-certs "$apk" > cert.txt
+          test -n "$CERT"
+          test "$(awk '/certificate SHA-256 digest:/{print $NF}' cert.txt)" = "$CERT"
+          sha256sum "$apk" > "$apk.sha256"
+          echo "signed=true" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        if: steps.release.outputs.signed == 'true'
+        with:
+          name: project-manager-pro-release
+          path: |
+            PROJECT-MANAGER-PRO/android/project-manager-pro-*.apk
+            PROJECT-MANAGER-PRO/android/project-manager-pro-*.apk.sha256

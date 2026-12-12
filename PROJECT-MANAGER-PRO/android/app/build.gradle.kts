@@ -14,3 +14,4 @@ android {
  }
 }
 dependencies { testImplementation("junit:junit:4.13.2") }
+dependencies { implementation("androidx.core:core:1.15.0") }

@@ -166,6 +166,19 @@ class OverlayService : Service() {
    return true
   }
   apply.setOnClickListener{save()}
+  val update=Button(this).apply{
+   text="Обновить приложение"
+   setOnClickListener{
+    engine?.stop("Проверка обновления")
+    startActivity(Intent(this@OverlayService,UpdateActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+   }
+  }
+  details.addView(update)
+  Thread{
+   runCatching{Updates.latest(applicationContext)}.getOrNull()?.let{release->
+    update.post{update.text="Обновить приложение · ${release.code}"}
+   }
+  }.start()
   val viewStart=details.childCount
   val size=SeekBar(this).apply {max=60;progress=prefs.getInt("size",100).coerceIn(70,130)-70}
   fun applySize(percent:Int){
