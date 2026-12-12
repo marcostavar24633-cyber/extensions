@@ -132,6 +132,7 @@ class AutomationAccessibility : AccessibilityService() {
  val preparingSend get()=staged!=null
  val awaitingDelivery get()=pendingWindow!=null
  private var manual=false
+ private var requestedFocus:Node?=null
  private var preparedButton:Node?=null
  private var releasedFocus=false
  private var pendingWindow:Int?=null
@@ -146,7 +147,7 @@ class AutomationAccessibility : AccessibilityService() {
   progress=reason
   return SessionEngine.Result.UNCERTAIN
  }
- fun resetPending(){manual=false;preparedButton=null;releasedFocus=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
+ fun resetPending(){requestedFocus=null;manual=false;preparedButton=null;releasedFocus=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
  fun attempt(command:String,manualSend:Boolean=false):SessionEngine.Result {
   progress=null
   pendingWindow?.let { window ->
@@ -198,6 +199,14 @@ class AutomationAccessibility : AccessibilityService() {
    val disabled=control!=null && control.refresh() && control.sendControl() && !control.isEnabled
    if(targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.editor() ||
      !editor.snapshot().canPrepare(controls.size,disabled,editor.composerHint()))return SessionEngine.Result.BLOCKED
+   if(bound?.pkg=="com.android.chrome" && !editor.isFocused && requestedFocus==null &&
+     editor.actionList.any{it.id==Node.ACTION_FOCUS}){
+    requestedFocus=editor
+    editor.performAction(Node.ACTION_FOCUS)
+    progress="Фокусируем поле Chrome · проверяем повторно"
+    return SessionEngine.Result.WAIT
+   }
+   if(requestedFocus!=null && editor!=requestedFocus && !editor.composerHint())return fail("После фокусировки изменилось поле")
    if(!editor.enterCommand(command))return fail("Android не подтвердил ввод текста")
    progress="Текст введён · ждём кнопку"
    manual=manualSend

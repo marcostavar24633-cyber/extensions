@@ -18,7 +18,10 @@ class BrowserSubmissionTest {
    }
    SystemClock.sleep(200)
   }
-  error("Timed out waiting for $description")
+  val root=automation.rootInActiveWindow
+  val dump=if(root?.packageName?.toString()=="com.projectmanagerpro.compat")
+   nodes(root).joinToString{"${it.className} ${it.label()} visible=${it.isVisibleToUser} click=${it.canClick()}"} else "lost window"
+  error("Timed out waiting for $description | $dump")
  }
 
  @Test fun delayedWebSend(){
@@ -37,7 +40,7 @@ class BrowserSubmissionTest {
      <script>
       const editor=document.querySelector('#box'), btn=document.querySelector('#submitBtn');
       let sent=0;
-      editor.oninput=()=>setTimeout(()=>btn.hidden=false,400);
+      editor.oninput=()=>{document.querySelector('#receipt').innerText='Input event';setTimeout(()=>btn.hidden=false,400);};
       btn.onclick=()=>{
        if(editor.innerText.trim()!=='Continue')return;
        document.querySelector('#receipt').innerText='Delivered '+(++sent);
@@ -48,6 +51,9 @@ class BrowserSubmissionTest {
     """.trimIndent(),"text/html","UTF-8",null)
    }
    val input=awaitNode("editable"){it.editor()}
+   if(!input.isFocused)input.performAction(Node.ACTION_FOCUS)
+   SystemClock.sleep(1000)
+   check(input.refresh())
    check(input.enterCommand("Continue"))
    val send=awaitNode("enabled send"){it.sendButton() && it.isEnabled}
    check(!send.submitOnce(input,"Changed",true))
