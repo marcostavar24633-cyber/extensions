@@ -62,7 +62,7 @@ class OverlayService : Service() {
    if(!running)AutomationAccessibility.instance?.resetPending()
    status.text=if(running) "РАБОТАЕТ" else "СТОП"
    status.setBackgroundColor(if(running) 0xff15803d.toInt() else 0xffb91c1c.toInt())
-   diagnostic.text="Отправлено: "+state.completed+" "+state.reason
+   diagnostic.text="Отправлено: "+state.completed+" "+state.reason+if(state.remainingSeconds>0) " · "+state.remainingSeconds+" с" else ""
    if(!running && state.reason.isNotBlank())Toast.makeText(this,state.reason,Toast.LENGTH_SHORT).show()
   })
   status.setOnClickListener {
