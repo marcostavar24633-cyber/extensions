@@ -17,6 +17,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  private var responseDue=false
  private var nextCommand:String?=null
  private var lostSince:Long?=null
+ private var intervalLostSince:Long?=null
  private var generation=0
  private fun later(delay:Long){
   val token=generation
@@ -30,7 +31,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   if(state.running)return
   val c=settings()
   if(c.command.isBlank()){publish(State(reason="Пустая команда"));return}
-  lostSince=null
+  lostSince=null;intervalLostSince=null
   antiStuck.reset();correctionStep=0;responseDue=false;nextCommand=null
   lastConfirmed=null
   waitStarted=clock()
@@ -67,7 +68,19 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   val now=clock()
   val remaining=lastConfirmed?.let{(it+c.intervalSeconds.coerceIn(1,3600)*1000L-now).coerceAtLeast(0L)} ?: 0L
   if(!responseDue && lastConfirmed!=null){
-   adapter.intervalProblem()?.let{publish(state.copy(reason=it,remainingSeconds=0));stop(it);return}
+   val issue=adapter.intervalProblem()
+   if(issue!=null){
+    val since=intervalLostSince ?: now.also{intervalLostSince=it}
+    if(now-since>=60000L){stop(issue);return}
+    publish(state.copy(reason=issue+" · ожидание восстановления",remainingSeconds=0))
+    later(1000L);return
+   }
+   if(intervalLostSince!=null){
+    intervalLostSince=null
+    lastConfirmed=now
+    publish(state.copy(reason="Ответ восстановлен · интервал",remainingSeconds=c.intervalSeconds.coerceIn(1,3600)))
+    later(1000L);return
+   }
   }
   if(!responseDue && remaining>0){publish(state.copy(remainingSeconds=((remaining+999)/1000).toInt(),reason=intervalNote));later(minOf(1000L,remaining));return}
   if(state.remainingSeconds!=0)publish(state.copy(remainingSeconds=0,reason=""))
