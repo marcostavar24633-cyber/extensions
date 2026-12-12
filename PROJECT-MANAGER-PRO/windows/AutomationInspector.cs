@@ -2,6 +2,20 @@ using System.Windows.Automation;
 namespace ProjectManagerPro;
 public static class AutomationInspector {
  public record Inspection(bool Ready,string Reason);
+ public static SessionEngine.Outcome Prepare(WindowDiscovery.Target target,string command){
+  try{
+   if(!Inspect(target).Ready)return SessionEngine.Outcome.Blocked;
+   var root=AutomationElement.FromHandle(target.Handle);
+   if(root.Current.ProcessId!=target.ProcessId)return SessionEngine.Outcome.Blocked;
+   var edits=root.FindAll(TreeScope.Descendants,new PropertyCondition(AutomationElement.ControlTypeProperty,ControlType.Edit)).Cast<AutomationElement>().Where(x=>x.Current.IsEnabled&&!x.Current.IsOffscreen&&!x.Current.IsPassword&&x.TryGetCurrentPattern(ValuePattern.Pattern,out _)).ToArray();
+   if(edits.Length!=1)return SessionEngine.Outcome.Blocked;
+   var value=(ValuePattern)edits[0].GetCurrentPattern(ValuePattern.Pattern);
+   if(value.Current.IsReadOnly||!string.IsNullOrWhiteSpace(value.Current.Value))return SessionEngine.Outcome.Blocked;
+   value.SetValue(command);
+   // Do not invoke Send until the target-specific verification path is tested.
+   return SessionEngine.Outcome.Uncertain;
+  }catch(Exception){return SessionEngine.Outcome.Uncertain;}
+ }
  public static Inspection Inspect(WindowDiscovery.Target target){
   try{
    var root=AutomationElement.FromHandle(target.Handle);
