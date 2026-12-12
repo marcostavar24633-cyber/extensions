@@ -53,11 +53,12 @@ class PanelWindow : Form {
   if(targets.SelectedItem is not WindowDiscovery.Target target){MessageBox.Show("Выберите окно ChatGPT");return;}
   if(!string.Equals(target.Name,"ChatGPT",StringComparison.OrdinalIgnoreCase)){MessageBox.Show("Поддерживается только ChatGPT");return;}
   using var cts=new CancellationTokenSource();session=cts;
+  var inspector=new AutomationInspector();
   targets.Enabled=false;refresh.Enabled=false;
   details.Visible=false;expand.Text="▼";
   try{
    await engine.RunAsync(()=>new SessionEngine.Config(command.Text,(int)interval.Value,(int)limit.Value),
-    (text,token)=>Task.Run(()=>{token.ThrowIfCancellationRequested();return AutomationInspector.Prepare(target,text);},token),
+    (text,token)=>Task.Run(()=>{token.ThrowIfCancellationRequested();return inspector.Prepare(target,text,token);},token),
     state=>{if(IsDisposed||Disposing)return;toggle.Text=state.Running?"РАБОТАЕТ":"СТОП";toggle.BackColor=state.Running?Color.ForestGreen:Color.Firebrick;diagnostic.Text=$"Отправлено: {state.Completed} {state.Reason}";},cts.Token);
   }finally{session=null;if(!IsDisposed&&!Disposing){targets.Enabled=true;refresh.Enabled=true;}}
  };
