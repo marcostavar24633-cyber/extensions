@@ -83,6 +83,21 @@ class AutomationAccessibility : AccessibilityService() {
   pendingSince=android.os.SystemClock.elapsedRealtime()
   return SessionEngine.Result.WAIT
  }
+ fun completedResponse():String? {
+  val root=rootInActiveWindow ?: return null
+  if(root.packageName?.toString()!="com.openai.chatgpt"||inspectChat().reason=="Ответ генерируется")return null
+  val q=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>();q.add(root)
+  val answers=mutableListOf<String>();var count=0
+  while(q.isNotEmpty()&&count++<1500){
+   val n=q.removeFirst()
+   val id=n.viewIdResourceName?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
+   if(n.isVisibleToUser&&!n.isEditable&&id in setOf("assistant_message","assistant_response","assistant_message_text")){
+    n.text?.toString()?.takeIf{it.isNotBlank()}?.let{answers.add(it)}
+   }
+   for(i in 0 until n.childCount)n.getChild(i)?.let{q.add(it)}
+  }
+  return if(q.isEmpty())answers.lastOrNull() else null
+ }
  fun activeSupportedPackage():String? {
   val root=rootInActiveWindow ?: return null
   return root.packageName?.toString()?.takeIf{it=="com.openai.chatgpt"||it=="com.android.chrome"}
