@@ -36,7 +36,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   if(c.command.isBlank()||state.completed>=c.maxIterations.coerceIn(1,1000)){stop("Лимит или пустая команда");return}
   val now=android.os.SystemClock.elapsedRealtime()
   val remaining=lastConfirmed?.let{(it+c.intervalSeconds.coerceIn(1,3600)*1000L-now).coerceAtLeast(0L)} ?: 0L
-  if(remaining>0){publish(state.copy(remainingSeconds=((remaining+999)/1000).toInt(),reason="Интервал"));handler.postDelayed(tick,minOf(1000L,remaining));return}
+  if(!responseDue && remaining>0){publish(state.copy(remainingSeconds=((remaining+999)/1000).toInt(),reason="Интервал"));handler.postDelayed(tick,minOf(1000L,remaining));return}
   if(state.remainingSeconds!=0)publish(state.copy(remainingSeconds=0,reason=""))
   if(responseDue && adapter.responseBusy()){
    if(now-waitStarted>900000L){stop("Истекло время ожидания ответа");return}
@@ -44,7 +44,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   }
   if(responseDue){
    val response=adapter.completedResponse()
-   if(response==null){responseDue=false;if(c.antiStuck)publish(state.copy(reason="Антитупик: текст ответа недоступен"))}
+   if(response==null){if(now-waitStarted>900000L){stop("Ответ не подтверждён");return};publish(state.copy(reason="Ожидание подтверждения ответа"));handler.postDelayed(tick,1000L);return}
    if(response!=null){
     responseDue=false
     if(c.antiStuck){
@@ -54,10 +54,11 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
      if(decision.note.isNotBlank())publish(state.copy(reason=decision.note))
     }
    }
+   lastConfirmed=now;waitStarted=now;handler.postDelayed(tick,1000L);return
   }
   val result=try{adapter.attempt(nextCommand ?: c.command)}catch(e:Exception){Result.UNCERTAIN}
   when(result){
-   Result.CONFIRMED->{nextCommand=null;responseDue=true;waitStarted=android.os.SystemClock.elapsedRealtime();lastConfirmed=waitStarted;publish(state.copy(completed=state.completed+1,reason=""))}
+   Result.CONFIRMED->{nextCommand=null;responseDue=true;waitStarted=android.os.SystemClock.elapsedRealtime();lastConfirmed=null;publish(state.copy(completed=state.completed+1,reason=""))}
    Result.WAIT->{if(android.os.SystemClock.elapsedRealtime()-waitStarted>900000L){stop("Истекло время ожидания");return}}
    Result.BLOCKED->{stop("Требуется вмешательство");return}
    Result.UNCERTAIN->{stop("Отправка не подтверждена");return}
