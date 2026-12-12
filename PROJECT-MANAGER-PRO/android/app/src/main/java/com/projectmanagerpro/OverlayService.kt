@@ -59,7 +59,7 @@ class OverlayService : Service() {
     if(prefs.getInt("target",0)!=0)return SessionEngine.Result.BLOCKED
     return AutomationAccessibility.instance?.attempt(command) ?: SessionEngine.Result.BLOCKED
    }
-  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),prefs.getInt("maxIterations",100),prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3)) }, { state ->
+  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),prefs.getInt("maxIterations",100),prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false)) }, { state ->
    running=state.running
    if(!running)AutomationAccessibility.instance?.resetPending()
    status.text=if(running) "РАБОТАЕТ" else "СТОП"
@@ -140,6 +140,7 @@ class OverlayService : Service() {
    override fun onStartTrackingTouch(s:SeekBar?){}
    override fun onStopTrackingTouch(s:SeekBar?){}
   })})
+  details.addView(Switch(this).apply{text="Автоподтверждение продолжения";isChecked=prefs.getBoolean("autoConfirm",false);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoConfirm",checked).apply()}})
   root.addView(details)
   val autoCollapse=Switch(this).apply{text="Сворачивать при запуске";isChecked=prefs.getBoolean("autoCollapse",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoCollapse",checked).apply()}}
   details.addView(autoCollapse)
