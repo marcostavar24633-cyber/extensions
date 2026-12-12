@@ -40,27 +40,33 @@ class OverlayService : Service() {
   val details = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; visibility=View.GONE }
   val command=EditText(this).apply { setText(prefs.getString("command","Продолжай разработку")); hint="Команда" }
   val interval=EditText(this).apply { inputType=2; setText(prefs.getInt("interval",10).toString()); hint="Интервал, сек." }
-  val targets = listOf("ChatGPT", "Chrome", "Другой браузер")
-  val target = Spinner(this).apply {
-   adapter = ArrayAdapter(this@OverlayService, android.R.layout.simple_spinner_dropdown_item, targets)
-   setSelection(prefs.getInt("target",0).coerceIn(0,targets.lastIndex))
-   onItemSelectedListener = object: AdapterView.OnItemSelectedListener {
-    override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){prefs.edit().putInt("target",position).apply()}
-    override fun onNothingSelected(parent:AdapterView<*>?) {}
+  val target = Spinner(this)
+  var selectedPackage:String?=null
+  fun refreshTarget(){
+   val active=AutomationAccessibility.instance?.activeSupportedPackage()
+   selectedPackage=null
+   target.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,if(active=="com.openai.chatgpt")listOf("Выберите приложение","ChatGPT — активное окно")else listOf("Нет поддерживаемого активного окна"))
+   target.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+    override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){if(!running)selectedPackage=if(position==1)active else null}
+    override fun onNothingSelected(parent:AdapterView<*>?){if(!running)selectedPackage=null}
    }
+   diagnostic.text=if(AutomationAccessibility.instance==null)"Служба не подключена" else if(active==null)"Откройте ChatGPT и сверните панель" else "Выберите обнаруженное приложение"
   }
-  details.addView(TextView(this).apply { text="Целевое приложение (профиль)" })
+  details.addView(TextView(this).apply{text="Активное приложение"})
   details.addView(target)
+  details.addView(Button(this).apply{text="Обновить список";setOnClickListener{if(!running)refreshTarget()}})
+  refreshTarget()
   details.addView(permission); details.addView(inspect); details.addView(diagnostic)
   engine=SessionEngine(object:SessionEngine.Adapter {
    override fun responseBusy():Boolean=AutomationAccessibility.instance?.inspectChat()?.reason=="Ответ генерируется"
    override fun completedResponse():String?=AutomationAccessibility.instance?.completedResponse()
    override fun attempt(command:String):SessionEngine.Result {
-    if(prefs.getInt("target",0)!=0)return SessionEngine.Result.BLOCKED
+    if(selectedPackage!="com.openai.chatgpt")return SessionEngine.Result.BLOCKED
     return AutomationAccessibility.instance?.attempt(command) ?: SessionEngine.Result.BLOCKED
    }
   }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),prefs.getInt("maxIterations",100),prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false)) }, { state ->
    running=state.running
+   target.isEnabled=!running
    if(!running)AutomationAccessibility.instance?.resetPending()
    status.text=if(running) "РАБОТАЕТ" else "СТОП"
    status.setBackgroundColor(if(running) 0xff15803d.toInt() else 0xffb91c1c.toInt())
@@ -68,7 +74,7 @@ class OverlayService : Service() {
    if(!running && state.reason.isNotBlank())Toast.makeText(this,state.reason,Toast.LENGTH_SHORT).show()
   })
   status.setOnClickListener {
-   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else { if(prefs.getBoolean("autoCollapse",true)&&details.visibility==View.VISIBLE)expand.performClick();engine?.start() }
+   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(selectedPackage==null)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { if(prefs.getBoolean("autoCollapse",true)&&details.visibility==View.VISIBLE)expand.performClick();engine?.start() }
   }
   details.addView(command); details.addView(interval)
   val presets=Spinner(this)
