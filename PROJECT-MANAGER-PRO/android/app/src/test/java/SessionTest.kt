@@ -44,6 +44,30 @@ class SessionTest {
   config=config.copy(intervalSeconds=2);tick(93000)
   check(calls==listOf("one","two") && !state.running && queue.isEmpty())
  }
+ @Test fun editingAndLostTarget(){
+  var problem:String?=null
+  var editing=true
+  var state=SessionEngine.State()
+  val queue=java.util.ArrayDeque<Runnable>()
+  var calls=0
+  val engine=SessionEngine(object:SessionEngine.Adapter{
+   override fun editing()=editing
+   override fun problem()=problem
+   override fun attempt(command:String):SessionEngine.Result{
+    calls++;return SessionEngine.Result.CONFIRMED
+   }
+  },{SessionEngine.Config("go",1)},{state=it},{0L},{r,_->queue.add(r)})
+  engine.start();queue.remove().run()
+  check(calls==0 && state.running)
+  editing=false;queue.remove().run()
+  check(calls==1 && state.completed==1)
+  problem="Окно изменилось";queue.remove().run()
+  check(!state.running && state.completed==1 && state.reason==problem)
+  engine.start();engine.stop();engine.start()
+  problem="Черновик"
+  queue.remove().run();check(state.running)
+  queue.remove().run();check(!state.running && calls==1)
+ }
  @Test fun decisions(){
   val engine=AntiStuckEngine()
   check(engine.evaluate("Удалить?",2,true,false).stop!=null)
