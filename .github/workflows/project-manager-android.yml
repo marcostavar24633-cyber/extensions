@@ -49,7 +49,7 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          script: adb install PROJECT-MANAGER-PRO/android/app/build/outputs/apk/debug/app-debug.apk && adb shell pm path com.projectmanagerpro
+          script: adb install PROJECT-MANAGER-PRO/android/app/build/outputs/apk/debug/app-debug.apk && adb shell pm path com.projectmanagerpro.compat
       - uses: actions/upload-artifact@v4
         with:
           name: project-manager-pro-android-debug
