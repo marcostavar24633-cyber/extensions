@@ -20,7 +20,7 @@ class OverlayService : Service() {
   val manager = getSystemService(NotificationManager::class.java)
   manager.createNotificationChannel(NotificationChannel("overlay", "Плавающая панель", NotificationManager.IMPORTANCE_LOW))
   val stop = PendingIntent.getService(this, 1, Intent(this, OverlayService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
-  startForeground(1, Notification.Builder(this,"overlay").setSmallIcon(android.R.drawable.ic_media_pause).setContentTitle("Project Manager Pro").setContentText("Панель открыта; автоматизация не подключена").addAction(Notification.Action.Builder(null,"Закрыть",stop).build()).build())
+  startForeground(1, Notification.Builder(this,"overlay").setSmallIcon(android.R.drawable.ic_media_pause).setContentTitle("Project Manager Pro").setContentText("Плавающая панель активна").addAction(Notification.Action.Builder(null,"Закрыть",stop).build()).build())
   if (!Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
   if (panel == null) showPanel()
   return START_NOT_STICKY
@@ -57,7 +57,7 @@ class OverlayService : Service() {
     if(prefs.getInt("target",0)!=0)return SessionEngine.Result.BLOCKED
     return AutomationAccessibility.instance?.attempt(command) ?: SessionEngine.Result.BLOCKED
    }
-  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10)) }, { state ->
+  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),prefs.getInt("maxIterations",100)) }, { state ->
    running=state.running
    if(!running)AutomationAccessibility.instance?.resetPending()
    status.text=if(running) "РАБОТАЕТ" else "СТОП"
@@ -69,6 +69,13 @@ class OverlayService : Service() {
    if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else engine?.start()
   }
   details.addView(command); details.addView(interval)
+  val limit=EditText(this).apply { inputType=2; setText(prefs.getInt("maxIterations",100).toString()); hint="Максимум итераций" }
+  details.addView(TextView(this).apply{text="Максимум итераций (1–1000)"});details.addView(limit)
+  limit.addTextChangedListener(object:android.text.TextWatcher {
+   override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+   override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){s?.toString()?.toIntOrNull()?.takeIf{it in 1..1000}?.let{prefs.edit().putInt("maxIterations",it).apply()}}
+   override fun afterTextChanged(s:android.text.Editable?){}
+  })
   val watcher=object:android.text.TextWatcher {
    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){
