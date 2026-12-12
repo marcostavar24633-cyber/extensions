@@ -1,5 +1,10 @@
 name: Project Manager Pro Android
 on:
+  push:
+    branches: [feature/autoclicker-safe-sessions]
+    paths:
+      - 'PROJECT-MANAGER-PRO/android/**'
+      - '.github/workflows/project-manager-android.yml'
   pull_request:
     paths:
       - 'PROJECT-MANAGER-PRO/android/**'
