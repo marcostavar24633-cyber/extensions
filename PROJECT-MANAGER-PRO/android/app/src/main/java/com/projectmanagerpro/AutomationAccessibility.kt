@@ -1,5 +1,6 @@
 package com.projectmanagerpro
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
 import android.view.inputmethod.EditorInfo
 import android.view.accessibility.AccessibilityEvent
 
@@ -144,6 +145,9 @@ class AutomationAccessibility : AccessibilityService() {
  private var route="Кнопка"
  private var requestedFocus:Node?=null
  private var preparedButton:Node?=null
+ private var preparedBounds:TapBounds?=null
+ private var gestureToken=0L
+ private var cancelled=false
  private var clickObserved=false
  private var dispatchTime=Long.MAX_VALUE
  private fun actionStatus()=when {
@@ -163,10 +167,11 @@ class AutomationAccessibility : AccessibilityService() {
   progress=reason
   return SessionEngine.Result.UNCERTAIN
  }
- fun resetPending(){route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
- fun attempt(command:String,manualSend:Boolean=false,shortcut:Boolean=false):SessionEngine.Result {
+ fun resetPending(){gestureToken++;cancelled=false;preparedBounds=null;route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
+ internal fun attempt(command:String,manualSend:Boolean=false,shortcut:Boolean=false,panel:TapBounds?=null):SessionEngine.Result {
   progress=null
   pendingWindow?.let { window ->
+   if(cancelled)return fail("Android отменил касание. Повтор отключён")
    val current=targetRoot() ?: return SessionEngine.Result.UNCERTAIN
    if(current.windowId!=window || !trusted(current)){resetPending();return SessionEngine.Result.UNCERTAIN}
    val snapshot=inspectChat()
@@ -279,6 +284,7 @@ class AutomationAccessibility : AccessibilityService() {
     return fail("Перед нажатием изменились окно, поле или кнопка")
    if(preparedButton!=send){
     preparedButton=send
+    preparedBounds=send.screenBox()
     // Do not move focus off the editor: blur can hide the IME and replace the button.
     refreshAfterAction=true
     progress="Проверяем стрелку без смены фокуса"
@@ -287,6 +293,18 @@ class AutomationAccessibility : AccessibilityService() {
   }
   val active=targetRoot() ?: return fail("Фокус изменился до отправки")
   if(active.key()!=root.key())return fail("Окно изменилось до отправки")
+  if(chrome && !shortcut && !editorOnly){
+   val button=send ?: return fail("Стрелка исчезла")
+   val livePanel=panel ?: return fail("Не определены границы панели")
+   if(preparedBounds!=button.screenBox())return fail("Стрелка сместилась. Касание отменено")
+   if(!inspectChat().ready || targetRoot()?.key()!=active.key() || !editor.refresh() ||
+     !editor.editor() || !editor.snapshot().matchesInput(expected))
+    return fail("Перед касанием изменились чат или текст")
+   val point=verifiedCenter(button,editor,preparedBounds,windows,livePanel,resources.displayMetrics.density)
+    ?: return fail("Стрелка перекрыта или вышла за границы окна. Касание отменено")
+   if(targetRoot()?.key()!=active.key())return fail("Перед касанием изменилось окно")
+   return tapOnce(point,expected,root.windowId)
+  }
   // Pin the attempt before dispatch. A late response cannot trigger a second path.
   staged=null;stagedEditor=null
   clickedText=expected
@@ -331,6 +349,27 @@ class AutomationAccessibility : AccessibilityService() {
    return fail("Android не подтвердил нажатие. Повтор отменён")
   refreshAfterAction=true
   progress="$route · отправка не подтверждена"
+  return SessionEngine.Result.WAIT
+ }
+ private fun tapOnce(point:TapBounds,expected:String,window:Int):SessionEngine.Result {
+  val path=android.graphics.Path().apply{moveTo(point.x.toFloat(),point.y.toFloat())}
+  val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,65)).build()
+  val token=++gestureToken
+  // Mark in flight before dispatch. Neither callback is a delivery receipt.
+  staged=null;stagedEditor=null;clickedText=expected
+  pendingWindow=window;pendingSince=android.os.SystemClock.elapsedRealtime()
+  dispatchTime=android.os.SystemClock.uptimeMillis()
+  route="Касание запрошено"
+  val accepted=dispatchGesture(gesture,object:GestureResultCallback(){
+   override fun onCompleted(gestureDescription:GestureDescription){
+    if(gestureToken==token){route="Касание выполнено";refreshAfterAction=true}
+   }
+   override fun onCancelled(gestureDescription:GestureDescription){
+    if(gestureToken==token)cancelled=true
+   }
+  },null)
+  if(!accepted)return fail("Android отклонил касание. Проверьте службу специальных возможностей")
+  progress="Одно касание · ждём подтверждение"
   return SessionEngine.Result.WAIT
  }
  private fun answer():String? {

@@ -1,6 +1,9 @@
 package com.projectmanagerpro
 
 import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.InputDevice
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.view.accessibility.AccessibilityNodeInfo as Node
 import android.webkit.WebView
 import androidx.test.core.app.ActivityScenario
@@ -33,7 +36,9 @@ class BrowserSubmissionTest {
 
  @Test fun ctrlEnterWithoutBlur()=exercise(true,true,true)
 
- private fun exercise(requireFocus:Boolean,rejectOnBlur:Boolean=false,shortcut:Boolean=false){
+ @Test fun touchConfirmedArrow()=exercise(true,touch=true)
+
+ private fun exercise(requireFocus:Boolean,rejectOnBlur:Boolean=false,shortcut:Boolean=false,touch:Boolean=false){
   // Cold WebView initialization can recreate the launcher. Initialize the
   // provider before launching and restore the fixture on every new instance.
   val instrumentation=InstrumentationRegistry.getInstrumentation()
@@ -55,7 +60,8 @@ class BrowserSubmissionTest {
      <p id="receipt"></p>
      <script>
       const editor=document.querySelector('#box'), btn=document.querySelector('#submitBtn');
-      let sent=0;
+      let sent=0, touches=0;
+      btn.addEventListener('touchstart',()=>touches++);
       editor.oninput=()=>{document.querySelector('#receipt').innerText='Input event';setTimeout(()=>btn.hidden=false,400);};
       let enters=0;
       // Model a mobile composer that invalidates a prepared control on early blur.
@@ -72,7 +78,7 @@ class BrowserSubmissionTest {
       };
       btn.onclick=()=>{if(!$shortcut)deliver();};
       function deliver(){
-       if(enters || editor.innerText.trim()!=='Continue')return;
+       if(($touch && touches!==1) || enters || editor.innerText.trim()!=='Continue')return;
        document.querySelector('#receipt').innerText='Delivered '+(++sent);
        editor.textContent='';
        btn.disabled=true;
@@ -99,7 +105,20 @@ class BrowserSubmissionTest {
     SystemClock.sleep(1000)
     val refreshed=awaitNode("same send with editor focused"){it.sendButton() && it.isEnabled}
     check(refreshed==send && input.refresh() && input.isFocused)
-    if(shortcut){
+    if(touch){
+     val info=automation.serviceInfo
+     info.flags=info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+     automation.serviceInfo=info
+     val stable=send.screenBox()
+     val point=checkNotNull(verifiedCenter(refreshed,input,stable,automation.windows,null,app.resources.displayMetrics.density))
+     val now=SystemClock.uptimeMillis()
+     for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)){
+      val event=MotionEvent.obtain(now,SystemClock.uptimeMillis(),action,point.x.toFloat(),point.y.toFloat(),0)
+      event.source=InputDevice.SOURCE_TOUCHSCREEN
+      try{check(automation.injectInputEvent(event,true))}finally{event.recycle()}
+      SystemClock.sleep(65)
+     }
+    }else if(shortcut){
      scenario.onActivity{ctrlEnter{event->check(connection.sendKeyEvent(event))}}
     }else check(refreshed.submitOnce(input,"Continue",true))
    }else check(send.submitOnce(input,"Continue",true))

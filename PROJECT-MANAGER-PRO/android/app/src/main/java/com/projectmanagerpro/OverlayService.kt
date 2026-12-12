@@ -147,7 +147,10 @@ class OverlayService : Service() {
      expand.performClick()
      return SessionEngine.Result.WAIT
     }
-    val result=service.attempt(command,manualSend.isChecked,shortcut.isChecked)
+    val location=IntArray(2)
+    root.getLocationOnScreen(location)
+    val panelBox=TapBounds(location[0],location[1],location[0]+root.width,location[1]+root.height)
+    val result=service.attempt(command,manualSend.isChecked,shortcut.isChecked,panelBox)
     if(service.awaitingDelivery && manualSend.isChecked && !manualNotice){
      manualNotice=true
      Toast.makeText(this@OverlayService,"Нажмите стрелку отправки в чате",Toast.LENGTH_LONG).show()

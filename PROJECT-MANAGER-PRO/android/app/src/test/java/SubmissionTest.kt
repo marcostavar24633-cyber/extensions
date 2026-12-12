@@ -3,6 +3,17 @@ import org.junit.Test
 import android.view.inputmethod.EditorInfo
 
 class SubmissionTest {
+ @Test fun stableCenterOnly(){
+  val app=TapBounds(0,0,1080,2400)
+  val button=TapBounds(900,1200,1020,1320)
+  check(button.x==960 && button.y==1260)
+  check(safeCenter(button,button,app,listOf(TapBounds(0,1400,1080,2400)),3f))
+  check(!safeCenter(null,button,app,emptyList(),3f))
+  check(!safeCenter(button.copy(top=1201),button,app,emptyList(),3f))
+  check(!safeCenter(button,button,app,listOf(TapBounds(900,1100,1000,1300)),3f))
+  check(!safeCenter(button,button,app.copy(bottom=1300),emptyList(),3f))
+  check(!safeCenter(app,app,app,emptyList(),3f))
+ }
  @Test fun declaredSendOnly(){
   val pkg="com.android.chrome"
   check(explicitSend(pkg,EditorInfo.IME_ACTION_SEND,0))
