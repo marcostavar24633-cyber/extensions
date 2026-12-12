@@ -85,6 +85,7 @@ class OverlayService : Service() {
   var editing=false
   engine=SessionEngine(object:SessionEngine.Adapter {
    override fun editing()=editing
+   override fun progress()=AutomationAccessibility.instance?.progress
    override fun problem():String? {
     val service=AutomationAccessibility.instance ?: return "Служба отключена"
     val state=service.inspectChat()

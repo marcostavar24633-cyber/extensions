@@ -10,7 +10,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  data class Config(val command:String,val intervalSeconds:Int,val maxIterations:Int=1000,val antiStuck:Boolean=true,val repeatThreshold:Int=3,val autoConfirm:Boolean=false)
  data class State(val running:Boolean=false,val completed:Int=0,val reason:String="",val remainingSeconds:Int=0)
  enum class Result { CONFIRMED, WAIT, BLOCKED, UNCERTAIN }
- interface Adapter { fun attempt(command:String):Result; fun completedResponse():String?=null; fun problem():String?=null; fun editing():Boolean=false }
+ interface Adapter { fun progress():String?=null; fun attempt(command:String):Result; fun completedResponse():String?=null; fun problem():String?=null; fun editing():Boolean=false }
  private val antiStuck=AntiStuckEngine()
  private var responseDue=false
  private var nextCommand:String?=null
@@ -62,9 +62,9 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   val result=try{adapter.attempt(command)}catch(e:Exception){Result.UNCERTAIN}
   when(result){
    Result.CONFIRMED->{nextCommand=null;responseDue=true;waitStarted=clock();lastConfirmed=null;publish(state.copy(completed=state.completed+1,reason=""))}
-   Result.WAIT->{if(clock()-waitStarted>900000L){stop("Истекло время ожидания");return}}
+   Result.WAIT->{adapter.progress()?.let{publish(state.copy(reason=it))};if(clock()-waitStarted>900000L){stop("Истекло время ожидания");return}}
    Result.BLOCKED->{stop("Требуется вмешательство");return}
-   Result.UNCERTAIN->{stop("Отправка не подтверждена");return}
+   Result.UNCERTAIN->{stop(adapter.progress() ?: "Отправка не подтверждена");return}
   }
   if(state.running)later(1000L)
  }
