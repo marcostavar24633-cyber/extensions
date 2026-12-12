@@ -66,7 +66,7 @@ class OverlayService : Service() {
    if(!running && state.reason.isNotBlank())Toast.makeText(this,state.reason,Toast.LENGTH_SHORT).show()
   })
   status.setOnClickListener {
-   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else engine?.start()
+   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else { if(prefs.getBoolean("autoCollapse",true)&&details.visibility==View.VISIBLE)expand.performClick();engine?.start() }
   }
   details.addView(command); details.addView(interval)
   val presets=Spinner(this)
@@ -132,6 +132,9 @@ class OverlayService : Service() {
    override fun onStopTrackingTouch(s:SeekBar?) {}
   })
   root.addView(details)
+  val autoCollapse=Switch(this).apply{text="Сворачивать при запуске";isChecked=prefs.getBoolean("autoCollapse",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoCollapse",checked).apply()}}
+  details.addView(autoCollapse)
+  details.addView(Switch(this).apply{text="Привязка к краю";isChecked=prefs.getBoolean("snapEdge",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("snapEdge",checked).apply()}})
   expand.setOnClickListener {
    val opening=details.visibility!=View.VISIBLE
    if(!opening) prefs.edit().putString("command",command.text.toString()).putInt("interval",interval.text.toString().toIntOrNull()?.coerceIn(1,3600)?:10).apply()
@@ -145,7 +148,7 @@ class OverlayService : Service() {
    when(e.actionMasked){
     MotionEvent.ACTION_DOWN->{sx=e.rawX;sy=e.rawY;px=params.x;py=params.y;true}
     MotionEvent.ACTION_MOVE->{val dm=resources.displayMetrics;params.x=(px+(e.rawX-sx).toInt()).coerceIn(0,(dm.widthPixels-root.width).coerceAtLeast(0));params.y=(py+(e.rawY-sy).toInt()).coerceIn(0,(dm.heightPixels-root.height).coerceAtLeast(0));wm.updateViewLayout(root,params);true}
-    MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{prefs.edit().putInt("x",params.x).putInt("y",params.y).apply();true}
+    MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{val right=(resources.displayMetrics.widthPixels-root.width).coerceAtLeast(0);if(prefs.getBoolean("snapEdge",true)){params.x=if(params.x<right/2)0 else right;wm.updateViewLayout(root,params)};prefs.edit().putInt("x",params.x).putInt("y",params.y).apply();true}
     else->false
    }
   }
