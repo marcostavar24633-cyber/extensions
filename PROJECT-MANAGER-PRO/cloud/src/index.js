@@ -1,10 +1,16 @@
 import { DurableObject } from "cloudflare:workers";
+import { inspectProgress } from "./progress.js";
 const json = (value,status=200) => Response.json(value,{status,headers:{"Cache-Control":"no-store"}});
 export default {
  async fetch(request,env){
   if(!env.CONTROL_TOKEN || request.headers.get("Authorization") !== "Bearer "+env.CONTROL_TOKEN) return json({error:"Unauthorized"},401);
-  const match = new URL(request.url).pathname.match(/^\/sessions\/([a-zA-Z0-9_-]{1,64})$/);
+  const match = new URL(request.url).pathname.match(/^\/sessions\/([a-zA-Z0-9_-]{1,64})(?:\/progress)?$/);
   if(!match) return json({error:"Not found"},404);
+  if(new URL(request.url).pathname.endsWith("/progress")){
+   if(request.method!=="GET")return json({error:"Method not allowed"},405);
+   if(!env.GITHUB_REPOSITORY || !env.GITHUB_BRANCH || !env.GITHUB_TOKEN)return json({error:"GitHub not configured"},503);
+   try{return json(await inspectProgress(env.GITHUB_REPOSITORY,env.GITHUB_BRANCH,env.GITHUB_TOKEN));}catch{return json({error:"GitHub inspection failed"},502);}
+  }
   return env.SESSIONS.get(env.SESSIONS.idFromName(match[1])).fetch(request);
  }
 };
