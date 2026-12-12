@@ -9,6 +9,16 @@ import android.view.*
 import android.widget.*
 
 class OverlayService : Service() {
+ companion object {
+  @Volatile var automationRunning=false
+   private set
+  @Volatile var panelAvailable=false
+   private set
+ }
+ private var tileToggle:(()->Unit)?=null
+ private fun refreshTile(){
+  android.service.quicksettings.TileService.requestListeningState(this,ComponentName(this,AutoClickTile::class.java))
+ }
  private lateinit var wm: WindowManager
  private var panel: LinearLayout? = null
  private var engine: SessionEngine? = null
@@ -17,6 +27,7 @@ class OverlayService : Service() {
  override fun onBind(intent: Intent?): IBinder? = null
  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
   if (intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
+  if(intent?.action=="TILE_TOGGLE"){tileToggle?.invoke();refreshTile();return START_NOT_STICKY}
   val manager = getSystemService(NotificationManager::class.java)
   manager.createNotificationChannel(NotificationChannel("overlay", "Плавающая панель", NotificationManager.IMPORTANCE_LOW))
   val stop = PendingIntent.getService(this, 1, Intent(this, OverlayService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
@@ -178,7 +189,10 @@ class OverlayService : Service() {
     }
    }
    trace.record(now,state.reason)
+   val changed=running!=state.running
    running=state.running;completed=state.completed
+   automationRunning=running
+   if(changed)refreshTile()
    target.isEnabled=!running
    manualSend.isEnabled=!running;automatic.isEnabled=!running;shortcut.isEnabled=!running
    val service=AutomationAccessibility.instance
@@ -198,6 +212,7 @@ class OverlayService : Service() {
   status.setOnClickListener {
    if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(AutomationAccessibility.instance?.bound==null)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { Toast.makeText(this,"Отправка · "+mode(),Toast.LENGTH_SHORT).show();sessionLimit=prefs.getInt("maxIterations",100); if(prefs.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
   }
+  tileToggle={status.performClick()}
   details.addView(command)
   details.addView(TextView(this).apply{text="Интервал после ответа · 1–3600 с"})
   details.addView(interval)
@@ -352,7 +367,7 @@ class OverlayService : Service() {
   }
   style(details);tab(0)
   expand.minWidth=dp(42);status.minWidth=dp(64)
-  wm.addView(root,params);panel=root
+  wm.addView(root,params);panel=root;panelAvailable=true;refreshTile()
  }
- override fun onDestroy(){engine?.stop();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
+ override fun onDestroy(){panelAvailable=false;tileToggle=null;engine?.stop();automationRunning=false;refreshTile();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
 }
