@@ -59,7 +59,18 @@ class AutomationAccessibility : AccessibilityService() {
   if(!editor.isShowingHintText&&!editor.text.isNullOrBlank())return SessionEngine.Result.BLOCKED
   val args=android.os.Bundle().apply{putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,command)}
   if(!editor.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,args))return SessionEngine.Result.UNCERTAIN
-  // Leave the prepared draft for explicit review until device-specific send verification is implemented.
+  val updated=rootInActiveWindow ?: return SessionEngine.Result.UNCERTAIN
+  if(updated.packageName?.toString()!="com.openai.chatgpt" || updated.windowId!=root.windowId)return SessionEngine.Result.UNCERTAIN
+  val current=nodes(updated)
+  val composer=current.filter{it.isVisibleToUser&&it.isEditable&&it.isEnabled&&!it.isPassword}.singleOrNull() ?: return SessionEngine.Result.UNCERTAIN
+  if(composer.text?.toString()!=command)return SessionEngine.Result.UNCERTAIN
+  val send=current.filter{n->
+   val label=(n.contentDescription?.toString() ?: n.text?.toString() ?: "").trim().lowercase(java.util.Locale.ROOT)
+   n.isVisibleToUser&&n.isEnabled&&n.isClickable&&label in setOf("send","send message","отправить","отправить сообщение")
+  }.singleOrNull() ?: return SessionEngine.Result.UNCERTAIN
+  if(!send.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))return SessionEngine.Result.UNCERTAIN
+  // A successful accessibility action is not proof of server acceptance.
+  // Stop rather than repeat until asynchronous confirmation is available.
   return SessionEngine.Result.UNCERTAIN
  }
  fun activeSupportedPackage():String? {
