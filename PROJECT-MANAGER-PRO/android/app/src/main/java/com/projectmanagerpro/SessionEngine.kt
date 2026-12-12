@@ -55,10 +55,10 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    if(adapter.transientFocus()){
     val time=clock()
     val since=lostSince ?: time.also{lostSince=it}
-    if(time-since<4000L){
+    if(time-since<60000L){
      publish(state.copy(reason=problem,remainingSeconds=0));later(250);return
     }
-    stop("Фокус не вернулся за 4 с. Проверьте чат перед запуском");return
+    stop("Фокус не вернулся за 60 с. Проверьте привязанный чат");return
    }
    stop(problem);return
   }
@@ -67,7 +67,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   val now=clock()
   val remaining=lastConfirmed?.let{(it+c.intervalSeconds.coerceIn(1,3600)*1000L-now).coerceAtLeast(0L)} ?: 0L
   if(!responseDue && lastConfirmed!=null){
-   adapter.intervalProblem()?.let{stop(it);return}
+   adapter.intervalProblem()?.let{publish(state.copy(reason=it,remainingSeconds=0));stop(it);return}
   }
   if(!responseDue && remaining>0){publish(state.copy(remainingSeconds=((remaining+999)/1000).toInt(),reason=intervalNote));later(minOf(1000L,remaining));return}
   if(state.remainingSeconds!=0)publish(state.copy(remainingSeconds=0,reason=""))
