@@ -37,6 +37,14 @@ class PanelWindow : Form {
  command.TextChanged+=(_,_)=>Schedule();interval.ValueChanged+=(_,_)=>Schedule();limit.ValueChanged+=(_,_)=>Schedule();opacity.ValueChanged+=(_,_)=>Schedule();
  FormClosing+=(_,_)=>{saveTimer.Stop();Save();saveTimer.Dispose();};
  expand.Click+=(_,_)=>{details.Visible=!details.Visible;expand.Text=details.Visible?"▲":"▼";};
+ var tray=new NotifyIcon{Icon=SystemIcons.Application,Text="Project Manager Pro",Visible=true};
+ var trayMenu=new ContextMenuStrip();
+ trayMenu.Items.Add("Показать панель",null,(_,_)=>{Show();WindowState=FormWindowState.Normal;Activate();});
+ trayMenu.Items.Add("Скрыть панель",null,(_,_)=>Hide());
+ trayMenu.Items.Add("Выход",null,(_,_)=>Close());
+ tray.ContextMenuStrip=trayMenu;
+ tray.DoubleClick+=(_,_)=>{Show();WindowState=FormWindowState.Normal;Activate();};
+ FormClosed+=(_,_)=>{tray.Visible=false;tray.Dispose();trayMenu.Dispose();};
  var engine=new SessionEngine();
  CancellationTokenSource? session=null;
  var diagnostic=new Label{AutoSize=true,Text="Остановлено"};details.Controls.Add(diagnostic);
@@ -53,6 +61,7 @@ class PanelWindow : Form {
     state=>{if(IsDisposed||Disposing)return;toggle.Text=state.Running?"РАБОТАЕТ":"СТОП";toggle.BackColor=state.Running?Color.ForestGreen:Color.Firebrick;diagnostic.Text=$"Отправлено: {state.Completed} {state.Reason}";},cts.Token);
   }finally{session=null;if(!IsDisposed&&!Disposing){targets.Enabled=true;refresh.Enabled=true;}}
  };
+ trayMenu.Items.Insert(2,new ToolStripMenuItem("Остановить сессию",null,(_,_)=>session?.Cancel()));
  FormClosing+=(_,_)=>session?.Cancel();
  }
 }
