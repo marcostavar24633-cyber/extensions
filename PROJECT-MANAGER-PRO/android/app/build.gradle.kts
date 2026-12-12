@@ -6,7 +6,7 @@ android {
     }
  namespace = "com.projectmanagerpro"
  compileSdk = 35
- defaultConfig { applicationId = "com.projectmanagerpro.compat"; minSdk = 26; targetSdk = 35; versionCode = 2; versionName = "0.1.1-compat" }
+ defaultConfig { applicationId = "com.projectmanagerpro.compat"; minSdk = 26; targetSdk = 35; versionCode = providers.environmentVariable("APK_VERSION_CODE").orNull?.toInt() ?: 2; versionName = providers.environmentVariable("APK_VERSION_NAME").orNull ?: "0.1.1-compat" }
  buildTypes {
   release {
    isMinifyEnabled = false
