@@ -12,6 +12,7 @@ class BrowserSubmissionTest {
  private fun awaitNode(description:String,match:(Node)->Boolean):Node {
   val deadline=SystemClock.elapsedRealtime()+15000
   while(SystemClock.elapsedRealtime()<deadline){
+   if(android.os.Build.VERSION.SDK_INT>=33)automation.clearCache()
    val root=automation.rootInActiveWindow
    if(root!=null && root.packageName.toString()=="com.projectmanagerpro.compat"){
     nodes(root).singleOrNull(match)?.let{return it}

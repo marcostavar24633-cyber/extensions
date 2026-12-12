@@ -57,7 +57,12 @@ class AutomationAccessibility : AccessibilityService() {
    knownHint(hint)
  }
  data class ChatState(val ready:Boolean,val reason:String,val transientFocus:Boolean=false,val commandPresent:Boolean=false,val generating:Boolean=false,val inputClear:Boolean=false)
+ private var refreshAfterAction=false
  fun inspectChat():ChatState {
+  if(refreshAfterAction){
+   refreshAfterAction=false
+   if(android.os.Build.VERSION.SDK_INT>=33)clearCache()
+  }
   val root=rootInActiveWindow
   if(root==null || root.packageName?.toString()==packageName ||
     windows.any{it.type==Win.TYPE_INPUT_METHOD && it.id==root.windowId}){
@@ -222,6 +227,7 @@ class AutomationAccessibility : AccessibilityService() {
     if(!editor.enterCommand(command))return fail("Android не подтвердил ввод текста")
     progress="Ввод через Android · ждём кнопку"
    }
+   refreshAfterAction=true
    manual=manualSend
    staged=command;stagedEditor=editor;pendingSince=android.os.SystemClock.elapsedRealtime()
    return SessionEngine.Result.WAIT
@@ -259,6 +265,7 @@ class AutomationAccessibility : AccessibilityService() {
    if(chrome && !focusRequested){
     focusRequested=true
     send.prepareSendButton()
+    refreshAfterAction=true
    }
    progress="Проверяем кнопку после смены фокуса"
    return SessionEngine.Result.WAIT
@@ -272,6 +279,7 @@ class AutomationAccessibility : AccessibilityService() {
   pendingSince=android.os.SystemClock.elapsedRealtime()
   route=if(send.isFocused)"Стрелка в фокусе" else "Стрелка"
   if(!send.submitOnce(editor,expected,chrome))return fail("Android не подтвердил нажатие. Повтор отменён")
+  refreshAfterAction=true
   progress="$route · отправка не подтверждена"
   return SessionEngine.Result.WAIT
  }
