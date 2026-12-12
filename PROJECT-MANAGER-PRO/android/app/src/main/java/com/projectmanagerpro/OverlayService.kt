@@ -25,19 +25,23 @@ class OverlayService : Service() {
   if (panel == null) showPanel()
   return START_NOT_STICKY
  }
+ private fun dp(value:Int)= (value*resources.displayMetrics.density+0.5f).toInt()
+ private fun surface(color:Int,radius:Int=16)=android.graphics.drawable.GradientDrawable().apply{setColor(color);cornerRadius=dp(radius).toFloat()}
  private fun showPanel() {
   wm = getSystemService(WINDOW_SERVICE) as WindowManager
-  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xff242424.toInt()); setPadding(8,8,8,8) }
+  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background=surface(0xff172033.toInt(),20); setPadding(dp(8),dp(8),dp(8),dp(8)); elevation=dp(8).toFloat() }
   val params = WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=prefs.getInt("x",0); y=prefs.getInt("y",100) }
   val bar = LinearLayout(this)
-  val handle = TextView(this).apply { text="⋮⋮"; textSize=24f; setPadding(12,8,12,8) }
-  val status = Button(this).apply { text="СТОП"; setBackgroundColor(0xffb91c1c.toInt()); setTextColor(-1);  }
-  val expand = Button(this).apply { text="▼" }
+  val handle = TextView(this).apply { text="⋮⋮"; setTextColor(0xff94a3b8.toInt()); textSize=24f; setPadding(12,8,12,8) }
+  val status = Button(this).apply { text="СТОП"; background=surface(0xffb91c1c.toInt(),14); setTextColor(-1); isAllCaps=false; minHeight=dp(40);  }
+  val expand = Button(this).apply { text="▼"; background=surface(0xff334155.toInt(),14); setTextColor(-1); minHeight=dp(40) }
   val diagnostic = TextView(this).apply { text="Проверка службы" }
   val permission = Button(this).apply { text="Разрешить автоматизацию"; setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
   val inspect = Button(this).apply { text="Проверить ChatGPT"; setOnClickListener { diagnostic.text=AutomationAccessibility.instance?.inspectChat()?.reason ?: "Служба не подключена" } }
   bar.addView(handle); bar.addView(status); bar.addView(expand); root.addView(bar)
   val details = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; visibility=View.GONE }
+  val scroll=ScrollView(this).apply{isFillViewport=false;visibility=View.GONE;addView(details)}
+  details.visibility=View.VISIBLE
   val command=EditText(this).apply { setText(prefs.getString("command","Продолжай разработку")); hint="Команда" }
   val interval=EditText(this).apply { inputType=2; setText(prefs.getInt("interval",10).toString()); hint="Интервал, сек." }
   val target = Spinner(this)
@@ -69,12 +73,12 @@ class OverlayService : Service() {
    target.isEnabled=!running
    if(!running)AutomationAccessibility.instance?.resetPending()
    status.text=if(running) "РАБОТАЕТ" else "СТОП"
-   status.setBackgroundColor(if(running) 0xff15803d.toInt() else 0xffb91c1c.toInt())
+   status.background=surface(if(running) 0xff15803d.toInt() else 0xffb91c1c.toInt(),14)
    diagnostic.text="Отправлено: "+state.completed+" "+state.reason+if(state.remainingSeconds>0) " · "+state.remainingSeconds+" с" else ""
    if(!running && state.reason.isNotBlank())Toast.makeText(this,state.reason,Toast.LENGTH_SHORT).show()
   })
   status.setOnClickListener {
-   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(selectedPackage==null)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { if(prefs.getBoolean("autoCollapse",true)&&details.visibility==View.VISIBLE)expand.performClick();engine?.start() }
+   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(selectedPackage==null)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { if(prefs.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
   }
   details.addView(command); details.addView(interval)
   val presets=Spinner(this)
@@ -147,14 +151,14 @@ class OverlayService : Service() {
    override fun onStopTrackingTouch(s:SeekBar?){}
   })})
   details.addView(Switch(this).apply{text="Автоподтверждение продолжения";isChecked=prefs.getBoolean("autoConfirm",false);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoConfirm",checked).apply()}})
-  root.addView(details)
+  root.addView(scroll,LinearLayout.LayoutParams(dp(300), (resources.displayMetrics.heightPixels*0.60f).toInt()))
   val autoCollapse=Switch(this).apply{text="Сворачивать при запуске";isChecked=prefs.getBoolean("autoCollapse",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoCollapse",checked).apply()}}
   details.addView(autoCollapse)
   details.addView(Switch(this).apply{text="Привязка к краю";isChecked=prefs.getBoolean("snapEdge",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("snapEdge",checked).apply()}})
   expand.setOnClickListener {
-   val opening=details.visibility!=View.VISIBLE
+   val opening=scroll.visibility!=View.VISIBLE
    if(!opening) prefs.edit().putString("command",command.text.toString()).putInt("interval",interval.text.toString().toIntOrNull()?.coerceIn(1,3600)?:10).apply()
-   details.visibility=if(opening) View.VISIBLE else View.GONE
+   scroll.visibility=if(opening) View.VISIBLE else View.GONE
    expand.text=if(opening) "▲" else "▼"
    params.flags=if(opening) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
    wm.updateViewLayout(root,params)
@@ -168,6 +172,11 @@ class OverlayService : Service() {
     else->false
    }
   }
+  fun style(view:View){
+   if(view is TextView){view.setTextColor(0xffe2e8f0.toInt());if(view is EditText){view.setHintTextColor(0xff94a3b8.toInt());view.background=surface(0xff263449.toInt(),10);view.setPadding(dp(12),dp(8),dp(12),dp(8))}else if(view is Button && view !is Switch && view!==status && view!==expand){view.isAllCaps=false;view.background=surface(0xff334155.toInt(),10);view.minHeight=dp(40)}}
+   if(view is ViewGroup)for(i in 0 until view.childCount)style(view.getChildAt(i))
+  }
+  style(details)
   wm.addView(root,params);panel=root
  }
  override fun onDestroy(){engine?.stop();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
