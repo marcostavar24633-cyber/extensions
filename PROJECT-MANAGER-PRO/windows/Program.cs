@@ -43,6 +43,11 @@ class PanelWindow : Form {
  ApplySize();size.ValueChanged+=(_,_)=>ApplySize();
  var saveTimer=new System.Windows.Forms.Timer{Interval=500};
  void Save(){try{profile=profile with {Command=command.Text,IntervalSeconds=(int)interval.Value,MaxIterations=(int)limit.Value,Opacity=opacity.Value,Size=size.Value};ProfileStore.Save(profile);}catch(Exception){Text="Project Manager Pro — настройки не сохранены";}}
+ var transfer=new FlowLayoutPanel{AutoSize=true};
+ var import=new Button{Text="Импорт"};var export=new Button{Text="Экспорт"};
+ import.Click+=(_,_)=>{using var dialog=new OpenFileDialog{Filter="JSON (*.json)|*.json"};if(dialog.ShowDialog()!=DialogResult.OK)return;try{var loaded=ProfileStore.Import(dialog.FileName);profile=loaded;command.Text=loaded.Command;interval.Value=loaded.IntervalSeconds;limit.Value=loaded.MaxIterations;opacity.Value=loaded.Opacity;size.Value=loaded.Size;Save();}catch(Exception){MessageBox.Show("Некорректный профиль");}};
+ export.Click+=(_,_)=>{using var dialog=new SaveFileDialog{Filter="JSON (*.json)|*.json",FileName="profile.json"};if(dialog.ShowDialog()!=DialogResult.OK)return;try{ProfileStore.Export(dialog.FileName,profile with{Command=command.Text,IntervalSeconds=(int)interval.Value,MaxIterations=(int)limit.Value,Opacity=opacity.Value,Size=size.Value});}catch(Exception){MessageBox.Show("Не удалось экспортировать профиль");}};
+ transfer.Controls.AddRange(new Control[]{import,export});details.Controls.Add(transfer);
  void Schedule(){saveTimer.Stop();saveTimer.Start();}
  saveTimer.Tick+=(_,_)=>{saveTimer.Stop();Save();};
  command.TextChanged+=(_,_)=>Schedule();interval.ValueChanged+=(_,_)=>Schedule();limit.ValueChanged+=(_,_)=>Schedule();opacity.ValueChanged+=(_,_)=>Schedule();size.ValueChanged+=(_,_)=>Schedule();
