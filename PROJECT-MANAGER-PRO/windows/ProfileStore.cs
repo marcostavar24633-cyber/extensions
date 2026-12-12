@@ -9,6 +9,8 @@ public static class ProfileStore {
   if(p.Version!=1 || string.IsNullOrWhiteSpace(p.Name)||p.Name.Length>120||string.IsNullOrWhiteSpace(p.Command)||p.Command.Length>16000||p.Target is not ("chatgpt" or "chrome" or "browser"))throw new InvalidDataException("Invalid profile");
   return p with {IntervalSeconds=Math.Clamp(p.IntervalSeconds,1,3600),MaxIterations=Math.Clamp(p.MaxIterations,1,1000),Opacity=Math.Clamp(p.Opacity,20,100),Size=Math.Clamp(p.Size,70,130)};
  }
+ public static Profile Import(string path)=>Validate(JsonSerializer.Deserialize<Profile>(File.ReadAllText(path),Options)??throw new InvalidDataException("Empty profile"));
+ public static void Export(string path,Profile profile)=>File.WriteAllText(path,JsonSerializer.Serialize(Validate(profile),Options));
  public static Profile Load()=>File.Exists(FilePath)?Validate(JsonSerializer.Deserialize<Profile>(File.ReadAllText(FilePath),Options)??throw new InvalidDataException("Empty profile")):new();
  public static void Save(Profile p){
   Directory.CreateDirectory(Folder);
