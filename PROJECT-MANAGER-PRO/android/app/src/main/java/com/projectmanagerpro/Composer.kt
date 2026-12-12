@@ -18,6 +18,7 @@ data class Composer(val value:String,val hint:String?,val showingHint:Boolean,
  fun empty(disabledSend:Boolean):Boolean {
   if(value.isEmpty() || showingHint)return true
   // Chromium may expose placeholder text as the value. Never rely on wording alone.
+  if(chrome && disabledSend && value=="\n" && selectionStart==1 && selectionEnd==1)return true
   if(!chrome || !disabledSend || selectionStart>0 || selectionEnd>0)return false
   if(filler())return selectionStart==0 && selectionEnd==0
   return knownHint(value) && (hint.isNullOrEmpty() || hint==value)
@@ -25,7 +26,7 @@ data class Composer(val value:String,val hint:String?,val showingHint:Boolean,
  // Called only for a unique editor in the verified foreground window.
  // ChatGPT can show voice controls instead of Send until Chrome receives text.
  fun canPrepare(sends:Int,disabled:Boolean,knownComposer:Boolean):Boolean {
-  if(sends==0 && chrome && value=="\n" && selectionStart==0 && selectionEnd==0)return true
+  if(sends==0 && chrome && value=="\n" && selectionStart==selectionEnd && selectionStart in 0..1)return true
   return (sends==1 || (sends==0 && knownComposer)) && empty(sends==1 && disabled)
  }
  fun diagnostic()="${kind()}, подсказка ${showingHint || knownHint(hint) || knownHint(value)}, курсор $selectionStart/$selectionEnd"
