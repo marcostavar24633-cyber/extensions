@@ -262,22 +262,28 @@ class AutomationAccessibility : AccessibilityService() {
   val controls=current.filter{it.sendControl()}
   val send=controls.singleOrNull()
   val elapsed=age()
-  val status=sendReady(elapsed,controls.size,send!=null && send.isEnabled && send.sendButton())
-  if(status!=null){
-   preparedButton=null
-   if(elapsed>=10000 || controls.size>1)return fail(status+" · "+current.buttonReport())
-   progress="$status · ${elapsed/1000}/10 с"
-   return SessionEngine.Result.WAIT
-  }
-  if(send==null || targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.editor() ||
-    !editor.snapshot().matchesInput(expected) || !send.refresh() || !send.isEnabled || !send.sendButton())
-   return fail("Перед нажатием изменились окно, поле или кнопка")
-  if(preparedButton!=send){
-   preparedButton=send
-   // Do not move focus off the editor: blur can hide the IME and replace the button.
-   refreshAfterAction=true
-   progress="Проверяем стрелку без смены фокуса"
-   return SessionEngine.Result.WAIT
+  val imeSend=android.os.Build.VERSION.SDK_INT>=33 && inputMethod?.currentInputEditorInfo?.let{
+   explicitSend(it.packageName,it.imeOptions,it.actionId)
+  }==true
+  val editorOnly=chrome && editorOnlyAllowed(elapsed,controls.size,editor.isFocused,shortcut,imeSend,editor.hasSendAction())
+  if(!editorOnly){
+   val status=sendReady(elapsed,controls.size,send!=null && send.isEnabled && send.sendButton())
+   if(status!=null){
+    preparedButton=null
+    if(elapsed>=10000 || controls.size>1)return fail(status+" · "+current.buttonReport())
+    progress="$status · ${elapsed/1000}/10 с"
+    return SessionEngine.Result.WAIT
+   }
+   if(send==null || targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.editor() ||
+     !editor.snapshot().matchesInput(expected) || !send.refresh() || !send.isEnabled || !send.sendButton())
+    return fail("Перед нажатием изменились окно, поле или кнопка")
+   if(preparedButton!=send){
+    preparedButton=send
+    // Do not move focus off the editor: blur can hide the IME and replace the button.
+    refreshAfterAction=true
+    progress="Проверяем стрелку без смены фокуса"
+    return SessionEngine.Result.WAIT
+   }
   }
   val active=targetRoot() ?: return fail("Фокус изменился до отправки")
   if(active.key()!=root.key())return fail("Окно изменилось до отправки")
@@ -295,7 +301,7 @@ class AutomationAccessibility : AccessibilityService() {
    if(info!=null && connection!=null && info.packageName==bound?.pkg &&
      (shortcut || explicitSend(info.packageName,info.imeOptions,info.actionId))){
     if(!editor.refresh() || !editor.editor() || !editor.isFocused || !editor.snapshot().matchesInput(expected) ||
-      !send.refresh() || !send.isEnabled || !send.sendButton() || targetRoot()?.findFocus(Node.FOCUS_INPUT)!=editor)
+      (!editorOnly && (send==null || !send.refresh() || !send.isEnabled || !send.sendButton())) || targetRoot()?.findFocus(Node.FOCUS_INPUT)!=editor)
      return fail("Изменился редактор перед отправкой")
     if(shortcut){
      route="Ctrl+Enter"
@@ -309,6 +315,16 @@ class AutomationAccessibility : AccessibilityService() {
     return SessionEngine.Result.WAIT
    }
   }
+  if(!shortcut && chrome && android.os.Build.VERSION.SDK_INT>=30 && editor.hasSendAction()){
+   if(!editor.refresh() || !editor.hasSendAction() || !editor.snapshot().matchesInput(expected) ||
+     targetRoot()?.findFocus(Node.FOCUS_INPUT)!=editor)return fail("Изменилось действие редактора")
+   route="Редактор · Отправить"
+   if(!editor.performAction(Node.AccessibilityAction.ACTION_IME_ENTER.id))return fail("Редактор отклонил отправку. Повтор отменён")
+   refreshAfterAction=true
+   progress="$route · ждём подтверждение"
+   return SessionEngine.Result.WAIT
+  }
+  if(send==null)return fail("Редактор не подтвердил действие отправки")
   if(shortcut)return fail("Фокус Chrome потерян. Ctrl+Enter отменён")
   route="Стрелка"
   if(targetRoot()?.key()!=root.key() || !send.submitOnce(editor,expected,chrome))

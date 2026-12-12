@@ -80,6 +80,18 @@ class OverlayService : Service() {
    }
   })
   details.addView(permission); details.addView(inspect); details.addView(diagnostic)
+  val trace=SessionTrace()
+  details.addView(Button(this).apply{
+   text="Скопировать журнал сессии"
+   setOnClickListener{
+    val report=trace.report()
+    if(report.isBlank())Toast.makeText(this@OverlayService,"Запусков пока нет",Toast.LENGTH_SHORT).show()
+    else {
+     getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AutoClick Pro",report))
+     Toast.makeText(this@OverlayService,"Скопированы этапы без текста чата",Toast.LENGTH_SHORT).show()
+    }
+   }
+  })
   var completed=0
   var sessionLimit=prefs.getInt("maxIterations",100)
   var editing=false
@@ -143,6 +155,10 @@ class OverlayService : Service() {
     return result
    }
   }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),sessionLimit,prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false)) }, { state ->
+   val now=android.os.SystemClock.elapsedRealtime()
+   if(!running && state.running)trace.begin(now,mode())
+   if(completed<state.completed)trace.record(now,"Подтверждена отправка №"+state.completed)
+   trace.record(now,state.reason)
    running=state.running;completed=state.completed
    target.isEnabled=!running
    manualSend.isEnabled=!running;automatic.isEnabled=!running;shortcut.isEnabled=!running

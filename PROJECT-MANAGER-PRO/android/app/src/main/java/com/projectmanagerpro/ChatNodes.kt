@@ -71,3 +71,7 @@ internal fun ctrlEnter(dispatch:(android.view.KeyEvent)->Unit) {
  dispatch(key(android.view.KeyEvent.ACTION_DOWN))
  dispatch(key(android.view.KeyEvent.ACTION_UP))
 }
+
+internal fun Node.hasSendAction():Boolean =
+ android.os.Build.VERSION.SDK_INT>=30 && isFocused && editor() &&
+ actionList.any{it.id==Node.AccessibilityAction.ACTION_IME_ENTER.id && sendName(it.label?.toString().orEmpty())}

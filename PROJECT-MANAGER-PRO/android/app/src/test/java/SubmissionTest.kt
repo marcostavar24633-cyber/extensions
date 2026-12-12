@@ -12,6 +12,26 @@ class SubmissionTest {
   for(action in listOf(EditorInfo.IME_ACTION_GO,EditorInfo.IME_ACTION_DONE,EditorInfo.IME_ACTION_NONE,EditorInfo.IME_ACTION_UNSPECIFIED))
    check(!explicitSend(pkg,action,0))
  }
+ @Test fun traceIsBoundedAndReset(){
+  val trace=SessionTrace()
+  trace.begin(5000,"Авто")
+  repeat(30){trace.record(6000,"Этап $it")}
+  trace.record(7000,"Этап 29")
+  check(trace.report().lines().size==24)
+  check(trace.report().endsWith("1 с · Этап 29"))
+  trace.begin(9000,"Вручную")
+  check(trace.report()=="0 с · Старт · Вручную")
+ }
+ @Test fun editorWithoutArrow(){
+  check(editorOnlyAllowed(2000,0,true,false,true,false))
+  check(editorOnlyAllowed(2000,0,true,false,false,true))
+  check(!editorOnlyAllowed(2000,0,true,false,false,false))
+  check(!editorOnlyAllowed(2000,1,true,false,true,true))
+  check(!editorOnlyAllowed(2000,2,true,false,true,true))
+  check(!editorOnlyAllowed(2000,0,false,false,true,true))
+  check(!editorOnlyAllowed(2000,0,true,true,true,true))
+  check(!editorOnlyAllowed(10000,0,true,false,true,true))
+ }
  @Test fun chromeInput(){
   val command="Продолжить разработку"
   val field=Composer(command+"\n",null,false,true,0,0)

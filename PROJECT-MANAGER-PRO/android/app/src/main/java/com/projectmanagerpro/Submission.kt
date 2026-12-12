@@ -42,3 +42,7 @@ internal fun explicitSend(pkg:String?,options:Int,customId:Int):Boolean {
   options and android.view.inputmethod.EditorInfo.IME_MASK_ACTION == android.view.inputmethod.EditorInfo.IME_ACTION_SEND &&
   options and android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION == 0
 }
+
+internal fun editorOnlyAllowed(age:Long,controls:Int,focused:Boolean,shortcut:Boolean,
+                               imeSend:Boolean,namedAction:Boolean):Boolean =
+ age in 1500L until 10000L && controls==0 && focused && !shortcut && (imeSend || namedAction)
