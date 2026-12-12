@@ -31,7 +31,7 @@ class AutomationAccessibility : AccessibilityService() {
      editors++
      if(!node.isShowingHintText && !node.text.isNullOrBlank())draft=true
     }
-    if(node.isClickable && node.isEnabled && label in setOf("send","send message","отправить","отправить сообщение"))sends++
+    if(node.isClickable && label in setOf("send","send message","отправить","отправить сообщение"))sends++
    }
    for(i in 0 until node.childCount)node.getChild(i)?.let{queue.add(it)}
   }
@@ -43,6 +43,24 @@ class AutomationAccessibility : AccessibilityService() {
    sends!=1->ChatState(false,"Кнопка отправки не подтверждена")
    else->ChatState(true,"Элементы обнаружены")
   }
+ }
+ fun attempt(command:String):SessionEngine.Result {
+  val state=inspectChat()
+  if(!state.ready)return if(state.reason=="Ответ генерируется") SessionEngine.Result.WAIT else SessionEngine.Result.BLOCKED
+  val root=rootInActiveWindow ?: return SessionEngine.Result.BLOCKED
+  if(root.packageName?.toString()!="com.openai.chatgpt")return SessionEngine.Result.BLOCKED
+  fun nodes(start:android.view.accessibility.AccessibilityNodeInfo):List<android.view.accessibility.AccessibilityNodeInfo>{
+   val q=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>();q.add(start)
+   val out=mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
+   while(q.isNotEmpty() && out.size<1500){val n=q.removeFirst();out.add(n);for(i in 0 until n.childCount)n.getChild(i)?.let{q.add(it)}}
+   return if(q.isEmpty())out else emptyList()
+  }
+  val editor=nodes(root).filter{it.isVisibleToUser&&it.isEditable&&it.isEnabled&&!it.isPassword}.singleOrNull() ?: return SessionEngine.Result.BLOCKED
+  if(!editor.isShowingHintText&&!editor.text.isNullOrBlank())return SessionEngine.Result.BLOCKED
+  val args=android.os.Bundle().apply{putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,command)}
+  if(!editor.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,args))return SessionEngine.Result.UNCERTAIN
+  // Leave the prepared draft for explicit review until device-specific send verification is implemented.
+  return SessionEngine.Result.UNCERTAIN
  }
  fun activeSupportedPackage():String? {
   val root=rootInActiveWindow ?: return null
