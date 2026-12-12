@@ -3,7 +3,7 @@ namespace ProjectManagerPro;
 public sealed class SessionEngine {
  public record Config(string Command,int IntervalSeconds,int MaxIterations);
  public enum Outcome { Confirmed, Wait, Blocked, Uncertain }
- public record State(bool Running,int Completed,string Reason);
+ public record State(bool Running,int Completed,string Reason,int RemainingSeconds=0);
  private int active;
  public async Task RunAsync(Func<Config> config, Func<string,CancellationToken,Task<Outcome>> attempt, Action<State> report,CancellationToken token) {
   if(Interlocked.CompareExchange(ref active,1,0)!=0)return;
@@ -16,7 +16,7 @@ public sealed class SessionEngine {
     token.ThrowIfCancellationRequested();
     var c=config();
     if(string.IsNullOrWhiteSpace(c.Command)||count>=Math.Clamp(c.MaxIterations,1,1000)){reason="Лимит или пустая команда";break;}
-    if(interval!=null && interval.Elapsed.TotalSeconds<Math.Clamp(c.IntervalSeconds,1,3600)){await Task.Delay(250,token);continue;}
+    if(interval!=null && interval.Elapsed.TotalSeconds<Math.Clamp(c.IntervalSeconds,1,3600)){report(new(true,count,"Интервал",(int)Math.Ceiling(Math.Clamp(c.IntervalSeconds,1,3600)-interval.Elapsed.TotalSeconds)));await Task.Delay(500,token);continue;}
     var outcome=await attempt(c.Command,token);
     if(outcome==Outcome.Confirmed){count++;interval=Stopwatch.StartNew();wait.Restart();report(new(true,count,""));}
     else if(outcome==Outcome.Wait){if(wait.Elapsed.TotalMinutes>=15){reason="Истекло время ожидания";break;}}
