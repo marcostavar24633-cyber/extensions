@@ -11,10 +11,25 @@ class AutomationAccessibility : AccessibilityService() {
  override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
  override fun onInterrupt() {}
  override fun onDestroy(){if(instance===this)instance=null;super.onDestroy()}
+ private fun trusted(root:android.view.accessibility.AccessibilityNodeInfo):Boolean {
+  val pkg=root.packageName?.toString()
+  if(pkg=="com.openai.chatgpt")return true
+  if(pkg!="com.android.chrome")return false
+  val address=root.findAccessibilityNodeInfosByViewId("com.android.chrome:id/url_bar").singleOrNull() ?: return false
+  val raw=address.text?.toString()?.trim() ?: return false
+  val uri=try{android.net.Uri.parse(if(raw.contains("://"))raw else "https://"+raw)}catch(e:Exception){return false}
+  return uri.scheme=="https" && uri.host=="chatgpt.com" && uri.userInfo==null
+ }
+ private fun targetRoot():android.view.accessibility.AccessibilityNodeInfo? {
+  val active=rootInActiveWindow
+  if(active!=null && trusted(active))return active
+  if(active?.packageName?.toString()!=packageName)return null
+  return windows.filter{it.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION}.mapNotNull{it.root}.filter{trusted(it)}.singleOrNull()
+ }
  data class ChatState(val ready:Boolean,val reason:String)
  fun inspectChat():ChatState {
-  val root=rootInActiveWindow ?: return ChatState(false,"Нет активного окна")
-  if(root.packageName?.toString()!="com.openai.chatgpt")return ChatState(false,"Откройте ChatGPT")
+  val root=targetRoot() ?: return ChatState(false,"Нет активного окна")
+  if(!trusted(root))return ChatState(false,"Откройте ChatGPT")
   val queue=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
   queue.add(root)
   var editors=0
@@ -49,16 +64,16 @@ class AutomationAccessibility : AccessibilityService() {
  fun resetPending(){pendingWindow=null}
  fun attempt(command:String):SessionEngine.Result {
   pendingWindow?.let { window ->
-   val current=rootInActiveWindow ?: return SessionEngine.Result.UNCERTAIN
-   if(current.windowId!=window || current.packageName?.toString()!="com.openai.chatgpt"){resetPending();return SessionEngine.Result.UNCERTAIN}
+   val current=targetRoot() ?: return SessionEngine.Result.UNCERTAIN
+   if(current.windowId!=window || !trusted(current)){resetPending();return SessionEngine.Result.UNCERTAIN}
    if(inspectChat().reason=="Ответ генерируется"){resetPending();return SessionEngine.Result.CONFIRMED}
    if(android.os.SystemClock.elapsedRealtime()-pendingSince>=15000L){resetPending();return SessionEngine.Result.UNCERTAIN}
    return SessionEngine.Result.WAIT
   }
   val state=inspectChat()
   if(!state.ready)return if(state.reason=="Ответ генерируется") SessionEngine.Result.WAIT else SessionEngine.Result.BLOCKED
-  val root=rootInActiveWindow ?: return SessionEngine.Result.BLOCKED
-  if(root.packageName?.toString()!="com.openai.chatgpt")return SessionEngine.Result.BLOCKED
+  val root=targetRoot() ?: return SessionEngine.Result.BLOCKED
+  if(!trusted(root))return SessionEngine.Result.BLOCKED
   fun nodes(start:android.view.accessibility.AccessibilityNodeInfo):List<android.view.accessibility.AccessibilityNodeInfo>{
    val q=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>();q.add(start)
    val out=mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
@@ -69,8 +84,8 @@ class AutomationAccessibility : AccessibilityService() {
   if(!editor.isShowingHintText&&!editor.text.isNullOrBlank())return SessionEngine.Result.BLOCKED
   val args=android.os.Bundle().apply{putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,command)}
   if(!editor.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,args))return SessionEngine.Result.UNCERTAIN
-  val updated=rootInActiveWindow ?: return SessionEngine.Result.UNCERTAIN
-  if(updated.packageName?.toString()!="com.openai.chatgpt" || updated.windowId!=root.windowId)return SessionEngine.Result.UNCERTAIN
+  val updated=targetRoot() ?: return SessionEngine.Result.UNCERTAIN
+  if(!trusted(updated) || updated.windowId!=root.windowId)return SessionEngine.Result.UNCERTAIN
   val current=nodes(updated)
   val composer=current.filter{it.isVisibleToUser&&it.isEditable&&it.isEnabled&&!it.isPassword}.singleOrNull() ?: return SessionEngine.Result.UNCERTAIN
   if(composer.text?.toString()!=command)return SessionEngine.Result.UNCERTAIN
@@ -84,8 +99,8 @@ class AutomationAccessibility : AccessibilityService() {
   return SessionEngine.Result.WAIT
  }
  fun completedResponse():String? {
-  val root=rootInActiveWindow ?: return null
-  if(root.packageName?.toString()!="com.openai.chatgpt"||inspectChat().reason=="Ответ генерируется")return null
+  val root=targetRoot() ?: return null
+  if(!trusted(root)||inspectChat().reason=="Ответ генерируется")return null
   val q=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>();q.add(root)
   val answers=mutableListOf<String>();var count=0
   while(q.isNotEmpty()&&count++<1500){
@@ -99,7 +114,7 @@ class AutomationAccessibility : AccessibilityService() {
   return if(q.isEmpty())answers.lastOrNull() else null
  }
  fun activeSupportedPackage():String? {
-  val root=rootInActiveWindow ?: return null
-  return root.packageName?.toString()?.takeIf{it=="com.openai.chatgpt"}
+  val root=targetRoot() ?: return null
+  return root.packageName?.toString()?.takeIf{it=="com.openai.chatgpt"||it=="com.android.chrome"}
  }
 }
