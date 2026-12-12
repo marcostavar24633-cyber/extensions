@@ -30,11 +30,14 @@ class PanelWindow : Form {
  var opacity=new TrackBar { Minimum=20,Maximum=100,Value=profile.Opacity,Width=205 };opacity.ValueChanged+=(_,_)=>Opacity=opacity.Value/100.0;
  details.Controls.Add(new Label { Text="Прозрачность" });details.Controls.Add(opacity);root.Controls.Add(details);Controls.Add(root);
  Opacity=profile.Opacity/100.0;
+ var size=new TrackBar{Minimum=70,Maximum=130,Value=profile.Size,Width=205};details.Controls.Add(new Label{Text="Размер панели"});details.Controls.Add(size);
+ void ApplySize(){toggle.Width=160*size.Value/100;expand.Width=45*size.Value/100;}
+ ApplySize();size.ValueChanged+=(_,_)=>ApplySize();
  var saveTimer=new System.Windows.Forms.Timer{Interval=500};
- void Save(){try{profile=profile with {Command=command.Text,IntervalSeconds=(int)interval.Value,MaxIterations=(int)limit.Value,Opacity=opacity.Value};ProfileStore.Save(profile);}catch(Exception){Text="Project Manager Pro — настройки не сохранены";}}
+ void Save(){try{profile=profile with {Command=command.Text,IntervalSeconds=(int)interval.Value,MaxIterations=(int)limit.Value,Opacity=opacity.Value,Size=size.Value};ProfileStore.Save(profile);}catch(Exception){Text="Project Manager Pro — настройки не сохранены";}}
  void Schedule(){saveTimer.Stop();saveTimer.Start();}
  saveTimer.Tick+=(_,_)=>{saveTimer.Stop();Save();};
- command.TextChanged+=(_,_)=>Schedule();interval.ValueChanged+=(_,_)=>Schedule();limit.ValueChanged+=(_,_)=>Schedule();opacity.ValueChanged+=(_,_)=>Schedule();
+ command.TextChanged+=(_,_)=>Schedule();interval.ValueChanged+=(_,_)=>Schedule();limit.ValueChanged+=(_,_)=>Schedule();opacity.ValueChanged+=(_,_)=>Schedule();size.ValueChanged+=(_,_)=>Schedule();
  FormClosing+=(_,_)=>{saveTimer.Stop();Save();saveTimer.Dispose();};
  expand.Click+=(_,_)=>{details.Visible=!details.Visible;expand.Text=details.Visible?"▲":"▼";};
  var tray=new NotifyIcon{Icon=SystemIcons.Application,Text="Project Manager Pro",Visible=true};
@@ -59,7 +62,7 @@ class PanelWindow : Form {
   try{
    await engine.RunAsync(()=>new SessionEngine.Config(command.Text,(int)interval.Value,(int)limit.Value),
     (text,token)=>Task.Run(()=>{token.ThrowIfCancellationRequested();return inspector.Prepare(target,text,token);},token),
-    state=>{if(IsDisposed||Disposing)return;toggle.Text=state.Running?"РАБОТАЕТ":"СТОП";toggle.BackColor=state.Running?Color.ForestGreen:Color.Firebrick;diagnostic.Text=$"Отправлено: {state.Completed} {state.Reason}";},cts.Token);
+    state=>{if(IsDisposed||Disposing)return;toggle.Text=state.Running?"РАБОТАЕТ":"СТОП";toggle.BackColor=state.Running?Color.ForestGreen:Color.Firebrick;diagnostic.Text=$"Отправлено: {state.Completed} {state.Reason}"+(state.RemainingSeconds>0?$" · {state.RemainingSeconds} с":"");},cts.Token);
   }finally{session=null;if(!IsDisposed&&!Disposing){targets.Enabled=true;refresh.Enabled=true;}}
  };
  trayMenu.Items.Insert(2,new ToolStripMenuItem("Остановить сессию",null,(_,_)=>session?.Cancel()));
