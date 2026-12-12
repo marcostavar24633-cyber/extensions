@@ -71,7 +71,7 @@ jobs:
             adb shell pm path com.projectmanagerpro.compat
             adb install -t PROJECT-MANAGER-PRO/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w com.projectmanagerpro.compat.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/browser-test.log"
-            grep -F "OK (1 test)" "$RUNNER_TEMP/browser-test.log"
+            grep -F "OK (2 tests)" "$RUNNER_TEMP/browser-test.log"
       - uses: actions/upload-artifact@v4
         with:
           name: project-manager-pro-android-debug

@@ -132,6 +132,7 @@ class AutomationAccessibility : AccessibilityService() {
  val preparingSend get()=staged!=null
  val awaitingDelivery get()=pendingWindow!=null
  private var manual=false
+ private var route="Кнопка"
  private var requestedFocus:Node?=null
  private var preparedButton:Node?=null
  private var releasedFocus=false
@@ -147,7 +148,7 @@ class AutomationAccessibility : AccessibilityService() {
   progress=reason
   return SessionEngine.Result.UNCERTAIN
  }
- fun resetPending(){requestedFocus=null;manual=false;preparedButton=null;releasedFocus=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
+ fun resetPending(){route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;releasedFocus=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
  fun attempt(command:String,manualSend:Boolean=false):SessionEngine.Result {
   progress=null
   pendingWindow?.let { window ->
@@ -171,10 +172,10 @@ class AutomationAccessibility : AccessibilityService() {
    }
    progress=when(receipt(if(manual)0L else age(),snapshot.commandPresent,snapshot.generating)){
     Receipt.CONFIRMED->{resetPending();return SessionEngine.Result.CONFIRMED}
-    Receipt.TIMEOUT_TEXT->return fail("После нажатия текст остался в поле. Проверьте историю. Повтор отменён")
-    Receipt.TIMEOUT_RESPONSE->return fail("Ответ не подтверждён за 20 с. Проверьте историю. Повтор отменён")
-    Receipt.WAIT_TEXT->"Android принял нажатие · текст ещё в поле"
-    Receipt.WAIT_RESPONSE->"Ждём подтверждение ответа"
+    Receipt.TIMEOUT_TEXT->return fail("$route · текст остался в поле. Проверьте историю. Повтор отменён")
+    Receipt.TIMEOUT_RESPONSE->return fail("$route · ответ не подтверждён за 20 с. Проверьте историю. Повтор отменён")
+    Receipt.WAIT_TEXT->"$route · текст ещё в поле"
+    Receipt.WAIT_RESPONSE->"$route · ждём подтверждение ответа"
    }
    return SessionEngine.Result.WAIT
   }
@@ -239,7 +240,11 @@ class AutomationAccessibility : AccessibilityService() {
   }
   // Chrome can reflow its virtual controls while the IME is opening.
   // Never send Back or press a second time. Re-read everything on the next tick.
-  if(!releasedFocus && editor.isFocused && windows.any{it.type==Win.TYPE_INPUT_METHOD}){
+  val chrome=bound?.pkg=="com.android.chrome"
+  val useEditor=android.os.Build.VERSION.SDK_INT>=33 && chrome && editor.isFocused &&
+   root.findFocus(Node.FOCUS_INPUT)==editor && inputMethod?.currentInputStarted==true &&
+   inputMethod?.currentInputEditorInfo?.packageName==bound?.pkg && inputMethod?.currentInputConnection!=null
+  if(!useEditor && !releasedFocus && editor.isFocused && windows.any{it.type==Win.TYPE_INPUT_METHOD}){
    if(targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.snapshot().matchesInput(expected))
     return fail("Изменилось поле перед обновлением клавиатуры")
    releasedFocus=true
@@ -266,13 +271,27 @@ class AutomationAccessibility : AccessibilityService() {
    progress="Проверяем стабильность кнопки отправки"
    return SessionEngine.Result.WAIT
   }
-  if(targetRoot()?.key()!=root.key())return fail("Фокус изменился до отправки")
+  val active=targetRoot() ?: return fail("Фокус изменился до отправки")
+  if(active.key()!=root.key())return fail("Окно изменилось до отправки")
+  // Pin the attempt before dispatch. A late response cannot trigger a second path.
   staged=null;stagedEditor=null
-  if(!send.submitOnce(editor,expected,bound?.pkg=="com.android.chrome"))return fail("Android не подтвердил нажатие. Повтор отменён")
   clickedText=expected
-  progress="Android принял нажатие · отправка не подтверждена"
   pendingWindow=root.windowId
   pendingSince=android.os.SystemClock.elapsedRealtime()
+  if(android.os.Build.VERSION.SDK_INT>=33 && useEditor){
+   val ime=inputMethod ?: return fail("Редактор Chrome отключён")
+   val connection=ime.currentInputConnection ?: return fail("Нет связи с редактором Chrome")
+   if(!ime.currentInputStarted || ime.currentInputEditorInfo?.packageName!="com.android.chrome" ||
+     !editor.refresh() || !editor.editor() || !editor.isFocused || active.findFocus(Node.FOCUS_INPUT)!=editor ||
+     !editor.snapshot().matchesInput(expected) || !send.refresh() || !send.isEnabled || !send.sendButton() ||
+     targetRoot()?.key()!=root.key())return fail("Перед Enter изменились фокус, текст или кнопка")
+   route="Enter"
+   enterKey{connection.sendKeyEvent(it)}
+  }else{
+   route="Кнопка"
+   if(!send.submitOnce(editor,expected,chrome))return fail("Android не подтвердил нажатие. Повтор отменён")
+  }
+  progress="$route · отправка не подтверждена"
   return SessionEngine.Result.WAIT
  }
  private fun answer():String? {

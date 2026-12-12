@@ -24,9 +24,13 @@ class BrowserSubmissionTest {
   error("Timed out waiting for $description | $dump")
  }
 
- @Test fun delayedWebSend(){
+ @Test fun delayedWebSend()=exercise(false)
+ @Test fun editorEnter()=exercise(true)
+
+ private fun exercise(keyboard:Boolean){
   ActivityScenario.launch(MainActivity::class.java).use{scenario->
    lateinit var page:WebView
+   lateinit var connection:android.view.inputmethod.InputConnection
    scenario.onActivity{activity->
     page=WebView(activity)
     activity.setContentView(page)
@@ -42,6 +46,12 @@ class BrowserSubmissionTest {
       const editor=document.querySelector('#box'), btn=document.querySelector('#submitBtn');
       let sent=0;
       editor.oninput=()=>{document.querySelector('#receipt').innerText='Input event';setTimeout(()=>btn.hidden=false,400);};
+      editor.onkeydown=e=>{
+       if(e.key==='Enter' && !e.shiftKey && !e.repeat){
+        e.preventDefault();
+        btn.click();
+       }
+      };
       btn.onclick=()=>{
        if(editor.innerText.trim()!=='Continue')return;
        document.querySelector('#receipt').innerText='Delivered '+(++sent);
@@ -57,12 +67,15 @@ class BrowserSubmissionTest {
    check(input.refresh())
    check(input.isFocused)
    scenario.onActivity{
-    val connection=checkNotNull(page.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+    connection=checkNotNull(page.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
     check(connection.commitText("Continue",1))
    }
    val send=awaitNode("enabled send"){it.sendButton() && it.isEnabled}
    check(!send.submitOnce(input,"Changed",true))
-   check(send.submitOnce(input,"Continue",true))
+   if(keyboard){
+    check(input.refresh() && input.isFocused && input.text.toString().trimEnd('\n')=="Continue")
+    scenario.onActivity{enterKey{event->check(connection.sendKeyEvent(event))}}
+   }else check(send.submitOnce(input,"Continue",true))
    awaitNode("DOM receipt"){it.text?.toString()=="Delivered 1" && it.childCount==0}
    check(input.refresh() && input.text.isNullOrBlank())
    check(!send.submitOnce(input,"Continue",true))
