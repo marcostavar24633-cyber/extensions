@@ -36,7 +36,12 @@ class OverlayService : Service() {
   val status = Button(this).apply { text="ПУСК"; background=surface(0xffb91c1c.toInt(),14); setTextColor(-1); isAllCaps=false; minHeight=dp(32);  }
   val expand = Button(this).apply { text="▼"; background=surface(0xff334155.toInt(),14); setTextColor(-1); minHeight=dp(32) }
   val diagnostic = TextView(this).apply { text="Проверка службы" }
-  val permission = Button(this).apply { text="Разрешить автоматизацию"; setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+  val permission = Button(this).apply { text="Настроить всё · разрешения"
+   setOnClickListener {
+    if(running)engine?.stop("Открыты настройки")
+    startActivity(Intent(this@OverlayService,MainActivity::class.java).setAction("SETUP").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+    stopSelf()
+   } }
   val inspect = Button(this).apply { text="Проверить ChatGPT"; setOnClickListener { diagnostic.text=AutomationAccessibility.instance?.inspectChat()?.reason ?: "Служба не подключена" } }
   handle.visibility=View.GONE; bar.addView(handle); bar.addView(status); bar.addView(expand); root.addView(bar)
   val details = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; visibility=View.GONE }

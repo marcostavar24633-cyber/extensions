@@ -29,6 +29,20 @@ class BrowserSubmissionTest {
   error("Timed out waiting for $description | $dump")
  }
 
+ @Test fun setupScreen(){
+  ActivityScenario.launch(MainActivity::class.java).use{scenario->
+   scenario.onActivity{activity->
+    val labels=mutableListOf<String>()
+    fun visit(v:android.view.View){
+     if(v is android.widget.Button && v.isShown)labels.add(v.text.toString())
+     if(v is android.view.ViewGroup)for(i in 0 until v.childCount)visit(v.getChildAt(i))
+    }
+    visit(activity.window.decorView)
+    check("Настроить всё" in labels && "Специальные возможности" in labels && "Поверх других приложений" in labels)
+   }
+  }
+ }
+
  @Test fun delayedWebSend()=exercise(false)
  @Test fun keepComposerFocused()=exercise(true)
 
