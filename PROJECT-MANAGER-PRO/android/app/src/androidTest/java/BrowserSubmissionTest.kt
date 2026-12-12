@@ -9,9 +9,10 @@ import org.junit.Test
 
 class BrowserSubmissionTest {
  private val automation=InstrumentationRegistry.getInstrumentation().uiAutomation
- private fun awaitNode(description:String,match:(Node)->Boolean):Node {
+ private fun awaitNode(description:String,setup:(()->Unit)?=null,match:(Node)->Boolean):Node {
   val deadline=SystemClock.elapsedRealtime()+15000
   while(SystemClock.elapsedRealtime()<deadline){
+   setup?.invoke()
    if(android.os.Build.VERSION.SDK_INT>=33)automation.clearCache()
    val root=automation.rootInActiveWindow
    if(root!=null && root.packageName.toString()=="com.projectmanagerpro.compat"){
@@ -33,10 +34,15 @@ class BrowserSubmissionTest {
  @Test fun ctrlEnterWithoutBlur()=exercise(true,true,true)
 
  private fun exercise(requireFocus:Boolean,rejectOnBlur:Boolean=false,shortcut:Boolean=false){
+  // Cold WebView initialization can recreate the launcher. Initialize the
+  // provider before launching and restore the fixture on every new instance.
+  val instrumentation=InstrumentationRegistry.getInstrumentation()
+  val app=instrumentation.targetContext.applicationContext as android.app.Application
+  instrumentation.runOnMainSync{WebView(app).destroy()}
   ActivityScenario.launch(MainActivity::class.java).use{scenario->
    lateinit var page:WebView
    lateinit var connection:android.view.inputmethod.InputConnection
-   scenario.onActivity{activity->
+   fun install(activity:MainActivity){
     page=WebView(activity)
     activity.setContentView(page)
     page.settings.blockNetworkLoads=true
@@ -74,7 +80,11 @@ class BrowserSubmissionTest {
      </script>
     """.trimIndent(),"text/html","UTF-8",null)
    }
-   val input=awaitNode("editable"){it.editor()}
+   scenario.onActivity{install(it)}
+   // Only the pre-input setup can be repeated, never a command or a click.
+   val input=awaitNode("editable",{
+    scenario.onActivity{if(page.context!==it && !page.isAttachedToWindow)install(it)}
+   }){it.editor()}
    if(!input.isFocused)input.performAction(Node.ACTION_FOCUS)
    SystemClock.sleep(1000)
    check(input.refresh())
