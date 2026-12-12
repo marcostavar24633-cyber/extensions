@@ -52,6 +52,6 @@ jobs:
       - name: Verify actual APK installation
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 30
+          api-level: 35
           arch: x86_64
-          script: adb install PROJECT-MANAGER-PRO/android/app/build/outputs/apk/debug/app-debug.apk
+          script: adb install PROJECT-MANAGER-PRO/android/app/build/outputs/apk/debug/app-debug.apk && adb shell pm path com.projectmanagerpro
