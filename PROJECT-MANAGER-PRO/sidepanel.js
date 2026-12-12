@@ -273,17 +273,25 @@ init().catch(e=>{console.error(e);notice(`Ошибка загрузки: ${e.mes
  const panel=start.closest('section');
  const lock=document.createElement('button');
  lock.type='button'; lock.className='secondary-btn full'; lock.textContent='🔓 Защитить настройки';
- panel.prepend(lock);
- let locked=false, pending=false, state=null;
+ const bar=document.createElement('div');
+ bar.style.cssText='display:flex;gap:8px;align-items:center;margin-bottom:8px';
+ start.style.flex='1';
+ const details=document.createElement('div');
+ while(panel.firstChild)details.append(panel.firstChild);
+ bar.append(start,lock);panel.append(bar,details);
+ let locked=true, pending=false, state=null;
  const applyLock=()=>{
    for(const el of panel.querySelectorAll('input,select,textarea,button')){
      if(el!==start&&el!==lock)el.disabled=locked;
    }
-   pause.hidden=locked; stop.hidden=locked;
-   lock.textContent=locked?'🔒 Разблокировать настройки':'🔓 Защитить настройки';
+   details.hidden=locked;
+   lock.textContent=locked?'▼':'▲';
+   lock.title=locked?'Раскрыть настройки':'Свернуть настройки';
+   lock.setAttribute('aria-label',lock.title);
+   lock.setAttribute('aria-expanded',String(!locked));
  };
- chrome.storage.local.get('queueControlsLocked').then(d=>{locked=!!d.queueControlsLocked;applyLock();});
- lock.onclick=()=>{locked=!locked;applyLock();chrome.storage.local.set({queueControlsLocked:locked});};
+ applyLock();
+ lock.onclick=()=>{locked=!locked;applyLock();};
  async function refresh(){
    try{
      state=await chrome.runtime.sendMessage({type:'PCS_QUEUE_STATUS'});
