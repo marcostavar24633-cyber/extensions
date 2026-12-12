@@ -8,7 +8,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  data class Config(val command:String,val intervalSeconds:Int,val maxIterations:Int=1000,val antiStuck:Boolean=true,val repeatThreshold:Int=3)
  data class State(val running:Boolean=false,val completed:Int=0,val reason:String="",val remainingSeconds:Int=0)
  enum class Result { CONFIRMED, WAIT, BLOCKED, UNCERTAIN }
- interface Adapter { fun attempt(command:String):Result; fun completedResponse():String?=null }
+ interface Adapter { fun attempt(command:String):Result; fun completedResponse():String?=null; fun responseBusy():Boolean=false }
  private val antiStuck=AntiStuckEngine()
  private var responseDue=false
  private var nextCommand:String?=null
@@ -38,8 +38,13 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   val remaining=lastConfirmed?.let{(it+c.intervalSeconds.coerceIn(1,3600)*1000L-now).coerceAtLeast(0L)} ?: 0L
   if(remaining>0){publish(state.copy(remainingSeconds=((remaining+999)/1000).toInt(),reason="Интервал"));handler.postDelayed(tick,minOf(1000L,remaining));return}
   if(state.remainingSeconds!=0)publish(state.copy(remainingSeconds=0,reason=""))
+  if(responseDue && adapter.responseBusy()){
+   if(now-waitStarted>900000L){stop("Истекло время ожидания ответа");return}
+   publish(state.copy(reason="Ожидание ответа"));handler.postDelayed(tick,1000L);return
+  }
   if(responseDue){
    val response=adapter.completedResponse()
+   if(response==null){responseDue=false;if(c.antiStuck)publish(state.copy(reason="Антитупик: текст ответа недоступен"))}
    if(response!=null){
     responseDue=false
     if(c.antiStuck){
