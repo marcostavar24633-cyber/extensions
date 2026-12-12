@@ -1,0 +1,60 @@
+package com.projectmanagerpro
+
+import android.os.SystemClock
+import android.view.accessibility.AccessibilityNodeInfo as Node
+import android.webkit.WebView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Test
+
+class BrowserSubmissionTest {
+ private val automation=InstrumentationRegistry.getInstrumentation().uiAutomation
+ private fun awaitNode(description:String,match:(Node)->Boolean):Node {
+  val deadline=SystemClock.elapsedRealtime()+15000
+  while(SystemClock.elapsedRealtime()<deadline){
+   val root=automation.rootInActiveWindow
+   if(root!=null && root.packageName.toString()=="com.projectmanagerpro.compat"){
+    nodes(root).singleOrNull(match)?.let{return it}
+   }
+   SystemClock.sleep(200)
+  }
+  error("Timed out waiting for $description")
+ }
+
+ @Test fun delayedWebSend(){
+  ActivityScenario.launch(MainActivity::class.java).use{scenario->
+   scenario.onActivity{activity->
+    val page=WebView(activity)
+    activity.setContentView(page)
+    page.settings.blockNetworkLoads=true
+    page.settings.javaScriptEnabled=true
+    page.loadDataWithBaseURL(null,"""
+     <meta name="viewport" content="width=device-width, initial-scale=1">
+     <div role="textbox" aria-label="Ask anything" contenteditable="true" id="box"
+          style="padding:20px;border:1px solid black"></div>
+     <button hidden id="submitBtn" aria-label="Send message">Send message</button>
+     <p id="receipt"></p>
+     <script>
+      const editor=document.querySelector('#box'), btn=document.querySelector('#submitBtn');
+      let sent=0;
+      editor.oninput=()=>setTimeout(()=>btn.hidden=false,400);
+      btn.onclick=()=>{
+       if(editor.innerText.trim()!=='Continue')return;
+       document.querySelector('#receipt').innerText='Delivered '+(++sent);
+       editor.textContent='';
+       btn.disabled=true;
+      }
+     </script>
+    """.trimIndent(),"text/html","UTF-8",null)
+   }
+   val input=awaitNode("editable"){it.editor()}
+   check(input.enterCommand("Continue"))
+   val send=awaitNode("enabled send"){it.sendButton() && it.isEnabled}
+   check(!send.submitOnce(input,"Changed",true))
+   check(send.submitOnce(input,"Continue",true))
+   awaitNode("DOM receipt"){it.text?.toString()=="Delivered 1" && it.childCount==0}
+   check(input.refresh() && input.text.isNullOrBlank())
+   check(!send.submitOnce(input,"Continue",true))
+  }
+ }
+}

@@ -48,18 +48,6 @@ class AutomationAccessibility : AccessibilityService() {
   return address.isVisibleToUser && !address.isFocused && chatOrigin(address.text?.toString() ?: "")
  }
  private fun targetRoot():Node? = rootInActiveWindow?.takeIf{it.key()==bound && trusted(it)}
- private fun Node.label()=(contentDescription?.takeIf{it.isNotBlank()} ?: text ?: "").toString().trim().lowercase(java.util.Locale.ROOT)
- private fun Node.canClick()=isClickable || actionList.any{it.id==Node.ACTION_CLICK}
- private fun Node.sendControl():Boolean {
-  if(!isVisibleToUser || isEditable || (!canClick() && className?.toString()!="android.widget.Button"))return false
-  if(sendName(label()))return true
-  if(label().isNotEmpty() || className?.toString()!="android.widget.Button")return false
-  if(viewIdResourceName?.substringAfterLast('/') =="send-button")return true
-  val child=if(childCount==1)getChild(0) else null
-  return child!=null && child.isVisibleToUser && !child.canClick() && sendName(child.label())
- }
- private fun Node.sendButton()=sendControl() && canClick()
- private fun Node.editor()=isVisibleToUser && isEditable && isEnabled && !isPassword && viewIdResourceName!="com.android.chrome:id/url_bar"
  private fun Node.snapshot()=Composer(text?.toString().orEmpty(),hintText?.toString(),isShowingHintText,
   bound?.pkg=="com.android.chrome",textSelectionStart,textSelectionEnd)
  private fun Node.composerHint():Boolean {
@@ -193,12 +181,6 @@ class AutomationAccessibility : AccessibilityService() {
   if(!state.ready)return if(state.reason=="Ответ генерируется") SessionEngine.Result.WAIT else SessionEngine.Result.BLOCKED
   val root=targetRoot() ?: return SessionEngine.Result.BLOCKED
   if(!trusted(root))return SessionEngine.Result.BLOCKED
-  fun nodes(start:android.view.accessibility.AccessibilityNodeInfo):List<android.view.accessibility.AccessibilityNodeInfo>{
-   val q=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>();q.add(start)
-   val out=mutableListOf<android.view.accessibility.AccessibilityNodeInfo>()
-   while(q.isNotEmpty() && out.size<1500){val n=q.removeFirst();out.add(n);for(i in 0 until n.childCount)n.getChild(i)?.let{q.add(it)}}
-   return if(q.isEmpty())out else emptyList()
-  }
   val current=nodes(root)
   val editor=current.singleOrNull{it.editor()} ?: run {
    if(staged!=null && current.isNotEmpty() && current.none{it.editor()} && age()<10000){
@@ -216,8 +198,7 @@ class AutomationAccessibility : AccessibilityService() {
    val disabled=control!=null && control.refresh() && control.sendControl() && !control.isEnabled
    if(targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.editor() ||
      !editor.snapshot().canPrepare(controls.size,disabled,editor.composerHint()))return SessionEngine.Result.BLOCKED
-   val args=android.os.Bundle().apply{putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,command)}
-   if(!editor.performAction(Node.ACTION_SET_TEXT,args))return SessionEngine.Result.UNCERTAIN
+   if(!editor.enterCommand(command))return fail("Android не подтвердил ввод текста")
    progress="Текст введён · ждём кнопку"
    manual=manualSend
    staged=command;stagedEditor=editor;pendingSince=android.os.SystemClock.elapsedRealtime()
@@ -264,7 +245,7 @@ class AutomationAccessibility : AccessibilityService() {
   }
   if(targetRoot()?.key()!=root.key())return fail("Фокус изменился до отправки")
   staged=null;stagedEditor=null
-  if(!send.performAction(Node.ACTION_CLICK))return fail("Android не подтвердил нажатие. Повтор отменён")
+  if(!send.submitOnce(editor,expected,bound?.pkg=="com.android.chrome"))return fail("Android не подтвердил нажатие. Повтор отменён")
   clickedText=expected
   progress="Android принял нажатие · отправка не подтверждена"
   pendingWindow=root.windowId

@@ -85,12 +85,20 @@ class OverlayService : Service() {
   var editing=false
   var restorePanel=false
   var manualNotice=false
-  val manualSend=Switch(this).apply{
-   text="Отправлять стрелкой вручную"
-   isChecked=prefs.getBoolean("manualSend",false)
-   setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("manualSend",checked).apply()}
+  val manualSend=RadioButton(this).apply{id=View.generateViewId();text="Вручную"}
+  val automatic=RadioButton(this).apply{id=View.generateViewId();text="Авто"}
+  fun mode()=if(manualSend.isChecked)"Вручную" else "Авто"
+  val modes=RadioGroup(this).apply{
+   orientation=LinearLayout.HORIZONTAL
+   addView(automatic);addView(manualSend)
+   check(if(prefs.getBoolean("manualSend",false))manualSend.id else automatic.id)
+   setOnCheckedChangeListener{_,id->
+    prefs.edit().putBoolean("manualSend",id==manualSend.id).apply()
+    summary.text="Отправка · "+mode()
+   }
   }
-  details.addView(manualSend)
+  details.addView(modes,1)
+  summary.text="Отправка · "+mode()
   engine=SessionEngine(object:SessionEngine.Adapter {
    override fun editing()=editing
    override fun intervalProblem():String? {
@@ -126,7 +134,7 @@ class OverlayService : Service() {
   }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),sessionLimit,prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false)) }, { state ->
    running=state.running;completed=state.completed
    target.isEnabled=!running
-   manualSend.isEnabled=!running
+   manualSend.isEnabled=!running;automatic.isEnabled=!running
    val service=AutomationAccessibility.instance
    if(!running || (service?.preparingSend!=true && service?.awaitingDelivery!=true)){
     manualNotice=false
@@ -136,12 +144,13 @@ class OverlayService : Service() {
    if(!running)AutomationAccessibility.instance?.clearSession()
    status.text=if(running) "СТОП" else "ПУСК"
    status.background=surface(if(running) 0xff15803d.toInt() else 0xffb91c1c.toInt(),14)
-   summary.text="Отправлено: "+state.completed+" "+state.reason+if(state.remainingSeconds>0) " · "+state.remainingSeconds+" с" else ""
+   summary.text=mode()+" · Подтверждено: "+state.completed+" "+state.reason+if(state.remainingSeconds>0) " · "+state.remainingSeconds+" с" else ""
+   if(running)diagnostic.text="Окно · "+(service?.bound ?: "—")
    if(!running && root.isAttachedToWindow)diagnostic.text=runCatching{service?.report()}.getOrNull() ?: "Служба отключена"
    if(!running && state.reason.isNotBlank())Toast.makeText(this,state.reason,Toast.LENGTH_SHORT).show()
   })
   status.setOnClickListener {
-   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(AutomationAccessibility.instance?.bound==null)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { sessionLimit=prefs.getInt("maxIterations",100); if(prefs.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
+   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(AutomationAccessibility.instance?.bound==null)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { Toast.makeText(this,"Отправка · "+mode(),Toast.LENGTH_SHORT).show();sessionLimit=prefs.getInt("maxIterations",100); if(prefs.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
   }
   details.addView(command)
   details.addView(TextView(this).apply{text="Интервал после ответа · 1–3600 с"})
@@ -253,7 +262,7 @@ class OverlayService : Service() {
   details.addView(autoCollapse)
   details.addView(Switch(this).apply{text="Привязка к краю";isChecked=prefs.getBoolean("snapEdge",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("snapEdge",checked).apply()}})
   fun tab(index:Int){
-   for(i in 2 until details.childCount){
+   for(i in 3 until details.childCount){
     val group=when(i){in aiStart until aiEnd->1;in 2 until viewStart->0;else->2}
     details.getChildAt(i).visibility=if(group==index)View.VISIBLE else View.GONE
    }
@@ -283,7 +292,7 @@ class OverlayService : Service() {
    }
   }
   fun style(view:View){
-   if(view is TextView){view.setTextColor(0xffe2e8f0.toInt());if(view is EditText){view.setHintTextColor(0xff94a3b8.toInt());view.background=surface(0xff263449.toInt(),10);view.setPadding(dp(12),dp(8),dp(12),dp(8))}else if(view is Button && view !is Switch && view!==status && view!==expand){view.isAllCaps=false;view.background=surface(0xff334155.toInt(),10);view.minHeight=dp(36);view.minWidth=0;view.textSize=13f;view.setPadding(dp(6),dp(4),dp(6),dp(4))}}
+   if(view is TextView){view.setTextColor(0xffe2e8f0.toInt());if(view is EditText){view.setHintTextColor(0xff94a3b8.toInt());view.background=surface(0xff263449.toInt(),10);view.setPadding(dp(12),dp(8),dp(12),dp(8))}else if(view is Button && view !is Switch && view !is RadioButton && view!==status && view!==expand){view.isAllCaps=false;view.background=surface(0xff334155.toInt(),10);view.minHeight=dp(36);view.minWidth=0;view.textSize=13f;view.setPadding(dp(6),dp(4),dp(6),dp(4))}}
    if(view is ViewGroup)for(i in 0 until view.childCount)style(view.getChildAt(i))
   }
   style(details);tab(0)
