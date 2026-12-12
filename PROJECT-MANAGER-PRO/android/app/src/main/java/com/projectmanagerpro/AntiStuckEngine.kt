@@ -5,9 +5,13 @@ class AntiStuckEngine {
  private var repeats=0
  private var interventions=0
  fun reset(){previous=null;repeats=0;interventions=0}
- fun evaluate(response:String?,threshold:Int):Decision{
+ fun evaluate(response:String?,threshold:Int,autoConfirm:Boolean=false):Decision{
   if(response.isNullOrBlank())return Decision(note="Ответ недоступен для анализа")
   val normalized=response.lowercase(java.util.Locale.ROOT).replace(Regex("\\s+")," ").trim()
+  val question=normalized.trim().substringAfterLast('\n').trim()
+  if(autoConfirm && question in setOf("продолжить разработку?","продолжать работу?","перейти к следующему этапу?","продолжить?")){
+   return Decision(command="Да, продолжай",note="Автоподтверждение продолжения")
+  }
   val old=previous
   fun words(text:String)=Regex("[\\p{L}\\p{N}]+").findAll(text).map{it.value}.filter{it.length>2}.toSet()
   val a=words(normalized);val z=old?.let{words(it)} ?: emptySet()
