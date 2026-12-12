@@ -11,11 +11,13 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  interface Adapter { fun attempt(command:String):Result }
  private val handler=Handler(Looper.getMainLooper())
  private var state=State()
+ private var waitStarted=0L
  private val tick=Runnable { step() }
  fun start() {
   if(state.running)return
   val c=settings()
   if(c.command.isBlank()){publish(State(reason="Пустая команда"));return}
+  waitStarted=android.os.SystemClock.elapsedRealtime()
   publish(State(running=true));handler.post(tick)
  }
  fun stop(reason:String="Остановлено") {
@@ -28,8 +30,8 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   if(c.command.isBlank()||state.completed>=c.maxIterations.coerceIn(1,1000)){stop("Лимит или пустая команда");return}
   val result=try{adapter.attempt(c.command)}catch(e:Exception){Result.UNCERTAIN}
   when(result){
-   Result.CONFIRMED->publish(state.copy(completed=state.completed+1))
-   Result.WAIT->Unit
+   Result.CONFIRMED->{waitStarted=android.os.SystemClock.elapsedRealtime();publish(state.copy(completed=state.completed+1))}
+   Result.WAIT->{if(android.os.SystemClock.elapsedRealtime()-waitStarted>900000L){stop("Истекло время ожидания");return}}
    Result.BLOCKED->{stop("Требуется вмешательство");return}
    Result.UNCERTAIN->{stop("Отправка не подтверждена");return}
   }
