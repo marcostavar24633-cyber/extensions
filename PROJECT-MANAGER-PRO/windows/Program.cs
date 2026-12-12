@@ -14,6 +14,16 @@ class PanelWindow : Form {
  Text="Project Manager Pro"; TopMost=true; FormBorderStyle=FormBorderStyle.FixedToolWindow; AutoSize=true; AutoSizeMode=AutoSizeMode.GrowAndShrink;
  var root=new FlowLayoutPanel { FlowDirection=FlowDirection.TopDown, AutoSize=true, Dock=DockStyle.Fill, WrapContents=false };
  var bar=new FlowLayoutPanel { AutoSize=true }; bar.Controls.Add(toggle);bar.Controls.Add(expand);root.Controls.Add(bar);
+ var targets=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList,Width=205,DisplayMember="Title"};
+ void RefreshTargets(){
+  var previous=targets.SelectedItem as WindowDiscovery.Target;
+  var items=WindowDiscovery.Scan().ToArray();
+  targets.DataSource=items;
+  targets.SelectedIndex=previous==null?-1:Array.FindIndex(items,x=>x.Handle==previous.Handle&&x.ProcessId==previous.ProcessId);
+ }
+ details.Controls.Add(new Label{Text="Открытые приложения"});details.Controls.Add(targets);
+ var refresh=new Button{Text="Обновить список",AutoSize=true};refresh.Click+=(_,_)=>RefreshTargets();details.Controls.Add(refresh);
+ RefreshTargets();
  details.Controls.Add(new Label { Text="Команда" });var command=new TextBox { Text=profile.Command, Width=205 };details.Controls.Add(command);
  details.Controls.Add(new Label { Text="Интервал, сек." });var interval=new NumericUpDown { Minimum=1,Maximum=3600,Value=profile.IntervalSeconds };details.Controls.Add(interval);
  var limit=new NumericUpDown { Minimum=1,Maximum=1000,Value=profile.MaxIterations };details.Controls.Add(new Label{Text="Лимит итераций"});details.Controls.Add(limit);
