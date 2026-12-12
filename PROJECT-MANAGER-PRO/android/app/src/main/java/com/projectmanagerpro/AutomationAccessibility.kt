@@ -100,6 +100,6 @@ class AutomationAccessibility : AccessibilityService() {
  }
  fun activeSupportedPackage():String? {
   val root=rootInActiveWindow ?: return null
-  return root.packageName?.toString()?.takeIf{it=="com.openai.chatgpt"||it=="com.android.chrome"}
+  return root.packageName?.toString()?.takeIf{it=="com.openai.chatgpt"}
  }
 }
