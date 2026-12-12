@@ -1,7 +1,17 @@
 package com.projectmanagerpro
 import org.junit.Test
+import android.view.inputmethod.EditorInfo
 
 class SubmissionTest {
+ @Test fun declaredSendOnly(){
+  val pkg="com.android.chrome"
+  check(explicitSend(pkg,EditorInfo.IME_ACTION_SEND,0))
+  check(!explicitSend(pkg,EditorInfo.IME_ACTION_SEND or EditorInfo.IME_FLAG_NO_ENTER_ACTION,0))
+  check(!explicitSend(pkg,EditorInfo.IME_ACTION_SEND,42))
+  check(!explicitSend("other",EditorInfo.IME_ACTION_SEND,0))
+  for(action in listOf(EditorInfo.IME_ACTION_GO,EditorInfo.IME_ACTION_DONE,EditorInfo.IME_ACTION_NONE,EditorInfo.IME_ACTION_UNSPECIFIED))
+   check(!explicitSend(pkg,action,0))
+ }
  @Test fun chromeInput(){
   val command="Продолжить разработку"
   val field=Composer(command+"\n",null,false,true,0,0)

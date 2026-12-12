@@ -35,3 +35,10 @@ fun receipt(age:Long,commandPresent:Boolean,generating:Boolean):Receipt=when {
  generating->Receipt.CONFIRMED
  else->Receipt.WAIT_RESPONSE
 }
+
+// An editor offering a newline, Done, Go or a custom action is not a Send control.
+internal fun explicitSend(pkg:String?,options:Int,customId:Int):Boolean {
+ return pkg=="com.android.chrome" && customId==0 &&
+  options and android.view.inputmethod.EditorInfo.IME_MASK_ACTION == android.view.inputmethod.EditorInfo.IME_ACTION_SEND &&
+  options and android.view.inputmethod.EditorInfo.IME_FLAG_NO_ENTER_ACTION == 0
+}

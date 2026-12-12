@@ -1,5 +1,6 @@
 package com.projectmanagerpro
 import android.accessibilityservice.AccessibilityService
+import android.view.inputmethod.EditorInfo
 import android.view.accessibility.AccessibilityEvent
 
 import android.view.accessibility.AccessibilityNodeInfo as Node
@@ -16,6 +17,9 @@ class AutomationAccessibility : AccessibilityService() {
   private set
  private fun Node.key()=Target(packageName.toString(),windowId)
  override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+  if(event?.eventType==AccessibilityEvent.TYPE_VIEW_CLICKED && !manual && pendingWindow==event.windowId &&
+    event.packageName?.toString()==bound?.pkg && event.eventTime>=dispatchTime && event.source==preparedButton)
+   clickObserved=true
   if(event?.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.packageName?.toString()!=packageName)
    recent=Target(event.packageName.toString(),event.windowId)
  }
@@ -140,7 +144,13 @@ class AutomationAccessibility : AccessibilityService() {
  private var route="Кнопка"
  private var requestedFocus:Node?=null
  private var preparedButton:Node?=null
- private var focusRequested=false
+ private var clickObserved=false
+ private var dispatchTime=Long.MAX_VALUE
+ private fun actionStatus()=when {
+  route!="Стрелка"->route
+  clickObserved->"Стрелка · событие получено"
+  else->"Стрелка · нет события нажатия"
+ }
  private var pendingWindow:Int?=null
  private var pendingSince=0L
  private var staged:String?=null
@@ -153,7 +163,7 @@ class AutomationAccessibility : AccessibilityService() {
   progress=reason
   return SessionEngine.Result.UNCERTAIN
  }
- fun resetPending(){route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;focusRequested=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
+ fun resetPending(){route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
  fun attempt(command:String,manualSend:Boolean=false):SessionEngine.Result {
   progress=null
   pendingWindow?.let { window ->
@@ -177,9 +187,9 @@ class AutomationAccessibility : AccessibilityService() {
    }
    progress=when(receipt(if(manual)0L else age(),snapshot.commandPresent,snapshot.generating)){
     Receipt.CONFIRMED->{resetPending();return SessionEngine.Result.CONFIRMED}
-    Receipt.TIMEOUT_TEXT->return fail("$route · текст остался в поле. Проверьте историю. Повтор отменён")
-    Receipt.TIMEOUT_RESPONSE->return fail("$route · ответ не подтверждён за 20 с. Проверьте историю. Повтор отменён")
-    Receipt.WAIT_TEXT->"$route · текст ещё в поле"
+    Receipt.TIMEOUT_TEXT->return fail("${actionStatus()} · текст остался в поле. Проверьте историю. Повтор отменён")
+    Receipt.TIMEOUT_RESPONSE->return fail("${actionStatus()} · ответ не подтверждён за 20 с. Проверьте историю. Повтор отменён")
+    Receipt.WAIT_TEXT->"${actionStatus()} · текст ещё в поле"
     Receipt.WAIT_RESPONSE->"$route · ждём подтверждение ответа"
    }
    return SessionEngine.Result.WAIT
@@ -262,12 +272,9 @@ class AutomationAccessibility : AccessibilityService() {
    return fail("Перед нажатием изменились окно, поле или кнопка")
   if(preparedButton!=send){
    preparedButton=send
-   if(chrome && !focusRequested){
-    focusRequested=true
-    send.prepareSendButton()
-    refreshAfterAction=true
-   }
-   progress="Проверяем кнопку после смены фокуса"
+   // Do not move focus off the editor: blur can hide the IME and replace the button.
+   refreshAfterAction=true
+   progress="Проверяем стрелку без смены фокуса"
    return SessionEngine.Result.WAIT
   }
   val active=targetRoot() ?: return fail("Фокус изменился до отправки")
@@ -277,8 +284,26 @@ class AutomationAccessibility : AccessibilityService() {
   clickedText=expected
   pendingWindow=root.windowId
   pendingSince=android.os.SystemClock.elapsedRealtime()
-  route=if(send.isFocused)"Стрелка в фокусе" else "Стрелка"
-  if(!send.submitOnce(editor,expected,chrome))return fail("Android не подтвердил нажатие. Повтор отменён")
+  dispatchTime=android.os.SystemClock.uptimeMillis()
+  if(android.os.Build.VERSION.SDK_INT>=33 && chrome && editor.isFocused &&
+    active.findFocus(Node.FOCUS_INPUT)==editor && inputMethod?.currentInputStarted==true){
+   val ime=inputMethod
+   val info=ime?.currentInputEditorInfo
+   val connection=ime?.currentInputConnection
+   if(info!=null && connection!=null && explicitSend(info.packageName,info.imeOptions,info.actionId)){
+    if(!editor.refresh() || !editor.editor() || !editor.isFocused || !editor.snapshot().matchesInput(expected) ||
+      !send.refresh() || !send.isEnabled || !send.sendButton() || targetRoot()?.findFocus(Node.FOCUS_INPUT)!=editor)
+     return fail("Изменился редактор перед отправкой")
+    route="Действие «Отправить»"
+    connection.performEditorAction(EditorInfo.IME_ACTION_SEND)
+    refreshAfterAction=true
+    progress="$route · ждём подтверждение"
+    return SessionEngine.Result.WAIT
+   }
+  }
+  route="Стрелка"
+  if(targetRoot()?.key()!=root.key() || !send.submitOnce(editor,expected,chrome))
+   return fail("Android не подтвердил нажатие. Повтор отменён")
   refreshAfterAction=true
   progress="$route · отправка не подтверждена"
   return SessionEngine.Result.WAIT

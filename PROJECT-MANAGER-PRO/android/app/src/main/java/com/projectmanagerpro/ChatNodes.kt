@@ -60,10 +60,3 @@ internal fun Node.submitOnce(input:Node,expected:String,chrome:Boolean):Boolean 
  if(!field.matchesInput(expected) || !refresh() || !sendButton() || !isEnabled)return false
  return performAction(Node.ACTION_CLICK)
 }
-
-// A multiline editor treats Enter as a line break. Focus the actual control,
-// then let the caller re-read the tree before a single semantic click.
-internal fun Node.prepareSendButton() {
- if(!refresh() || !sendButton() || !isEnabled || isFocused)return
- if(actionList.any{it.id==Node.ACTION_FOCUS})performAction(Node.ACTION_FOCUS)
-}

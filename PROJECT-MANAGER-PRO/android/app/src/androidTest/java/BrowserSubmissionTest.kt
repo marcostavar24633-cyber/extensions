@@ -26,9 +26,9 @@ class BrowserSubmissionTest {
  }
 
  @Test fun delayedWebSend()=exercise(false)
- @Test fun multilineComposer()=exercise(true)
+ @Test fun keepComposerFocused()=exercise(true)
 
- private fun exercise(multiline:Boolean){
+ private fun exercise(requireFocus:Boolean){
   ActivityScenario.launch(MainActivity::class.java).use{scenario->
    lateinit var page:WebView
    lateinit var connection:android.view.inputmethod.InputConnection
@@ -48,6 +48,11 @@ class BrowserSubmissionTest {
       let sent=0;
       editor.oninput=()=>{document.querySelector('#receipt').innerText='Input event';setTimeout(()=>btn.hidden=false,400);};
       let enters=0;
+      // Model a mobile composer that invalidates a prepared control on early blur.
+      if($requireFocus){
+       editor.onblur=()=>{btn.disabled=true;};
+       btn.onmousedown=e=>e.preventDefault();
+      }
       editor.onkeydown=e=>{if(e.key==='Enter')enters++;};
       btn.onclick=()=>{
        if(enters || editor.innerText.trim()!=='Continue')return;
@@ -69,11 +74,10 @@ class BrowserSubmissionTest {
    }
    val send=awaitNode("enabled send"){it.sendButton() && it.isEnabled}
    check(!send.submitOnce(input,"Changed",true))
-   if(multiline){
-    send.prepareSendButton()
+   if(requireFocus){
     SystemClock.sleep(1000)
-    val refreshed=awaitNode("same send after focus"){it.sendButton() && it.isEnabled}
-    check(refreshed==send)
+    val refreshed=awaitNode("same send with editor focused"){it.sendButton() && it.isEnabled}
+    check(refreshed==send && input.refresh() && input.isFocused)
     check(refreshed.submitOnce(input,"Continue",true))
    }else check(send.submitOnce(input,"Continue",true))
    awaitNode("DOM receipt"){it.text?.toString()=="Delivered 1" && it.childCount==0}
