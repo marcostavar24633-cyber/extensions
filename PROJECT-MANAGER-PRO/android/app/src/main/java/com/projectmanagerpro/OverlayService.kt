@@ -11,6 +11,8 @@ import android.widget.*
 class OverlayService : Service() {
  private lateinit var wm: WindowManager
  private var panel: LinearLayout? = null
+ private var engine: SessionEngine? = null
+ private var running=false
  private val prefs by lazy { getSharedPreferences("overlay", MODE_PRIVATE) }
  override fun onBind(intent: Intent?): IBinder? = null
  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -29,7 +31,7 @@ class OverlayService : Service() {
   val params = WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=prefs.getInt("x",0); y=prefs.getInt("y",100) }
   val bar = LinearLayout(this)
   val handle = TextView(this).apply { text="⋮⋮"; textSize=24f; setPadding(12,8,12,8) }
-  val status = Button(this).apply { text="СТОП"; setBackgroundColor(0xffb91c1c.toInt()); setTextColor(-1); setOnClickListener { Toast.makeText(this@OverlayService,"Модуль автоматизации ещё не подключён",Toast.LENGTH_SHORT).show() } }
+  val status = Button(this).apply { text="СТОП"; setBackgroundColor(0xffb91c1c.toInt()); setTextColor(-1);  }
   val expand = Button(this).apply { text="▼" }
   val diagnostic = TextView(this).apply { text="Проверка службы" }
   val permission = Button(this).apply { text="Разрешить автоматизацию"; setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
@@ -50,6 +52,21 @@ class OverlayService : Service() {
   details.addView(TextView(this).apply { text="Целевое приложение (профиль)" })
   details.addView(target)
   details.addView(permission); details.addView(inspect); details.addView(diagnostic)
+  engine=SessionEngine(object:SessionEngine.Adapter {
+   override fun attempt(command:String):SessionEngine.Result {
+    if(prefs.getInt("target",0)!=0)return SessionEngine.Result.BLOCKED
+    return AutomationAccessibility.instance?.attempt(command) ?: SessionEngine.Result.BLOCKED
+   }
+  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10)) }, { state ->
+   running=state.running
+   status.text=if(running) "РАБОТАЕТ" else "СТОП"
+   status.setBackgroundColor(if(running) 0xff15803d.toInt() else 0xffb91c1c.toInt())
+   diagnostic.text="Отправлено: "+state.completed+" "+state.reason
+   if(!running && state.reason.isNotBlank())Toast.makeText(this,state.reason,Toast.LENGTH_SHORT).show()
+  })
+  status.setOnClickListener {
+   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else engine?.start()
+  }
   details.addView(command); details.addView(interval)
   val watcher=object:android.text.TextWatcher {
    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
@@ -101,5 +118,5 @@ class OverlayService : Service() {
   }
   wm.addView(root,params);panel=root
  }
- override fun onDestroy(){panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
+ override fun onDestroy(){engine?.stop();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
 }
