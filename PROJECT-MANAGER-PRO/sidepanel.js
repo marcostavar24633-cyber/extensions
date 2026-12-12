@@ -266,3 +266,38 @@ $('exportBtn').onclick=()=>{const blob=new Blob([JSON.stringify({app:'PROJECT MA
 chrome.storage.onChanged.addListener((changes,area)=>{if(area==='local'&&changes.projects){projects=(changes.projects.newValue||[]).map(normalizeProject);render()}});
 init().catch(e=>{console.error(e);notice(`Ошибка загрузки: ${e.message}`,'error')});
 
+
+/* Compact queue control: lock only settings, never the start/stop control. */
+(()=>{
+ const start=$('startQueue'), pause=$('pauseQueue'), stop=$('stopQueue');
+ const panel=start.closest('section');
+ const lock=document.createElement('button');
+ lock.type='button'; lock.className='secondary-btn full'; lock.textContent='🔓 Защитить настройки';
+ panel.prepend(lock);
+ let locked=false, pending=false, state=null;
+ const applyLock=()=>{
+   for(const el of panel.querySelectorAll('input,select,textarea,button')){
+     if(el!==start&&el!==lock)el.disabled=locked;
+   }
+   pause.hidden=locked; stop.hidden=locked;
+   lock.textContent=locked?'🔒 Разблокировать настройки':'🔓 Защитить настройки';
+ };
+ chrome.storage.local.get('queueControlsLocked').then(d=>{locked=!!d.queueControlsLocked;applyLock();});
+ lock.onclick=()=>{locked=!locked;applyLock();chrome.storage.local.set({queueControlsLocked:locked});};
+ async function refresh(){
+   try{
+     state=await chrome.runtime.sendMessage({type:'PCS_QUEUE_STATUS'});
+     if(!state?.ok)throw Error('Нет состояния');
+     start.textContent=state.stop?'Остановка…':state.running?'■ ЗАПУЩЕН — остановить':'▶ ОСТАНОВЛЕН — запустить';
+     start.style.background=state.running&&!state.stop?'#15803d':'#b91c1c';
+     start.style.color='#fff';start.disabled=pending||!!state.stop;
+   }catch(e){state=null;start.disabled=true;start.textContent='Нет связи с менеджером';}
+ }
+ start.onclick=async()=>{
+   if(pending||!state?.ok)return;
+   pending=true;start.disabled=true;
+   try{if(state.running)await chrome.runtime.sendMessage({type:'PCS_QUEUE_STOP'});else {const work=batch(false);await new Promise(r=>setTimeout(r,300));work.catch(()=>{});}}
+   finally{pending=false;await refresh();}
+ };
+ refresh();setInterval(refresh,1000);
+})();
