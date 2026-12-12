@@ -33,10 +33,10 @@ jobs:
             printf '%s' "$APK_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
             chmod 600 "$HOME/.android/debug.keystore"
           fi
-      - run: gradle --no-daemon assembleLiteDebug lintLiteDebug
+      - run: gradle --no-daemon assembleDebug lintDebug assembleRelease
       - name: Verify APK signature
         run: |
-          APK=$(find app/build/outputs/apk/lite/debug -name '*.apk' -print -quit)
+          APK=$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)
           test -n "$APK"
           "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --verbose --print-certs "$APK"
       - name: Enable emulator acceleration
@@ -49,9 +49,9 @@ jobs:
         with:
           api-level: 35
           arch: x86_64
-          script: adb install PROJECT-MANAGER-PRO/android/app/build/outputs/apk/debug/app-lite-debug.apk && adb shell pm path com.projectmanagerpro.lite
+          script: adb install PROJECT-MANAGER-PRO/android/app/build/outputs/apk/debug/app-debug.apk && adb shell pm path com.projectmanagerpro.compat
       - uses: actions/upload-artifact@v4
         with:
-          name: autoclick-lite-install-test
+          name: project-manager-pro-android-debug
           path: PROJECT-MANAGER-PRO/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
