@@ -1,0 +1,36 @@
+package com.projectmanagerpro
+import org.junit.Test
+import org.junit.Assert.*
+class SessionRecoveryRegressionTest {
+ @Test fun tenSequentialSends(){
+  var now=0L
+  val tasks=java.util.ArrayDeque<Pair<Runnable,Long>>()
+  var sent=0
+  var state=SessionEngine.State()
+  val engine=SessionEngine(object:SessionEngine.Adapter{
+   override fun attempt(command:String):SessionEngine.Result{sent++;return SessionEngine.Result.CONFIRMED}
+   override fun completedResponse()="Completed distinct response number "+sent
+  },{SessionEngine.Config("Continue",1,10,false)},{state=it},{now},{r,d->tasks.add(r to d)})
+  engine.start()
+  repeat(100){if(tasks.isNotEmpty()){val (r,d)=tasks.removeFirst();now+=d;r.run()}}
+  assertEquals(10,sent);assertEquals(10,state.completed);assertFalse(state.running)
+ }
+ @Test fun missingResponseDuringIntervalDoesNotResend(){
+  var now=0L
+  val tasks=java.util.ArrayDeque<Pair<Runnable,Long>>()
+  var sent=0
+  var state=SessionEngine.State()
+  var missing=true
+  val engine=SessionEngine(object:SessionEngine.Adapter{
+   override fun attempt(command:String):SessionEngine.Result{sent++;return SessionEngine.Result.CONFIRMED}
+   override fun completedResponse()="Response "+sent
+   override fun intervalProblem()=if(missing)"Unavailable" else null
+  },{SessionEngine.Config("Continue",1,2,false)},{state=it},{now},{r,d->tasks.add(r to d)})
+  fun tick(){val(r,d)=tasks.removeFirst();now+=d;r.run()}
+  engine.start();repeat(8){tick()}
+  assertEquals(1,sent);assertTrue(state.running);assertEquals(1,state.completed)
+  missing=false
+  repeat(20){if(tasks.isNotEmpty())tick()}
+  assertEquals(2,sent);assertEquals(2,state.completed);assertFalse(state.running)
+ }
+}
