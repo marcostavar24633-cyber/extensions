@@ -1,6 +1,6 @@
 package com.projectmanagerpro
 
-private val hints=setOf("ask anything","message chatgpt","спросите что-нибудь",
+private val hints=setOf("спросить chatgpt","ask chatgpt","ask anything","message chatgpt","спросите что-нибудь",
  "спросите о чём угодно","написать сообщение chatgpt","поручите что угодно",
  "запросите внесение дополнительных изменений","ask for follow-up changes","ask codex anything")
 
@@ -21,6 +21,12 @@ data class Composer(val value:String,val hint:String?,val showingHint:Boolean,
   if(!chrome || !disabledSend || selectionStart>0 || selectionEnd>0)return false
   if(filler())return selectionStart==0 && selectionEnd==0
   return knownHint(value) && (hint.isNullOrEmpty() || hint==value)
+ }
+ // Called only for a unique editor in the verified foreground window.
+ // ChatGPT can show voice controls instead of Send until Chrome receives text.
+ fun canPrepare(sends:Int,disabled:Boolean,knownComposer:Boolean):Boolean {
+  if(sends==0 && chrome && value=="\n" && selectionStart==0 && selectionEnd==0)return true
+  return (sends==1 || (sends==0 && knownComposer)) && empty(sends==1 && disabled)
  }
  fun diagnostic()="${kind()}, подсказка ${showingHint || knownHint(hint) || knownHint(value)}, курсор $selectionStart/$selectionEnd"
 }

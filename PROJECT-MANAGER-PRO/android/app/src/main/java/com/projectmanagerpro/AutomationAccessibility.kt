@@ -96,9 +96,10 @@ class AutomationAccessibility : AccessibilityService() {
    editors!=1->ChatState(false,"Найдено полей: $editors · требуется одно")
    sends>1->ChatState(false,"Несколько кнопок отправки")
    staged!=null && field?.value==staged->ChatState(true,"Ожидание кнопки отправки")
+   field?.canPrepare(sends,disabled,knownComposer)==true->ChatState(true,
+    (if(sends==0)"Поле готово · ждём кнопку после ввода" else "Поле готово")+" · "+field.diagnostic())
    field?.empty(sends==1 && disabled)!=true->ChatState(false,"Возможный черновик · ${field?.diagnostic()} · отправка: $sends, отключена: $disabled")
-   sends==0 && !knownComposer->ChatState(false,"Кнопка отправки не подтверждена")
-   else->ChatState(true,"Поле готово · "+field.diagnostic())
+   else->ChatState(false,"Поле чата не подтверждено")
   }
  }
  private val gate=ResponseGate()
@@ -134,10 +135,11 @@ class AutomationAccessibility : AccessibilityService() {
   val expected=staged
   if(expected==null){
    gate.begin(answer())
-   val control=current.singleOrNull{it.sendControl()}
+   val controls=current.filter{it.sendControl()}
+   val control=controls.singleOrNull()
    val disabled=control!=null && control.refresh() && control.sendControl() && !control.isEnabled
    if(targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.editor() ||
-     !editor.snapshot().empty(disabled))return SessionEngine.Result.BLOCKED
+     !editor.snapshot().canPrepare(controls.size,disabled,editor.composerHint()))return SessionEngine.Result.BLOCKED
    val args=android.os.Bundle().apply{putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,command)}
    if(!editor.performAction(Node.ACTION_SET_TEXT,args))return SessionEngine.Result.UNCERTAIN
    staged=command;stagedEditor=editor;pendingSince=android.os.SystemClock.elapsedRealtime()

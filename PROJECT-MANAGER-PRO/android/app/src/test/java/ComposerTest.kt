@@ -3,6 +3,21 @@ package com.projectmanagerpro
 import org.junit.Test
 
 class ComposerTest {
+ @Test fun realmeBeforeSendAppears(){
+  val field=Composer("\n",null,false,true,0,0)
+  check(field.canPrepare(0,false,false))
+  check(field.canPrepare(1,true,false))
+  check(!field.canPrepare(1,false,false))
+  check(!field.canPrepare(2,true,true))
+  check(!field.copy(chrome=false).canPrepare(0,false,true))
+  check(!field.copy(selectionStart=-1,selectionEnd=-1).canPrepare(0,false,true))
+  check(!field.copy(selectionEnd=1).canPrepare(0,false,true))
+  for(text in listOf("а"," ","\n\n","текст\n","\n1")){
+   check(!field.copy(value=text).canPrepare(0,false,true))
+  }
+  check(field.copy(value="").canPrepare(0,false,knownHint("Спросить ChatGPT")))
+  check(!field.copy(value="").canPrepare(0,false,false))
+ }
  @Test fun chromePlaceholder(){
   val field=Composer("Поручите что угодно",null,false,true,-1,-1)
   check(field.empty(true))
