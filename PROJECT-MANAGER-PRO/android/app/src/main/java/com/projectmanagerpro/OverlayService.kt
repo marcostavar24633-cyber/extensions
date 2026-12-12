@@ -38,10 +38,14 @@ class OverlayService : Service() {
   val diagnostic = TextView(this).apply { text="Проверка службы" }
   val permission = Button(this).apply { text="Разрешить автоматизацию"; setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
   val inspect = Button(this).apply { text="Проверить ChatGPT"; setOnClickListener { diagnostic.text=AutomationAccessibility.instance?.inspectChat()?.reason ?: "Служба не подключена" } }
-  bar.addView(handle); bar.addView(status); bar.addView(expand); root.addView(bar)
+  handle.visibility=View.GONE; bar.addView(handle); bar.addView(status); bar.addView(expand); root.addView(bar)
   val details = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; visibility=View.GONE }
   val scroll=ScrollView(this).apply{isFillViewport=false;visibility=View.GONE;addView(details)}
   details.visibility=View.VISIBLE
+  val tabs=LinearLayout(this)
+  details.addView(tabs)
+  val summary=TextView(this)
+  details.addView(summary)
   val command=EditText(this).apply { setText(prefs.getString("command","Продолжай разработку")); hint="Команда" }
   val interval=EditText(this).apply { inputType=2; setText(prefs.getInt("interval",10).toString()); hint="Интервал, сек." }
   fun darkAdapter(items:List<String>)=object:ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,items){
@@ -76,26 +80,36 @@ class OverlayService : Service() {
    }
   })
   details.addView(permission); details.addView(inspect); details.addView(diagnostic)
+  var completed=0
+  var sessionLimit=prefs.getInt("maxIterations",100)
+  var editing=false
   engine=SessionEngine(object:SessionEngine.Adapter {
-   override fun responseBusy():Boolean=AutomationAccessibility.instance?.inspectChat()?.reason=="Ответ генерируется"
-   override fun completedResponse():String?=AutomationAccessibility.instance?.completedResponse()
+   override fun editing()=editing
+   override fun problem():String? {
+    val service=AutomationAccessibility.instance ?: return "Служба отключена"
+    val state=service.inspectChat()
+    return state.reason.takeUnless{state.ready || it=="Ответ генерируется"}
+   }
+   override fun completedResponse():String?=AutomationAccessibility.instance?.completedResponse(prefs.getBoolean("strict",false))
    override fun attempt(command:String):SessionEngine.Result {
     if(AutomationAccessibility.instance?.bound==null)return SessionEngine.Result.BLOCKED
     return AutomationAccessibility.instance?.attempt(command) ?: SessionEngine.Result.BLOCKED
    }
-  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),prefs.getInt("maxIterations",100),prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false)) }, { state ->
-   running=state.running
+  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),sessionLimit,prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false)) }, { state ->
+   running=state.running;completed=state.completed
    target.isEnabled=!running
    if(!running)AutomationAccessibility.instance?.resetPending()
-   status.text=if(running) "РАБОТАЕТ" else "ПУСК"
+   status.text=if(running) "СТОП" else "ПУСК"
    status.background=surface(if(running) 0xff15803d.toInt() else 0xffb91c1c.toInt(),14)
-   diagnostic.text="Отправлено: "+state.completed+" "+state.reason+if(state.remainingSeconds>0) " · "+state.remainingSeconds+" с" else ""
+   summary.text="Отправлено: "+state.completed+" "+state.reason+if(state.remainingSeconds>0) " · "+state.remainingSeconds+" с" else ""
    if(!running && state.reason.isNotBlank())Toast.makeText(this,state.reason,Toast.LENGTH_SHORT).show()
   })
   status.setOnClickListener {
-   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(AutomationAccessibility.instance?.bound==null)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { if(prefs.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
+   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(AutomationAccessibility.instance?.bound==null)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { sessionLimit=prefs.getInt("maxIterations",100); if(prefs.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
   }
-  details.addView(command); details.addView(interval)
+  details.addView(command)
+  details.addView(TextView(this).apply{text="Интервал после ответа · 1–3600 с"})
+  details.addView(interval)
   val presets=Spinner(this)
   fun loadPresets():List<String>{
    val raw=prefs.getString("presets","[]") ?: "[]"
@@ -113,7 +127,7 @@ class OverlayService : Service() {
    }
   }})
   presetBar.addView(Button(this).apply{text="Применить";setOnClickListener{
-   loadPresets().getOrNull(presets.selectedItemPosition-1)?.let{command.setText(it)}
+   loadPresets().getOrNull(presets.selectedItemPosition-1)?.let{command.setText(it);prefs.edit().putString("command",it).apply()}
   }})
   presetBar.addView(Button(this).apply{text="Удалить";setOnClickListener{
    val index=presets.selectedItemPosition-1
@@ -122,21 +136,37 @@ class OverlayService : Service() {
   }})
   details.addView(presetBar)
   val limit=EditText(this).apply { inputType=2; setText(prefs.getInt("maxIterations",100).toString()); hint="Максимум итераций" }
-  details.addView(TextView(this).apply{text="Максимум итераций (1–1000)"});details.addView(limit)
-  limit.addTextChangedListener(object:android.text.TextWatcher {
-   override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
-   override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){s?.toString()?.toIntOrNull()?.takeIf{it in 1..1000}?.let{prefs.edit().putInt("maxIterations",it).apply()}}
-   override fun afterTextChanged(s:android.text.Editable?){}
-  })
-  val watcher=object:android.text.TextWatcher {
-   override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
-   override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){
-    prefs.edit().putString("command",command.text.toString()).apply()
-    interval.text.toString().toIntOrNull()?.takeIf{it in 1..3600}?.let{prefs.edit().putInt("interval",it).apply()}
-   }
-   override fun afterTextChanged(s:android.text.Editable?){}
+  details.addView(TextView(this).apply{text="Задать ещё итераций · 1–1000"})
+  details.addView(limit)
+  val apply=Button(this).apply{text="Применить изменения"}
+  details.addView(apply)
+  fun focusPanel(on:Boolean){
+   editing=on
+   params.flags=if(on) WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+   wm.updateViewLayout(root,params)
   }
-  command.addTextChangedListener(watcher); interval.addTextChangedListener(watcher)
+  var limitEdited=false
+  for(field in listOf(command,interval,limit))field.setOnTouchListener{_,event->
+   if(event.actionMasked==MotionEvent.ACTION_DOWN){
+    if(field===limit)limitEdited=true
+    focusPanel(true);field.requestFocus()
+    field.post{getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(field,0)}
+   }
+   false
+  }
+  fun save():Boolean {
+   val seconds=interval.text.toString().toIntOrNull()
+   val count=limit.text.toString().toIntOrNull()
+   if(seconds==null || seconds !in 1..3600 || count==null || count !in 1..1000 || command.text.isBlank()){
+    Toast.makeText(this,"Проверьте команду, интервал и лимит",Toast.LENGTH_SHORT).show();return false
+   }
+   if(limitEdited){sessionLimit=(if(running)completed else 0)+count;limitEdited=false}
+   prefs.edit().putString("command",command.text.toString()).putInt("interval",seconds).putInt("maxIterations",count).apply()
+   focusPanel(false)
+   return true
+  }
+  apply.setOnClickListener{save()}
+  val viewStart=details.childCount
   val size=SeekBar(this).apply {max=60;progress=prefs.getInt("size",100).coerceIn(70,130)-70}
   fun applySize(percent:Int){
    status.textSize=14f*percent/100f
@@ -158,6 +188,8 @@ class OverlayService : Service() {
    override fun onStartTrackingTouch(s:SeekBar?) {}
    override fun onStopTrackingTouch(s:SeekBar?) {}
   })
+  val aiStart=details.childCount
+  details.addView(Switch(this).apply{text="Ждать стабильный ответ 5 с вместо 2";isChecked=prefs.getBoolean("strict",false);setOnCheckedChangeListener{_,v->prefs.edit().putBoolean("strict",v).apply()}})
   details.addView(Switch(this).apply{text="Антитупик";isChecked=prefs.getBoolean("antiStuck",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("antiStuck",checked).apply()}})
   details.addView(TextView(this).apply{text="Повторных ответов до вмешательства (2–5)"})
   details.addView(SeekBar(this).apply{max=3;progress=prefs.getInt("repeatThreshold",3).coerceIn(2,5)-2;setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
@@ -167,16 +199,29 @@ class OverlayService : Service() {
   })})
   details.addView(Switch(this).apply{text="Автоподтверждение продолжения";isChecked=prefs.getBoolean("autoConfirm",false);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoConfirm",checked).apply()}})
   root.addView(scroll,LinearLayout.LayoutParams(dp(280), (resources.displayMetrics.heightPixels*0.48f).toInt()))
+  val aiEnd=details.childCount
   val autoCollapse=Switch(this).apply{text="Сворачивать при запуске";isChecked=prefs.getBoolean("autoCollapse",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoCollapse",checked).apply()}}
   details.addView(autoCollapse)
   details.addView(Switch(this).apply{text="Привязка к краю";isChecked=prefs.getBoolean("snapEdge",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("snapEdge",checked).apply()}})
+  fun tab(index:Int){
+   for(i in 2 until details.childCount){
+    val group=when(i){in aiStart until aiEnd->1;in 2 until viewStart->0;else->2}
+    details.getChildAt(i).visibility=if(group==index)View.VISIBLE else View.GONE
+   }
+   for(i in 0 until tabs.childCount)tabs.getChildAt(i).background=surface(if(i==index)0xff0369a1.toInt() else 0xff334155.toInt(),8)
+   scroll.scrollTo(0,0)
+  }
+  listOf("Управление","ИИ","Вид").forEachIndexed{i,title->
+   tabs.addView(Button(this).apply{text=title;textSize=12f;setOnClickListener{if(!editing || save())tab(i)}},LinearLayout.LayoutParams(0,dp(38),if(i==0)2f else 1f))
+  }
   expand.setOnClickListener {
    val opening=scroll.visibility!=View.VISIBLE
    if(opening)refreshTarget()
-   if(!opening) prefs.edit().putString("command",command.text.toString()).putInt("interval",interval.text.toString().toIntOrNull()?.coerceIn(1,3600)?:10).apply()
+   if(!opening && editing && !save())return@setOnClickListener
+   handle.visibility=if(opening)View.VISIBLE else View.GONE
    scroll.visibility=if(opening) View.VISIBLE else View.GONE
    expand.text=if(opening) "▲" else "▼"
-   params.flags=if(opening) WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+   params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
    wm.updateViewLayout(root,params)
   }
   var sx=0f; var sy=0f; var px=0; var py=0
@@ -189,10 +234,11 @@ class OverlayService : Service() {
    }
   }
   fun style(view:View){
-   if(view is TextView){view.setTextColor(0xffe2e8f0.toInt());if(view is EditText){view.setHintTextColor(0xff94a3b8.toInt());view.background=surface(0xff263449.toInt(),10);view.setPadding(dp(12),dp(8),dp(12),dp(8))}else if(view is Button && view !is Switch && view!==status && view!==expand){view.isAllCaps=false;view.background=surface(0xff334155.toInt(),10);view.minHeight=dp(32)}}
+   if(view is TextView){view.setTextColor(0xffe2e8f0.toInt());if(view is EditText){view.setHintTextColor(0xff94a3b8.toInt());view.background=surface(0xff263449.toInt(),10);view.setPadding(dp(12),dp(8),dp(12),dp(8))}else if(view is Button && view !is Switch && view!==status && view!==expand){view.isAllCaps=false;view.background=surface(0xff334155.toInt(),10);view.minHeight=dp(36);view.minWidth=0;view.textSize=13f;view.setPadding(dp(6),dp(4),dp(6),dp(4))}}
    if(view is ViewGroup)for(i in 0 until view.childCount)style(view.getChildAt(i))
   }
-  style(details)
+  style(details);tab(0)
+  expand.minWidth=dp(42);status.minWidth=dp(64)
   wm.addView(root,params);panel=root
  }
  override fun onDestroy(){engine?.stop();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}

@@ -5,7 +5,7 @@ class AntiStuckEngine {
  private var repeats=0
  private var interventions=0
  fun reset(){previous=null;repeats=0;interventions=0}
- fun evaluate(response:String?,threshold:Int,autoConfirm:Boolean=false):Decision{
+ fun evaluate(response:String?,threshold:Int,autoConfirm:Boolean=false,enabled:Boolean=true):Decision{
   if(response.isNullOrBlank())return Decision(note="Ответ недоступен для анализа")
   val normalized=response.lowercase(java.util.Locale.ROOT).replace(Regex("\\s+")," ").trim()
   val question=normalized
@@ -15,11 +15,15 @@ class AntiStuckEngine {
    previous=normalized
    return Decision(command="Да, продолжай",note="Автоподтверждение продолжения")
   }
+  if("?" in normalized || Regex("подтвердите|введите код|требуется доступ|выберите вариант|please confirm|permission required").containsMatchIn(normalized))
+   return Decision(stop="Нужен ответ пользователя")
+  if(!enabled){reset();return Decision()}
   val old=previous
   fun words(text:String)=Regex("[\\p{L}\\p{N}]+").findAll(text).map{it.value}.filter{it.length>2}.toSet()
   val a=words(normalized);val z=old?.let{words(it)} ?: emptySet()
   val similar=old!=null&&(normalized==old||(a.size>=12&&z.size>=12&&a.intersect(z).size.toDouble()/a.union(z).size>=0.88))
-  if(similar)repeats++ else repeats=0
+  val failure=Regex("ошибка|нет прогресса|без изменений|failed|no progress|error")
+  if(similar || (old!=null && failure.containsMatchIn(old) && failure.containsMatchIn(normalized)))repeats++ else repeats=0
   if(normalized.contains("требуется вмешательство пользователя")||normalized.contains("требуется ваше подтверждение")||normalized.contains("requires your confirmation"))return Decision(stop="Антитупик: требуется подтверждение пользователя")
   previous=normalized
   if(repeats<threshold.coerceIn(2,5)-1)return Decision()

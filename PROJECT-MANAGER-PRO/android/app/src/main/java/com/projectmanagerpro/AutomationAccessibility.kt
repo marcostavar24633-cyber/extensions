@@ -22,6 +22,7 @@ class AutomationAccessibility : AccessibilityService() {
  private fun foreground():Node? {
   val active=rootInActiveWindow
   if(active!=null && active.packageName?.toString()!=packageName)return active
+  if(active==null)return windows.singleOrNull{it.type==Win.TYPE_APPLICATION && it.isActive}?.root
   val apps=windows.filter{it.type==Win.TYPE_APPLICATION}
   val focused=apps.filter{it.isActive || it.isFocused}
   return (if(focused.isEmpty())apps else focused).singleOrNull()?.root
@@ -63,10 +64,10 @@ class AutomationAccessibility : AccessibilityService() {
    val node=queue.removeFirst()
    if(node.isVisibleToUser){
     val label=(node.contentDescription?.toString() ?: node.text?.toString() ?: "").trim().lowercase(java.util.Locale.ROOT)
-    if(label in setOf("stop generating","stop response","остановить генерацию","остановить ответ"))busy=true
+    if(label in setOf("stop","остановить","stop generating","stop response","остановить генерацию","остановить ответ"))busy=true
     if(node.isEditable && node.isEnabled && !node.isPassword && node.viewIdResourceName!="com.android.chrome:id/url_bar"){
      editors++
-     if(!node.isShowingHintText && !node.text.isNullOrBlank())draft=true
+     if(!node.isShowingHintText && !node.text.isNullOrEmpty())draft=true
     }
     if(node.isClickable && label in setOf("send","send message","отправить","отправить сообщение"))sends++
    }
@@ -80,6 +81,11 @@ class AutomationAccessibility : AccessibilityService() {
    sends>1->ChatState(false,"Кнопка отправки не подтверждена")
    else->ChatState(true,"Элементы обнаружены")
   }
+ }
+ private val gate=ResponseGate()
+ fun completedResponse(strict:Boolean):String? {
+  val state=inspectChat()
+  return gate.observe(if(state.ready)answer() else null,!state.ready,android.os.SystemClock.elapsedRealtime(),strict)
  }
  private var pendingWindow:Int?=null
  private var pendingSince=0L
@@ -105,6 +111,8 @@ class AutomationAccessibility : AccessibilityService() {
   val editor=nodes(root).filter{it.isVisibleToUser&&it.isEditable&&it.isEnabled&&!it.isPassword&&it.viewIdResourceName!="com.android.chrome:id/url_bar"}.singleOrNull() ?: return SessionEngine.Result.BLOCKED
   if(!editor.isShowingHintText&&!editor.text.isNullOrBlank())return SessionEngine.Result.BLOCKED
   val args=android.os.Bundle().apply{putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,command)}
+  gate.begin(answer())
+  if(targetRoot()?.key()!=root.key() || !editor.refresh() || (!editor.isShowingHintText && !editor.text.isNullOrEmpty()))return SessionEngine.Result.BLOCKED
   if(!editor.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,args))return SessionEngine.Result.UNCERTAIN
   val updated=targetRoot() ?: return SessionEngine.Result.UNCERTAIN
   if(!trusted(updated) || updated.windowId!=root.windowId)return SessionEngine.Result.UNCERTAIN
@@ -115,12 +123,13 @@ class AutomationAccessibility : AccessibilityService() {
    val label=(n.contentDescription?.toString() ?: n.text?.toString() ?: "").trim().lowercase(java.util.Locale.ROOT)
    n.isVisibleToUser&&n.isEnabled&&n.isClickable&&label in setOf("send","send message","отправить","отправить сообщение")
   }.singleOrNull() ?: return SessionEngine.Result.UNCERTAIN
+  if(targetRoot()?.key()!=root.key() || !composer.refresh() || composer.text?.toString()!=command || !send.refresh() || !send.isEnabled)return SessionEngine.Result.UNCERTAIN
   if(!send.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))return SessionEngine.Result.UNCERTAIN
   pendingWindow=updated.windowId
   pendingSince=android.os.SystemClock.elapsedRealtime()
   return SessionEngine.Result.WAIT
  }
- fun completedResponse():String? {
+ private fun answer():String? {
   val root=targetRoot() ?: return null
   if(!trusted(root)||inspectChat().reason=="Ответ генерируется")return null
   val q=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>();q.add(root)

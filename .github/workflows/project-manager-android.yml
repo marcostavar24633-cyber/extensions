@@ -41,7 +41,7 @@ jobs:
             printf '%s' "$APK_KEYSTORE_BASE64" | base64 --decode > "$HOME/.android/debug.keystore"
             chmod 600 "$HOME/.android/debug.keystore"
           fi
-      - run: gradle --no-daemon assembleDebug lintDebug assembleRelease
+      - run: gradle --no-daemon testDebugUnitTest assembleDebug lintDebug assembleRelease
       - name: Verify APK signature
         run: |
           APK=$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)

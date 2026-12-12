@@ -15,9 +15,9 @@ public static class ChatInspector {
     var name=e.Current.Name.Trim().ToLowerInvariant();
     if(name is "stop generating" or "stop response" or "остановить генерацию" or "остановить ответ")busy=true;
     if(e.Current.ControlType==ControlType.Edit && e.Current.IsEnabled && !e.Current.IsPassword && e.TryGetCurrentPattern(ValuePattern.Pattern,out var value)){
-     editors++;if(!string.IsNullOrWhiteSpace(((ValuePattern)value).Current.Value))draft=true;
+     editors++;if(!string.IsNullOrEmpty(((ValuePattern)value).Current.Value))draft=true;
     }
-    if(e.Current.ControlType==ControlType.Button && name is ("send" or "send message" or "отправить" or "отправить сообщение"))sends++;
+    if(e.Current.ControlType==ControlType.Button && e.Current.IsEnabled && name is ("send" or "send message" or "отправить" or "отправить сообщение"))sends++;
    }
    if(busy)return new(false,"Ответ генерируется");
    if(draft)return new(false,"Обнаружен черновик");

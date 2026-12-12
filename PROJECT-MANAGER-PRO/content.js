@@ -252,6 +252,8 @@
     return 'keyboard-enter';
   }
   async function sendText(text){
+    const page=location.href;
+    if(location.origin!=="https://chatgpt.com")return {ok:false,error:"Сайт не подтверждён."};
     const command=String(text||'').trim();
     if(!command)return {ok:false,error:'Команда для отправки пуста.'};
     const composer=findComposer();
@@ -269,6 +271,7 @@
 
     await sleep(150);
     let button=await waitForSendButton(composer);
+    if(location.href!==page || composer!==findComposer() || stopGeneratingButton() || composerText(composer)!==actual || userMessages().length!==beforeCount)return {ok:false,error:"Окно, черновик или состояние чата изменились. Отправка отменена."};
     let method='button-click';
     lastSendAttempt={at:Date.now(),beforeCount,beforeAssistantCount,text:command,attempts:1};
     if(button && !button.disabled && button.getAttribute('aria-disabled')!=='true') button.click();
