@@ -31,6 +31,9 @@ class OverlayService : Service() {
   val handle = TextView(this).apply { text="⋮⋮"; textSize=24f; setPadding(12,8,12,8) }
   val status = Button(this).apply { text="СТОП"; setBackgroundColor(0xffb91c1c.toInt()); setTextColor(-1); setOnClickListener { Toast.makeText(this@OverlayService,"Модуль автоматизации ещё не подключён",Toast.LENGTH_SHORT).show() } }
   val expand = Button(this).apply { text="▼" }
+  val diagnostic = TextView(this).apply { text="Проверка службы" }
+  val permission = Button(this).apply { text="Разрешить автоматизацию"; setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
+  val inspect = Button(this).apply { text="Проверить ChatGPT"; setOnClickListener { diagnostic.text=AutomationAccessibility.instance?.inspectChat()?.reason ?: "Служба не подключена" } }
   bar.addView(handle); bar.addView(status); bar.addView(expand); root.addView(bar)
   val details = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; visibility=View.GONE }
   val command=EditText(this).apply { setText(prefs.getString("command","Продолжай разработку")); hint="Команда" }
@@ -46,6 +49,7 @@ class OverlayService : Service() {
   }
   details.addView(TextView(this).apply { text="Целевое приложение (профиль)" })
   details.addView(target)
+  details.addView(permission); details.addView(inspect); details.addView(diagnostic)
   details.addView(command); details.addView(interval)
   val watcher=object:android.text.TextWatcher {
    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
