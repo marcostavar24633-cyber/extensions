@@ -49,12 +49,17 @@ class AutomationAccessibility : AccessibilityService() {
  }
  private fun targetRoot():Node? = rootInActiveWindow?.takeIf{it.key()==bound && trusted(it)}
  private fun Node.label()=(contentDescription ?: text ?: "").toString().trim().lowercase(java.util.Locale.ROOT)
- private fun Node.sendButton()=isVisibleToUser && isClickable && label() in setOf("send","send message","отправить","отправить сообщение")
+ private fun Node.sendControl()=isVisibleToUser && (isClickable || className?.toString()=="android.widget.Button") &&
+  label() in setOf("send","send message","send prompt","submit prompt","отправить подсказку","отправить","отправить сообщение","отправить запрос")
+ private fun Node.sendButton()=sendControl() && isClickable
+ private fun Node.editor()=isVisibleToUser && isEditable && isEnabled && !isPassword && viewIdResourceName!="com.android.chrome:id/url_bar"
+ private fun Node.snapshot()=Composer(text?.toString().orEmpty(),hintText?.toString(),isShowingHintText,
+  bound?.pkg=="com.android.chrome",textSelectionStart,textSelectionEnd)
  private fun Node.composerHint():Boolean {
   val id=viewIdResourceName?.substringAfterLast('/')
   val hint=(hintText ?: contentDescription ?: if(isShowingHintText)text else null)?.toString()?.lowercase(java.util.Locale.ROOT)
   return id in setOf("prompt-textarea","composer","message_input") ||
-   hint in setOf("ask anything","message chatgpt","спросите что-нибудь","спросите о чём угодно","написать сообщение chatgpt")
+   knownHint(hint)
  }
  data class ChatState(val ready:Boolean,val reason:String)
  fun inspectChat():ChatState {
@@ -68,27 +73,31 @@ class AutomationAccessibility : AccessibilityService() {
   var knownComposer=false
   var sends=0
   var busy=false
-  var draft=false
+  var field:Composer?=null
+  var disabled=false
   var visited=0
   while(queue.isNotEmpty() && visited++<1500){
    val node=queue.removeFirst()
    if(node.isVisibleToUser){
     val label=node.label()
     if(node.isClickable && label in setOf("stop","остановить","stop generating","stop response","остановить генерацию","остановить ответ"))busy=true
-    if(node.isEditable && node.isEnabled && !node.isPassword && node.viewIdResourceName!="com.android.chrome:id/url_bar"){
+    if(node.editor()){
      editors++;knownComposer=node.composerHint()
-     if(!node.isShowingHintText && !node.text.isNullOrEmpty())draft=true
+     field=node.snapshot()
     }
-    if(node.sendButton())sends++
+    if(node.sendControl()){sends++;disabled=!node.isEnabled}
    }
    for(i in 0 until node.childCount)node.getChild(i)?.let{queue.add(it)}
   }
   return when {
    queue.isNotEmpty()->ChatState(false,"Интерфейс слишком сложный")
+   busy && staged!=null->ChatState(false,"Генерация началась до отправки")
    busy->ChatState(false,"Ответ генерируется")
-   draft->ChatState(false,"Обнаружен черновик")
-   editors!=1->ChatState(false,"Поле ввода не определено однозначно")
-   sends>1 || (sends==0 && !knownComposer)->ChatState(false,"Кнопка отправки не подтверждена")
+   editors!=1->ChatState(false,"Найдено полей: $editors · требуется одно")
+   sends>1->ChatState(false,"Несколько кнопок отправки")
+   staged!=null && field?.value==staged->ChatState(true,"Ожидание кнопки отправки")
+   field?.empty(sends==1 && disabled)!=true->ChatState(false,"Возможный черновик · ${field?.diagnostic()} · отправка: $sends, отключена: $disabled")
+   sends==0 && !knownComposer->ChatState(false,"Кнопка отправки не подтверждена")
    else->ChatState(true,"Элементы обнаружены")
   }
  }
@@ -99,7 +108,9 @@ class AutomationAccessibility : AccessibilityService() {
  }
  private var pendingWindow:Int?=null
  private var pendingSince=0L
- fun resetPending(){pendingWindow=null}
+ private var staged:String?=null
+ private var stagedEditor:Node?=null
+ fun resetPending(){pendingWindow=null;staged=null;stagedEditor=null}
  fun attempt(command:String):SessionEngine.Result {
   pendingWindow?.let { window ->
    val current=targetRoot() ?: return SessionEngine.Result.UNCERTAIN
@@ -118,21 +129,29 @@ class AutomationAccessibility : AccessibilityService() {
    while(q.isNotEmpty() && out.size<1500){val n=q.removeFirst();out.add(n);for(i in 0 until n.childCount)n.getChild(i)?.let{q.add(it)}}
    return if(q.isEmpty())out else emptyList()
   }
-  val editor=nodes(root).filter{it.isVisibleToUser&&it.isEditable&&it.isEnabled&&!it.isPassword&&it.viewIdResourceName!="com.android.chrome:id/url_bar"}.singleOrNull() ?: return SessionEngine.Result.BLOCKED
-  if(!editor.isShowingHintText&&!editor.text.isNullOrBlank())return SessionEngine.Result.BLOCKED
-  val args=android.os.Bundle().apply{putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,command)}
-  gate.begin(answer())
-  if(targetRoot()?.key()!=root.key() || !editor.refresh() || (!editor.isShowingHintText && !editor.text.isNullOrEmpty()))return SessionEngine.Result.BLOCKED
-  if(!editor.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,args))return SessionEngine.Result.UNCERTAIN
-  val updated=targetRoot() ?: return SessionEngine.Result.UNCERTAIN
-  if(!trusted(updated) || updated.windowId!=root.windowId)return SessionEngine.Result.UNCERTAIN
-  val current=nodes(updated)
-  val composer=current.filter{it.isVisibleToUser&&it.isEditable&&it.isEnabled&&!it.isPassword&&it.viewIdResourceName!="com.android.chrome:id/url_bar"}.singleOrNull() ?: return SessionEngine.Result.UNCERTAIN
-  if(composer.text?.toString()!=command)return SessionEngine.Result.UNCERTAIN
-  val send=current.filter{it.isEnabled && it.sendButton()}.singleOrNull() ?: return SessionEngine.Result.UNCERTAIN
-  if(targetRoot()?.key()!=root.key() || !composer.refresh() || composer.text?.toString()!=command || !send.refresh() || !send.isEnabled || !send.sendButton())return SessionEngine.Result.UNCERTAIN
+  val current=nodes(root)
+  val editor=current.singleOrNull{it.editor()} ?: return SessionEngine.Result.BLOCKED
+  val expected=staged
+  if(expected==null){
+   gate.begin(answer())
+   val control=current.singleOrNull{it.sendControl()}
+   val disabled=control!=null && control.refresh() && control.sendControl() && !control.isEnabled
+   if(targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.editor() ||
+     !editor.snapshot().empty(disabled))return SessionEngine.Result.BLOCKED
+   val args=android.os.Bundle().apply{putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,command)}
+   if(!editor.performAction(Node.ACTION_SET_TEXT,args))return SessionEngine.Result.UNCERTAIN
+   staged=command;stagedEditor=editor;pendingSince=android.os.SystemClock.elapsedRealtime()
+   return SessionEngine.Result.WAIT
+  }
+  // Wait for Chrome to render the enabled control without repeating SET_TEXT.
+  if(command!=expected || editor!=stagedEditor || editor.text?.toString()!=expected ||
+    android.os.SystemClock.elapsedRealtime()-pendingSince>=5000L)return SessionEngine.Result.UNCERTAIN
+  val send=current.singleOrNull{it.sendControl() && it.isEnabled && it.isClickable} ?: return SessionEngine.Result.WAIT
+  if(targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.editor() || editor.text?.toString()!=expected ||
+    !send.refresh() || !send.isEnabled || !send.sendButton())return SessionEngine.Result.UNCERTAIN
+  staged=null;stagedEditor=null
   if(!send.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK))return SessionEngine.Result.UNCERTAIN
-  pendingWindow=updated.windowId
+  pendingWindow=root.windowId
   pendingSince=android.os.SystemClock.elapsedRealtime()
   return SessionEngine.Result.WAIT
  }
