@@ -28,7 +28,9 @@ class BrowserSubmissionTest {
  @Test fun delayedWebSend()=exercise(false)
  @Test fun keepComposerFocused()=exercise(true)
 
- private fun exercise(requireFocus:Boolean){
+ @Test fun rejectedOnBlurIsNotDelivery()=exercise(true,true)
+
+ private fun exercise(requireFocus:Boolean,rejectOnBlur:Boolean=false){
   ActivityScenario.launch(MainActivity::class.java).use{scenario->
    lateinit var page:WebView
    lateinit var connection:android.view.inputmethod.InputConnection
@@ -49,8 +51,8 @@ class BrowserSubmissionTest {
       editor.oninput=()=>{document.querySelector('#receipt').innerText='Input event';setTimeout(()=>btn.hidden=false,400);};
       let enters=0;
       // Model a mobile composer that invalidates a prepared control on early blur.
-      if($requireFocus){
-       editor.onblur=()=>{btn.disabled=true;};
+      if($rejectOnBlur){
+       editor.onblur=()=>{btn.disabled=true;document.querySelector('#receipt').innerText='Blur rejected';};
        btn.onmousedown=e=>e.preventDefault();
       }
       editor.onkeydown=e=>{if(e.key==='Enter')enters++;};
@@ -80,6 +82,14 @@ class BrowserSubmissionTest {
     check(refreshed==send && input.refresh() && input.isFocused)
     check(refreshed.submitOnce(input,"Continue",true))
    }else check(send.submitOnce(input,"Continue",true))
+   if(rejectOnBlur){
+    awaitNode("rejected on blur"){it.text?.toString()=="Blur rejected" && it.childCount==0}
+    check(input.refresh())
+    val retained=input.text.toString().trimEnd('\n')=="Continue"
+    check(retained && receipt(1000,retained,false)==Receipt.WAIT_TEXT)
+    check(receipt(20000,retained,false)==Receipt.TIMEOUT_TEXT)
+    return@use
+   }
    awaitNode("DOM receipt"){it.text?.toString()=="Delivered 1" && it.childCount==0}
    check(input.refresh() && input.text.isNullOrBlank())
    check(!send.submitOnce(input,"Continue",true))
