@@ -23,12 +23,12 @@ class AutomationAccessibility : AccessibilityService() {
  private fun targetRoot():android.view.accessibility.AccessibilityNodeInfo? {
   val active=rootInActiveWindow
   if(active!=null && trusted(active))return active
-  if(active?.packageName?.toString()!=packageName)return null
+  if(active!=null && active.packageName?.toString()!=packageName && active.packageName?.toString()!="com.android.chrome")return null
   return windows.filter{it.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION}.mapNotNull{it.root}.filter{trusted(it)}.singleOrNull()
  }
  data class ChatState(val ready:Boolean,val reason:String)
  fun inspectChat():ChatState {
-  val root=targetRoot() ?: return ChatState(false,"Нет активного окна")
+  val root=targetRoot() ?: return ChatState(false,"Окно: "+(rootInActiveWindow?.packageName ?: "не найдено")+"; ChatGPT не подтверждён")
   if(!trusted(root))return ChatState(false,"Откройте ChatGPT")
   val queue=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
   queue.add(root)
@@ -42,7 +42,7 @@ class AutomationAccessibility : AccessibilityService() {
    if(node.isVisibleToUser){
     val label=(node.contentDescription?.toString() ?: node.text?.toString() ?: "").trim().lowercase(java.util.Locale.ROOT)
     if(label in setOf("stop generating","stop response","остановить генерацию","остановить ответ"))busy=true
-    if(node.isEditable && node.isEnabled && !node.isPassword){
+    if(node.isEditable && node.isEnabled && !node.isPassword && node.viewIdResourceName!="com.android.chrome:id/url_bar"){
      editors++
      if(!node.isShowingHintText && !node.text.isNullOrBlank())draft=true
     }
@@ -80,14 +80,14 @@ class AutomationAccessibility : AccessibilityService() {
    while(q.isNotEmpty() && out.size<1500){val n=q.removeFirst();out.add(n);for(i in 0 until n.childCount)n.getChild(i)?.let{q.add(it)}}
    return if(q.isEmpty())out else emptyList()
   }
-  val editor=nodes(root).filter{it.isVisibleToUser&&it.isEditable&&it.isEnabled&&!it.isPassword}.singleOrNull() ?: return SessionEngine.Result.BLOCKED
+  val editor=nodes(root).filter{it.isVisibleToUser&&it.isEditable&&it.isEnabled&&!it.isPassword&&it.viewIdResourceName!="com.android.chrome:id/url_bar"}.singleOrNull() ?: return SessionEngine.Result.BLOCKED
   if(!editor.isShowingHintText&&!editor.text.isNullOrBlank())return SessionEngine.Result.BLOCKED
   val args=android.os.Bundle().apply{putCharSequence(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,command)}
   if(!editor.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SET_TEXT,args))return SessionEngine.Result.UNCERTAIN
   val updated=targetRoot() ?: return SessionEngine.Result.UNCERTAIN
   if(!trusted(updated) || updated.windowId!=root.windowId)return SessionEngine.Result.UNCERTAIN
   val current=nodes(updated)
-  val composer=current.filter{it.isVisibleToUser&&it.isEditable&&it.isEnabled&&!it.isPassword}.singleOrNull() ?: return SessionEngine.Result.UNCERTAIN
+  val composer=current.filter{it.isVisibleToUser&&it.isEditable&&it.isEnabled&&!it.isPassword&&it.viewIdResourceName!="com.android.chrome:id/url_bar"}.singleOrNull() ?: return SessionEngine.Result.UNCERTAIN
   if(composer.text?.toString()!=command)return SessionEngine.Result.UNCERTAIN
   val send=current.filter{n->
    val label=(n.contentDescription?.toString() ?: n.text?.toString() ?: "").trim().lowercase(java.util.Locale.ROOT)
