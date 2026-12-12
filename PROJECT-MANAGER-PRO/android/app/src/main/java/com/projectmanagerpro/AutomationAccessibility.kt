@@ -2,13 +2,41 @@ package com.projectmanagerpro
 import android.accessibilityservice.AccessibilityService
 import android.view.accessibility.AccessibilityEvent
 
+import android.view.accessibility.AccessibilityNodeInfo as Node
+import android.view.accessibility.AccessibilityWindowInfo as Win
+
 class AutomationAccessibility : AccessibilityService() {
  companion object {
   var instance: AutomationAccessibility? = null
    private set
  }
  override fun onServiceConnected(){super.onServiceConnected();instance=this}
- override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
+ private var recent:Target?=null
+ var bound:Target?=null
+  private set
+ private fun Node.key()=Target(packageName.toString(),windowId)
+ override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+  if(event?.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.packageName?.toString()!=packageName)
+   recent=Target(event.packageName.toString(),event.windowId)
+ }
+ private fun foreground():Node? {
+  val active=rootInActiveWindow
+  if(active!=null && active.packageName?.toString()!=packageName)return active
+  val apps=windows.filter{it.type==Win.TYPE_APPLICATION}
+  val focused=apps.filter{it.isActive || it.isFocused}
+  return (if(focused.isEmpty())apps else focused).singleOrNull()?.root
+ }
+ fun discover():Target?=foreground()?.key()?.takeIf{it.supported}
+ fun bind(target:Target):Boolean {
+  if(discover()!=target)return false
+  bound=target
+  return true
+ }
+ fun report():String {
+  val current=foreground()
+  val list=windows.take(8).joinToString{"#${it.id}/${it.type}"+(if(it.isActive)" A" else "")+(if(it.isFocused)" F" else "")}
+  return "Выбрано: ${bound ?: "—"}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason
+ }
  override fun onInterrupt() {}
  override fun onDestroy(){if(instance===this)instance=null;super.onDestroy()}
  private fun trusted(root:android.view.accessibility.AccessibilityNodeInfo):Boolean {
@@ -16,20 +44,14 @@ class AutomationAccessibility : AccessibilityService() {
   if(pkg=="com.openai.chatgpt")return true
   if(pkg!="com.android.chrome")return false
   val address=root.findAccessibilityNodeInfosByViewId("com.android.chrome:id/url_bar").singleOrNull() ?: return false
-  val raw=address.text?.toString()?.trim() ?: return false
-  val uri=try{android.net.Uri.parse(if(raw.contains("://"))raw else "https://"+raw)}catch(e:Exception){return false}
-  return uri.scheme=="https" && uri.host=="chatgpt.com" && uri.userInfo==null
+  return address.isVisibleToUser && !address.isFocused && chatOrigin(address.text?.toString() ?: "")
  }
- private fun targetRoot():android.view.accessibility.AccessibilityNodeInfo? {
-  val active=rootInActiveWindow
-  if(active!=null && trusted(active))return active
-  if(active!=null && active.packageName?.toString()!=packageName && active.packageName?.toString()!="com.android.chrome")return null
-  return windows.filter{it.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION}.mapNotNull{it.root}.filter{trusted(it)}.singleOrNull()
- }
+ private fun targetRoot():Node? = foreground()?.takeIf{it.key()==bound && trusted(it)}
  data class ChatState(val ready:Boolean,val reason:String)
  fun inspectChat():ChatState {
-  val root=targetRoot() ?: return ChatState(false,"Окно: "+(rootInActiveWindow?.packageName ?: "не найдено")+"; ChatGPT не подтверждён")
-  if(!trusted(root))return ChatState(false,"Откройте ChatGPT")
+  val root=foreground() ?: return ChatState(false,"Активное окно неоднозначно или недоступно")
+  if(root.key()!=bound)return ChatState(false,"Вернитесь в выбранное окно или привяжите его")
+  if(!trusted(root))return ChatState(false,"Адрес не подтверждён. Откройте chatgpt.com в Chrome с видимой строкой адреса")
   val queue=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
   queue.add(root)
   var editors=0
@@ -55,7 +77,7 @@ class AutomationAccessibility : AccessibilityService() {
    busy->ChatState(false,"Ответ генерируется")
    draft->ChatState(false,"Обнаружен черновик")
    editors!=1->ChatState(false,"Поле ввода не определено однозначно")
-   sends!=1->ChatState(false,"Кнопка отправки не подтверждена")
+   sends>1->ChatState(false,"Кнопка отправки не подтверждена")
    else->ChatState(true,"Элементы обнаружены")
   }
  }
@@ -112,15 +134,5 @@ class AutomationAccessibility : AccessibilityService() {
    for(i in 0 until n.childCount)n.getChild(i)?.let{q.add(it)}
   }
   return if(q.isEmpty())answers.lastOrNull() else null
- }
- fun detectedPackage():String? {
-  val active=rootInActiveWindow?.packageName?.toString()
-  if(active in setOf("com.android.chrome","com.openai.chatgpt"))return active
-  if(active!=null && active!=packageName)return null
-  return windows.filter{it.type==android.view.accessibility.AccessibilityWindowInfo.TYPE_APPLICATION}.mapNotNull{it.root?.packageName?.toString()}.filter{it in setOf("com.android.chrome","com.openai.chatgpt")}.distinct().singleOrNull()
- }
- fun activeSupportedPackage():String? {
-  val root=targetRoot() ?: return null
-  return root.packageName?.toString()?.takeIf{it=="com.openai.chatgpt"||it=="com.android.chrome"}
  }
 }

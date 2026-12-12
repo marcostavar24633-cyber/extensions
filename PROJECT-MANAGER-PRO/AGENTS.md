@@ -1,0 +1,3 @@
+# Project Manager Pro
+Prioritize Android and retain Windows and Chrome support. Keep com.projectmanagerpro.compat and existing overlay preferences. Bind an explicit foreground package and window ID. Discovery never authorizes input. Revalidate origin and semantic controls, preserve drafts and stop on ambiguity. Never retry uncertain sends or bypass system prompts. Keep release keys in Secrets only.
+Run Android unit tests, lint, assembly and emulator upgrade tests. Report device coverage separately. Verify Chrome, WebAPK and native binding on Realme, including panel focus, navigation, live edits and response completion. Check Actions after pushing to feature/autoclicker-safe-sessions.

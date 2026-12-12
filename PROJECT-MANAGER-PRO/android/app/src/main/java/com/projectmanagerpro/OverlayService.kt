@@ -44,21 +44,27 @@ class OverlayService : Service() {
   details.visibility=View.VISIBLE
   val command=EditText(this).apply { setText(prefs.getString("command","Продолжай разработку")); hint="Команда" }
   val interval=EditText(this).apply { inputType=2; setText(prefs.getInt("interval",10).toString()); hint="Интервал, сек." }
-  val target = Spinner(this)
-  var selectedPackage:String?=null
-  fun refreshTarget(){
-   val active=AutomationAccessibility.instance?.detectedPackage()
-   selectedPackage=null
-   target.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,if(active!=null)listOf("Выберите приложение",if(active=="com.android.chrome")"ChatGPT — Chrome / PWA" else "ChatGPT — приложение")else listOf("Нет поддерживаемого активного окна"))
-   target.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
-    override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){if(!running)selectedPackage=if(position==1)active else null}
-    override fun onNothingSelected(parent:AdapterView<*>?){if(!running)selectedPackage=null}
-   }
-   diagnostic.text=if(AutomationAccessibility.instance==null)"Служба не подключена" else if(active==null)"Откройте ChatGPT и сверните панель" else "Обнаружено: "+active+"; "+(AutomationAccessibility.instance?.inspectChat()?.reason ?: "")
+  fun darkAdapter(items:List<String>)=object:ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,items){
+   override fun getView(position:Int,convertView:View?,parent:ViewGroup):View=super.getView(position,convertView,parent).also{(it as? TextView)?.setTextColor(0xffe2e8f0.toInt())}
+   override fun getDropDownView(position:Int,convertView:View?,parent:ViewGroup):View=super.getDropDownView(position,convertView,parent).also{it.setBackgroundColor(0xff263449.toInt());(it as? TextView)?.setTextColor(-1)}
   }
-  details.addView(TextView(this).apply{text="Активное приложение"})
+  val target=Button(this)
+  var candidate:Target?=null
+  fun refreshTarget(){
+   val service=AutomationAccessibility.instance
+   candidate=service?.discover()
+   target.text=candidate?.let{"Привязать $it"} ?: "Повторить поиск окна"
+   diagnostic.text=service?.report() ?: "Служба не подключена"
+  }
+  target.setOnClickListener {
+   val selected=candidate
+   if(selected!=null && !running && AutomationAccessibility.instance?.bind(selected)==true)
+    prefs.edit().putString("lastPackage",selected.pkg).apply()
+   refreshTarget()
+  }
+  inspect.setOnClickListener{refreshTarget()}
+  details.addView(TextView(this).apply{text="Последнее приложение: "+prefs.getString("lastPackage","—")})
   details.addView(target)
-  details.addView(Button(this).apply{text="Привязать активное окно";setOnClickListener{if(!running){refreshTarget();if(target.adapter.count>1){target.setSelection(1);selectedPackage=AutomationAccessibility.instance?.detectedPackage()}}}})
   refreshTarget()
   details.addView(Button(this).apply{
    text="Открыть ChatGPT в Chrome"
@@ -74,7 +80,7 @@ class OverlayService : Service() {
    override fun responseBusy():Boolean=AutomationAccessibility.instance?.inspectChat()?.reason=="Ответ генерируется"
    override fun completedResponse():String?=AutomationAccessibility.instance?.completedResponse()
    override fun attempt(command:String):SessionEngine.Result {
-    if(selectedPackage==null || AutomationAccessibility.instance?.activeSupportedPackage()!=selectedPackage)return SessionEngine.Result.BLOCKED
+    if(AutomationAccessibility.instance?.bound==null)return SessionEngine.Result.BLOCKED
     return AutomationAccessibility.instance?.attempt(command) ?: SessionEngine.Result.BLOCKED
    }
   }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),prefs.getInt("maxIterations",100),prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false)) }, { state ->
@@ -87,7 +93,7 @@ class OverlayService : Service() {
    if(!running && state.reason.isNotBlank())Toast.makeText(this,state.reason,Toast.LENGTH_SHORT).show()
   })
   status.setOnClickListener {
-   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(selectedPackage==null)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { if(prefs.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
+   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(AutomationAccessibility.instance?.bound==null)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { if(prefs.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
   }
   details.addView(command); details.addView(interval)
   val presets=Spinner(this)
@@ -95,7 +101,7 @@ class OverlayService : Service() {
    val raw=prefs.getString("presets","[]") ?: "[]"
    return try{val a=org.json.JSONArray(raw);(0 until a.length()).map{a.getString(it)}}catch(e:org.json.JSONException){emptyList()}
   }
-  fun refreshPresets(){presets.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,listOf("Выберите команду")+loadPresets());presets.setSelection(0)}
+  fun refreshPresets(){presets.adapter=darkAdapter(listOf("Выберите команду")+loadPresets());presets.setSelection(0)}
   refreshPresets()
   details.addView(presets)
   val presetBar=LinearLayout(this)
@@ -166,6 +172,7 @@ class OverlayService : Service() {
   details.addView(Switch(this).apply{text="Привязка к краю";isChecked=prefs.getBoolean("snapEdge",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("snapEdge",checked).apply()}})
   expand.setOnClickListener {
    val opening=scroll.visibility!=View.VISIBLE
+   if(opening)refreshTarget()
    if(!opening) prefs.edit().putString("command",command.text.toString()).putInt("interval",interval.text.toString().toIntOrNull()?.coerceIn(1,3600)?:10).apply()
    scroll.visibility=if(opening) View.VISIBLE else View.GONE
    expand.text=if(opening) "▲" else "▼"
@@ -186,12 +193,6 @@ class OverlayService : Service() {
    if(view is ViewGroup)for(i in 0 until view.childCount)style(view.getChildAt(i))
   }
   style(details)
-  fun darkAdapter(items:List<String>)=object:ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,items){
-   override fun getView(position:Int,convertView:View?,parent:ViewGroup):View=super.getView(position,convertView,parent).also{(it as? TextView)?.setTextColor(0xffe2e8f0.toInt())}
-   override fun getDropDownView(position:Int,convertView:View?,parent:ViewGroup):View=super.getDropDownView(position,convertView,parent).also{it.setBackgroundColor(0xff263449.toInt());(it as? TextView)?.setTextColor(-1)}
-  }
-  fun recolor(spinner:Spinner){val old=spinner.adapter ?: return;val index=spinner.selectedItemPosition;spinner.adapter=darkAdapter((0 until old.count).map{old.getItem(it).toString()});if(index>=0)spinner.setSelection(index)}
-  recolor(target);recolor(presets)
   wm.addView(root,params);panel=root
  }
  override fun onDestroy(){engine?.stop();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
