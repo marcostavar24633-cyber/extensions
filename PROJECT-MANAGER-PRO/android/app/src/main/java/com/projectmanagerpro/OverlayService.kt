@@ -53,11 +53,12 @@ class OverlayService : Service() {
   details.addView(target)
   details.addView(permission); details.addView(inspect); details.addView(diagnostic)
   engine=SessionEngine(object:SessionEngine.Adapter {
+   override fun completedResponse():String?=AutomationAccessibility.instance?.completedResponse()
    override fun attempt(command:String):SessionEngine.Result {
     if(prefs.getInt("target",0)!=0)return SessionEngine.Result.BLOCKED
     return AutomationAccessibility.instance?.attempt(command) ?: SessionEngine.Result.BLOCKED
    }
-  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),prefs.getInt("maxIterations",100)) }, { state ->
+  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),prefs.getInt("maxIterations",100),prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3)) }, { state ->
    running=state.running
    if(!running)AutomationAccessibility.instance?.resetPending()
    status.text=if(running) "РАБОТАЕТ" else "СТОП"
@@ -131,6 +132,13 @@ class OverlayService : Service() {
    override fun onStartTrackingTouch(s:SeekBar?) {}
    override fun onStopTrackingTouch(s:SeekBar?) {}
   })
+  details.addView(Switch(this).apply{text="Антитупик";isChecked=prefs.getBoolean("antiStuck",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("antiStuck",checked).apply()}})
+  details.addView(TextView(this).apply{text="Повторных ответов до вмешательства (2–5)"})
+  details.addView(SeekBar(this).apply{max=3;progress=prefs.getInt("repeatThreshold",3).coerceIn(2,5)-2;setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+   override fun onProgressChanged(s:SeekBar?,p:Int,u:Boolean){prefs.edit().putInt("repeatThreshold",p+2).apply()}
+   override fun onStartTrackingTouch(s:SeekBar?){}
+   override fun onStopTrackingTouch(s:SeekBar?){}
+  })})
   root.addView(details)
   val autoCollapse=Switch(this).apply{text="Сворачивать при запуске";isChecked=prefs.getBoolean("autoCollapse",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoCollapse",checked).apply()}}
   details.addView(autoCollapse)
