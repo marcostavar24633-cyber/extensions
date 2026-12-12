@@ -215,6 +215,7 @@ chrome.runtime.onMessage.addListener((message,_sender,sendResponse)=>{
   if(message?.type==="PCS_SYNC_REPOSITORIES"){syncRepositories().then(sendResponse);return true;}
   if(message?.type==="PCS_SEND_PROJECT") { processProject(message.project).then(result=>sendResponse({ok:true,...result})).catch(e=>sendResponse({ok:false,error:e.message})); return true; }
   if(message?.type==="PCS_RUN_QUEUE") { runQueue(message.projects||[],message.cycleCount,message.cycleIntervalSeconds).then(sendResponse); return true; }
+  if(message?.type==="PCS_QUEUE_STATUS") { sendResponse({ok:true,...queueState}); return true; }
   if(message?.type==="PCS_QUEUE_PAUSE") { queueState.paused=true; sendResponse({ok:true}); return true; }
   if(message?.type==="PCS_QUEUE_RESUME") { queueState.paused=false; sendResponse({ok:true}); return true; }
   if(message?.type==="PCS_QUEUE_STOP") { queueState.stop=true; queueState.paused=false; sendResponse({ok:true}); return true; }
