@@ -33,7 +33,7 @@ class OverlayService : Service() {
   val params = WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=prefs.getInt("x",0); y=prefs.getInt("y",100) }
   val bar = LinearLayout(this)
   val handle = TextView(this).apply { text="⋮⋮"; setTextColor(0xff94a3b8.toInt()); textSize=24f; setPadding(12,8,12,8) }
-  val status = Button(this).apply { text="СТОП"; background=surface(0xffb91c1c.toInt(),14); setTextColor(-1); isAllCaps=false; minHeight=dp(32);  }
+  val status = Button(this).apply { text="ПУСК"; background=surface(0xffb91c1c.toInt(),14); setTextColor(-1); isAllCaps=false; minHeight=dp(32);  }
   val expand = Button(this).apply { text="▼"; background=surface(0xff334155.toInt(),14); setTextColor(-1); minHeight=dp(32) }
   val diagnostic = TextView(this).apply { text="Проверка службы" }
   val permission = Button(this).apply { text="Разрешить автоматизацию"; setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
@@ -47,18 +47,18 @@ class OverlayService : Service() {
   val target = Spinner(this)
   var selectedPackage:String?=null
   fun refreshTarget(){
-   val active=AutomationAccessibility.instance?.activeSupportedPackage()
+   val active=AutomationAccessibility.instance?.detectedPackage()
    selectedPackage=null
    target.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,if(active!=null)listOf("Выберите приложение",if(active=="com.android.chrome")"ChatGPT — Chrome / PWA" else "ChatGPT — приложение")else listOf("Нет поддерживаемого активного окна"))
    target.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
     override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){if(!running)selectedPackage=if(position==1)active else null}
     override fun onNothingSelected(parent:AdapterView<*>?){if(!running)selectedPackage=null}
    }
-   diagnostic.text=if(AutomationAccessibility.instance==null)"Служба не подключена" else if(active==null)"Откройте ChatGPT и сверните панель" else "Выберите обнаруженное приложение"
+   diagnostic.text=if(AutomationAccessibility.instance==null)"Служба не подключена" else if(active==null)"Откройте ChatGPT и сверните панель" else "Обнаружено: "+active+"; "+(AutomationAccessibility.instance?.inspectChat()?.reason ?: "")
   }
   details.addView(TextView(this).apply{text="Активное приложение"})
   details.addView(target)
-  details.addView(Button(this).apply{text="Обновить список";setOnClickListener{if(!running)refreshTarget()}})
+  details.addView(Button(this).apply{text="Привязать активное окно";setOnClickListener{if(!running){refreshTarget();if(target.adapter.count>1){target.setSelection(1);selectedPackage=AutomationAccessibility.instance?.detectedPackage()}}}})
   refreshTarget()
   details.addView(Button(this).apply{
    text="Открыть ChatGPT в Chrome"
@@ -81,7 +81,7 @@ class OverlayService : Service() {
    running=state.running
    target.isEnabled=!running
    if(!running)AutomationAccessibility.instance?.resetPending()
-   status.text=if(running) "РАБОТАЕТ" else "СТОП"
+   status.text=if(running) "РАБОТАЕТ" else "ПУСК"
    status.background=surface(if(running) 0xff15803d.toInt() else 0xffb91c1c.toInt(),14)
    diagnostic.text="Отправлено: "+state.completed+" "+state.reason+if(state.remainingSeconds>0) " · "+state.remainingSeconds+" с" else ""
    if(!running && state.reason.isNotBlank())Toast.makeText(this,state.reason,Toast.LENGTH_SHORT).show()
@@ -169,7 +169,7 @@ class OverlayService : Service() {
    if(!opening) prefs.edit().putString("command",command.text.toString()).putInt("interval",interval.text.toString().toIntOrNull()?.coerceIn(1,3600)?:10).apply()
    scroll.visibility=if(opening) View.VISIBLE else View.GONE
    expand.text=if(opening) "▲" else "▼"
-   params.flags=if(opening) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+   params.flags=if(opening) WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
    wm.updateViewLayout(root,params)
   }
   var sx=0f; var sy=0f; var px=0; var py=0
