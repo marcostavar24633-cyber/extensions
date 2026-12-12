@@ -87,13 +87,24 @@ class OverlayService : Service() {
   var manualNotice=false
   val manualSend=RadioButton(this).apply{id=View.generateViewId();text="Вручную"}
   val automatic=RadioButton(this).apply{id=View.generateViewId();text="Авто"}
-  fun mode()=if(manualSend.isChecked)"Вручную" else "Авто"
+  val shortcut=RadioButton(this).apply{
+   id=View.generateViewId();text="Ctrl+Enter"
+   if(android.os.Build.VERSION.SDK_INT<33)visibility=View.GONE
+  }
+  fun mode()=when{manualSend.isChecked->"Вручную";shortcut.isChecked->"Ctrl+Enter";else->"Авто"}
   val modes=RadioGroup(this).apply{
    orientation=LinearLayout.HORIZONTAL
-   addView(automatic);addView(manualSend)
-   check(if(prefs.getBoolean("manualSend",false))manualSend.id else automatic.id)
+   for(option in listOf(automatic,shortcut,manualSend)){
+    option.textSize=12f;option.minWidth=0;option.setPadding(0,0,0,0)
+    addView(option,RadioGroup.LayoutParams(0,dp(44),if(option==automatic)0.8f else 1.15f))
+   }
+   check(when{
+    prefs.getBoolean("manualSend",false)->manualSend.id
+    android.os.Build.VERSION.SDK_INT>=33 && prefs.getBoolean("shortcut",false)->shortcut.id
+    else->automatic.id
+   })
    setOnCheckedChangeListener{_,id->
-    prefs.edit().putBoolean("manualSend",id==manualSend.id).apply()
+    prefs.edit().putBoolean("manualSend",id==manualSend.id).putBoolean("shortcut",id==shortcut.id).apply()
     summary.text="Отправка · "+mode()
    }
   }
@@ -124,7 +135,7 @@ class OverlayService : Service() {
      expand.performClick()
      return SessionEngine.Result.WAIT
     }
-    val result=service.attempt(command,manualSend.isChecked)
+    val result=service.attempt(command,manualSend.isChecked,shortcut.isChecked)
     if(service.awaitingDelivery && manualSend.isChecked && !manualNotice){
      manualNotice=true
      Toast.makeText(this@OverlayService,"Нажмите стрелку отправки в чате",Toast.LENGTH_LONG).show()
@@ -134,7 +145,7 @@ class OverlayService : Service() {
   }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),sessionLimit,prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false)) }, { state ->
    running=state.running;completed=state.completed
    target.isEnabled=!running
-   manualSend.isEnabled=!running;automatic.isEnabled=!running
+   manualSend.isEnabled=!running;automatic.isEnabled=!running;shortcut.isEnabled=!running
    val service=AutomationAccessibility.instance
    if(!running || (service?.preparingSend!=true && service?.awaitingDelivery!=true)){
     manualNotice=false

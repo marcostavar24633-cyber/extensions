@@ -164,7 +164,7 @@ class AutomationAccessibility : AccessibilityService() {
   return SessionEngine.Result.UNCERTAIN
  }
  fun resetPending(){route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
- fun attempt(command:String,manualSend:Boolean=false):SessionEngine.Result {
+ fun attempt(command:String,manualSend:Boolean=false,shortcut:Boolean=false):SessionEngine.Result {
   progress=null
   pendingWindow?.let { window ->
    val current=targetRoot() ?: return SessionEngine.Result.UNCERTAIN
@@ -228,6 +228,8 @@ class AutomationAccessibility : AccessibilityService() {
      editor.isFocused && editor.textSelectionStart==0 && editor.textSelectionEnd==0 &&
      inputMethod?.currentInputStarted==true && inputMethod?.currentInputEditorInfo?.packageName==bound?.pkg &&
      root.findFocus(Node.FOCUS_INPUT)==editor)inputMethod?.currentInputConnection else null
+   if(shortcut && (android.os.Build.VERSION.SDK_INT<33 || connection==null))
+    return fail("Ctrl+Enter недоступен. Откройте клавиатуру в пустом поле Chrome")
    if(android.os.Build.VERSION.SDK_INT>=33 && connection!=null){
     if(targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.isFocused ||
       !editor.snapshot().canPrepare(controls.size,disabled,editor.composerHint()))return fail("Поле изменилось перед вводом")
@@ -290,17 +292,24 @@ class AutomationAccessibility : AccessibilityService() {
    val ime=inputMethod
    val info=ime?.currentInputEditorInfo
    val connection=ime?.currentInputConnection
-   if(info!=null && connection!=null && explicitSend(info.packageName,info.imeOptions,info.actionId)){
+   if(info!=null && connection!=null && info.packageName==bound?.pkg &&
+     (shortcut || explicitSend(info.packageName,info.imeOptions,info.actionId))){
     if(!editor.refresh() || !editor.editor() || !editor.isFocused || !editor.snapshot().matchesInput(expected) ||
       !send.refresh() || !send.isEnabled || !send.sendButton() || targetRoot()?.findFocus(Node.FOCUS_INPUT)!=editor)
      return fail("Изменился редактор перед отправкой")
-    route="Действие «Отправить»"
-    connection.performEditorAction(EditorInfo.IME_ACTION_SEND)
+    if(shortcut){
+     route="Ctrl+Enter"
+     ctrlEnter{connection.sendKeyEvent(it)}
+    }else{
+     route="Действие «Отправить»"
+     connection.performEditorAction(EditorInfo.IME_ACTION_SEND)
+    }
     refreshAfterAction=true
     progress="$route · ждём подтверждение"
     return SessionEngine.Result.WAIT
    }
   }
+  if(shortcut)return fail("Фокус Chrome потерян. Ctrl+Enter отменён")
   route="Стрелка"
   if(targetRoot()?.key()!=root.key() || !send.submitOnce(editor,expected,chrome))
    return fail("Android не подтвердил нажатие. Повтор отменён")

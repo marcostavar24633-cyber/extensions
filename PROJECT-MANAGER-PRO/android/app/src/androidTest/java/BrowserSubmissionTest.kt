@@ -30,7 +30,9 @@ class BrowserSubmissionTest {
 
  @Test fun rejectedOnBlurIsNotDelivery()=exercise(true,true)
 
- private fun exercise(requireFocus:Boolean,rejectOnBlur:Boolean=false){
+ @Test fun ctrlEnterWithoutBlur()=exercise(true,true,true)
+
+ private fun exercise(requireFocus:Boolean,rejectOnBlur:Boolean=false,shortcut:Boolean=false){
   ActivityScenario.launch(MainActivity::class.java).use{scenario->
    lateinit var page:WebView
    lateinit var connection:android.view.inputmethod.InputConnection
@@ -55,8 +57,15 @@ class BrowserSubmissionTest {
        editor.onblur=()=>{btn.disabled=true;document.querySelector('#receipt').innerText='Blur rejected';};
        btn.onmousedown=e=>e.preventDefault();
       }
-      editor.onkeydown=e=>{if(e.key==='Enter')enters++;};
-      btn.onclick=()=>{
+      editor.onkeydown=e=>{
+       if(e.key!=='Enter')return;
+       if($shortcut && e.ctrlKey && !e.repeat && document.activeElement===editor){
+        e.preventDefault();
+        deliver();
+       }else enters++;
+      };
+      btn.onclick=()=>{if(!$shortcut)deliver();};
+      function deliver(){
        if(enters || editor.innerText.trim()!=='Continue')return;
        document.querySelector('#receipt').innerText='Delivered '+(++sent);
        editor.textContent='';
@@ -80,9 +89,11 @@ class BrowserSubmissionTest {
     SystemClock.sleep(1000)
     val refreshed=awaitNode("same send with editor focused"){it.sendButton() && it.isEnabled}
     check(refreshed==send && input.refresh() && input.isFocused)
-    check(refreshed.submitOnce(input,"Continue",true))
+    if(shortcut){
+     scenario.onActivity{ctrlEnter{event->check(connection.sendKeyEvent(event))}}
+    }else check(refreshed.submitOnce(input,"Continue",true))
    }else check(send.submitOnce(input,"Continue",true))
-   if(rejectOnBlur){
+   if(rejectOnBlur && !shortcut){
     awaitNode("rejected on blur"){it.text?.toString()=="Blur rejected" && it.childCount==0}
     check(input.refresh())
     val retained=input.text.toString().trimEnd('\n')=="Continue"

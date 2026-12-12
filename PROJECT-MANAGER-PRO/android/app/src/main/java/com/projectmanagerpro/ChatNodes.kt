@@ -60,3 +60,14 @@ internal fun Node.submitOnce(input:Node,expected:String,chrome:Boolean):Boolean 
  if(!field.matchesInput(expected) || !refresh() || !sendButton() || !isEnabled)return false
  return performAction(Node.ACTION_CLICK)
 }
+
+// An opt-in shortcut, never a retry. Carry Ctrl in both events so no separate
+// modifier key can remain pressed when the Android input connection changes.
+internal fun ctrlEnter(dispatch:(android.view.KeyEvent)->Unit) {
+ val time=android.os.SystemClock.uptimeMillis()
+ val ctrl=android.view.KeyEvent.META_CTRL_ON or android.view.KeyEvent.META_CTRL_LEFT_ON
+ fun key(action:Int)=android.view.KeyEvent(time,time,action,android.view.KeyEvent.KEYCODE_ENTER,
+  0,ctrl,android.view.KeyCharacterMap.VIRTUAL_KEYBOARD,0,0,android.view.InputDevice.SOURCE_KEYBOARD)
+ dispatch(key(android.view.KeyEvent.ACTION_DOWN))
+ dispatch(key(android.view.KeyEvent.ACTION_UP))
+}
