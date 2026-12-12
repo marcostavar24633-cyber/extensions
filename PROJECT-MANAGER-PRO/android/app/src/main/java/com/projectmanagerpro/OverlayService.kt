@@ -33,8 +33,8 @@ class OverlayService : Service() {
   val params = WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=prefs.getInt("x",0); y=prefs.getInt("y",100) }
   val bar = LinearLayout(this)
   val handle = TextView(this).apply { text="⋮⋮"; setTextColor(0xff94a3b8.toInt()); textSize=24f; setPadding(12,8,12,8) }
-  val status = Button(this).apply { text="СТОП"; background=surface(0xffb91c1c.toInt(),14); setTextColor(-1); isAllCaps=false; minHeight=dp(40);  }
-  val expand = Button(this).apply { text="▼"; background=surface(0xff334155.toInt(),14); setTextColor(-1); minHeight=dp(40) }
+  val status = Button(this).apply { text="СТОП"; background=surface(0xffb91c1c.toInt(),14); setTextColor(-1); isAllCaps=false; minHeight=dp(32);  }
+  val expand = Button(this).apply { text="▼"; background=surface(0xff334155.toInt(),14); setTextColor(-1); minHeight=dp(32) }
   val diagnostic = TextView(this).apply { text="Проверка службы" }
   val permission = Button(this).apply { text="Разрешить автоматизацию"; setOnClickListener { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) } }
   val inspect = Button(this).apply { text="Проверить ChatGPT"; setOnClickListener { diagnostic.text=AutomationAccessibility.instance?.inspectChat()?.reason ?: "Служба не подключена" } }
@@ -49,7 +49,7 @@ class OverlayService : Service() {
   fun refreshTarget(){
    val active=AutomationAccessibility.instance?.activeSupportedPackage()
    selectedPackage=null
-   target.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,if(active=="com.openai.chatgpt")listOf("Выберите приложение","ChatGPT — активное окно")else listOf("Нет поддерживаемого активного окна"))
+   target.adapter=ArrayAdapter(this,android.R.layout.simple_spinner_dropdown_item,if(active!=null)listOf("Выберите приложение",if(active=="com.android.chrome")"ChatGPT — Chrome / PWA" else "ChatGPT — приложение")else listOf("Нет поддерживаемого активного окна"))
    target.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
     override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){if(!running)selectedPackage=if(position==1)active else null}
     override fun onNothingSelected(parent:AdapterView<*>?){if(!running)selectedPackage=null}
@@ -65,7 +65,7 @@ class OverlayService : Service() {
    override fun responseBusy():Boolean=AutomationAccessibility.instance?.inspectChat()?.reason=="Ответ генерируется"
    override fun completedResponse():String?=AutomationAccessibility.instance?.completedResponse()
    override fun attempt(command:String):SessionEngine.Result {
-    if(selectedPackage!="com.openai.chatgpt")return SessionEngine.Result.BLOCKED
+    if(selectedPackage==null || AutomationAccessibility.instance?.activeSupportedPackage()!=selectedPackage)return SessionEngine.Result.BLOCKED
     return AutomationAccessibility.instance?.attempt(command) ?: SessionEngine.Result.BLOCKED
    }
   }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),prefs.getInt("maxIterations",100),prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false)) }, { state ->
@@ -151,7 +151,7 @@ class OverlayService : Service() {
    override fun onStopTrackingTouch(s:SeekBar?){}
   })})
   details.addView(Switch(this).apply{text="Автоподтверждение продолжения";isChecked=prefs.getBoolean("autoConfirm",false);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoConfirm",checked).apply()}})
-  root.addView(scroll,LinearLayout.LayoutParams(dp(300), (resources.displayMetrics.heightPixels*0.60f).toInt()))
+  root.addView(scroll,LinearLayout.LayoutParams(dp(280), (resources.displayMetrics.heightPixels*0.48f).toInt()))
   val autoCollapse=Switch(this).apply{text="Сворачивать при запуске";isChecked=prefs.getBoolean("autoCollapse",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoCollapse",checked).apply()}}
   details.addView(autoCollapse)
   details.addView(Switch(this).apply{text="Привязка к краю";isChecked=prefs.getBoolean("snapEdge",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("snapEdge",checked).apply()}})
@@ -173,10 +173,16 @@ class OverlayService : Service() {
    }
   }
   fun style(view:View){
-   if(view is TextView){view.setTextColor(0xffe2e8f0.toInt());if(view is EditText){view.setHintTextColor(0xff94a3b8.toInt());view.background=surface(0xff263449.toInt(),10);view.setPadding(dp(12),dp(8),dp(12),dp(8))}else if(view is Button && view !is Switch && view!==status && view!==expand){view.isAllCaps=false;view.background=surface(0xff334155.toInt(),10);view.minHeight=dp(40)}}
+   if(view is TextView){view.setTextColor(0xffe2e8f0.toInt());if(view is EditText){view.setHintTextColor(0xff94a3b8.toInt());view.background=surface(0xff263449.toInt(),10);view.setPadding(dp(12),dp(8),dp(12),dp(8))}else if(view is Button && view !is Switch && view!==status && view!==expand){view.isAllCaps=false;view.background=surface(0xff334155.toInt(),10);view.minHeight=dp(32)}}
    if(view is ViewGroup)for(i in 0 until view.childCount)style(view.getChildAt(i))
   }
   style(details)
+  fun darkAdapter(items:List<String>)=object:ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,items){
+   override fun getView(position:Int,convertView:View?,parent:ViewGroup):View=super.getView(position,convertView,parent).also{(it as? TextView)?.setTextColor(0xffe2e8f0.toInt())}
+   override fun getDropDownView(position:Int,convertView:View?,parent:ViewGroup):View=super.getDropDownView(position,convertView,parent).also{it.setBackgroundColor(0xff263449.toInt());(it as? TextView)?.setTextColor(-1)}
+  }
+  fun recolor(spinner:Spinner){val old=spinner.adapter ?: return;val index=spinner.selectedItemPosition;spinner.adapter=darkAdapter((0 until old.count).map{old.getItem(it).toString()});if(index>=0)spinner.setSelection(index)}
+  recolor(target);recolor(presets)
   wm.addView(root,params);panel=root
  }
  override fun onDestroy(){engine?.stop();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
