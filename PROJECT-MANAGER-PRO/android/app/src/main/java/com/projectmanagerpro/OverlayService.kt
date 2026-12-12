@@ -1,0 +1,68 @@
+package com.projectmanagerpro
+
+import android.app.*
+import android.content.*
+import android.graphics.PixelFormat
+import android.os.IBinder
+import android.provider.Settings
+import android.view.*
+import android.widget.*
+
+class OverlayService : Service() {
+ private lateinit var wm: WindowManager
+ private var panel: LinearLayout? = null
+ private val prefs by lazy { getSharedPreferences("overlay", MODE_PRIVATE) }
+ override fun onBind(intent: Intent?): IBinder? = null
+ override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+  if (intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
+  val manager = getSystemService(NotificationManager::class.java)
+  manager.createNotificationChannel(NotificationChannel("overlay", "Плавающая панель", NotificationManager.IMPORTANCE_LOW))
+  val stop = PendingIntent.getService(this, 1, Intent(this, OverlayService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
+  startForeground(1, Notification.Builder(this,"overlay").setSmallIcon(android.R.drawable.ic_media_pause).setContentTitle("Project Manager Pro").setContentText("Панель открыта; автоматизация не подключена").addAction(Notification.Action.Builder(null,"Закрыть",stop).build()).build())
+  if (!Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
+  if (panel == null) showPanel()
+  return START_NOT_STICKY
+ }
+ private fun showPanel() {
+  wm = getSystemService(WINDOW_SERVICE) as WindowManager
+  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setBackgroundColor(0xff242424.toInt()); setPadding(8,8,8,8) }
+  val params = WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=prefs.getInt("x",0); y=prefs.getInt("y",100) }
+  val bar = LinearLayout(this)
+  val handle = TextView(this).apply { text="⋮⋮"; textSize=24f; setPadding(12,8,12,8) }
+  val status = Button(this).apply { text="СТОП"; setBackgroundColor(0xffb91c1c.toInt()); setTextColor(-1); setOnClickListener { Toast.makeText(this@OverlayService,"Модуль автоматизации ещё не подключён",Toast.LENGTH_SHORT).show() } }
+  val expand = Button(this).apply { text="▼" }
+  bar.addView(handle); bar.addView(status); bar.addView(expand); root.addView(bar)
+  val details = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; visibility=View.GONE }
+  val command=EditText(this).apply { setText(prefs.getString("command","Продолжай разработку")); hint="Команда" }
+  val interval=EditText(this).apply { inputType=2; setText(prefs.getInt("interval",10).toString()); hint="Интервал, сек." }
+  details.addView(command); details.addView(interval)
+  val opacity=SeekBar(this).apply { max=80; progress=prefs.getInt("opacity",100)-20 }
+  root.alpha=(opacity.progress+20)/100f
+  details.addView(TextView(this).apply { text="Прозрачность" }); details.addView(opacity)
+  opacity.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+   override fun onProgressChanged(s:SeekBar?,p:Int,u:Boolean){ root.alpha=(p+20)/100f; prefs.edit().putInt("opacity",p+20).apply() }
+   override fun onStartTrackingTouch(s:SeekBar?) {}
+   override fun onStopTrackingTouch(s:SeekBar?) {}
+  })
+  root.addView(details)
+  expand.setOnClickListener {
+   val opening=details.visibility!=View.VISIBLE
+   if(!opening) prefs.edit().putString("command",command.text.toString()).putInt("interval",interval.text.toString().toIntOrNull()?.coerceIn(1,3600)?:10).apply()
+   details.visibility=if(opening) View.VISIBLE else View.GONE
+   expand.text=if(opening) "▲" else "▼"
+   params.flags=if(opening) 0 else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+   wm.updateViewLayout(root,params)
+  }
+  var sx=0f; var sy=0f; var px=0; var py=0
+  handle.setOnTouchListener { _,e ->
+   when(e.actionMasked){
+    MotionEvent.ACTION_DOWN->{sx=e.rawX;sy=e.rawY;px=params.x;py=params.y;true}
+    MotionEvent.ACTION_MOVE->{val dm=resources.displayMetrics;params.x=(px+(e.rawX-sx).toInt()).coerceIn(0,(dm.widthPixels-root.width).coerceAtLeast(0));params.y=(py+(e.rawY-sy).toInt()).coerceIn(0,(dm.heightPixels-root.height).coerceAtLeast(0));wm.updateViewLayout(root,params);true}
+    MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{prefs.edit().putInt("x",params.x).putInt("y",params.y).apply();true}
+    else->false
+   }
+  }
+  wm.addView(root,params);panel=root
+ }
+ override fun onDestroy(){panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
+}
