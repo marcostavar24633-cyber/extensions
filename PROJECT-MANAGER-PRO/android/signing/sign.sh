@@ -55,4 +55,15 @@ apk="project-manager-pro-$APK_VERSION_CODE.apk"
 sign "$RUNNER_TEMP/lower-release.apk" "$RUNNER_TEMP/previous-release.apk"
 sign app/build/outputs/apk/release/app-release-unsigned.apk "$apk"
 sha256sum "$apk" > "$apk.sha256"
+if [[ "$mode" == release ]]; then
+ echo "Release certificate SHA-256: $CERT"
+ {
+  echo "### Android Release $APK_VERSION_CODE"
+  echo "Certificate SHA-256: $CERT"
+  echo
+  cat "$apk.sha256"
+ } >> "$GITHUB_STEP_SUMMARY"
+else
+ echo "Only a temporary certificate was tested. Do not use Debug for upgrades." >> "$GITHUB_STEP_SUMMARY"
+fi
 echo "mode=$mode" >> "$GITHUB_OUTPUT"
