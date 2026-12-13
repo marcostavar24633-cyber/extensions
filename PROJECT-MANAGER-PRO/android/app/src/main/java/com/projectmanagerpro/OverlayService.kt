@@ -625,7 +625,7 @@ class OverlayService : Service() {
      view.isAllCaps=false;view.backgroundTintList=null;view.background=buttonSurface(ProTheme.raised,10)
      view.minHeight=dp(36);view.minimumHeight=dp(36);view.minWidth=0;view.minimumWidth=0
      view.textSize=12f;view.setPadding(dp(6),dp(3),dp(6),dp(3));view.stateListAnimator=null
-     view.typeface=android.graphics.Typeface.create("sans-serif-medium",0)
+     view.typeface=android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL)
      view.setTextColor(if(view===update)ProTheme.accent else ProTheme.text)
     }
     is TextView->{

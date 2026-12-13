@@ -60,6 +60,11 @@ jobs:
           cp app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/lower-release.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/previous.apk"
       - run: gradle --no-daemon testDebugUnitTest assembleDebugAndroidTest assembleDebug lintDebug assembleRelease
+      - name: Show all Android lint errors
+        if: failure()
+        run: |
+          report=app/build/reports/lint-results-debug.txt
+          if test -f "$report"; then grep -F 'Error:' "$report" || true; fi
       - name: Verify APK signature
         run: |
           APK=$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)
