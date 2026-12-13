@@ -10,7 +10,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  data class Config(val command:String,val intervalSeconds:Int,val maxIterations:Int=1000,val antiStuck:Boolean=true,val repeatThreshold:Int=3,val autoConfirm:Boolean=false,val first:String="",val second:String="")
  data class State(val running:Boolean=false,val completed:Int=0,val reason:String="",val remainingSeconds:Int=0)
  enum class Result { CONFIRMED, WAIT, BLOCKED, UNCERTAIN }
- interface Adapter { fun intervalProblem():String?=null; fun transientFocus():Boolean=false; fun progress():String?=null; fun attempt(command:String):Result; fun completedResponse():String?=null; fun problem():String?=null; fun editing():Boolean=false }
+ interface Adapter { fun intervalProblem():String?=null; fun recoverableIntervalProblem(reason:String):Boolean=false; fun transientFocus():Boolean=false; fun progress():String?=null; fun attempt(command:String):Result; fun completedResponse():String?=null; fun problem():String?=null; fun editing():Boolean=false }
  private val antiStuck=AntiStuckEngine()
  private var intervalNote="Интервал"
  private var correctionStep=0
@@ -70,6 +70,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   if(!responseDue && lastConfirmed!=null){
    val issue=adapter.intervalProblem()
    if(issue!=null){
+    if(!adapter.recoverableIntervalProblem(issue)){stop(issue);return}
     val since=intervalLostSince ?: now.also{intervalLostSince=it}
     if(now-since>=60000L){stop(issue);return}
     publish(state.copy(reason=issue+" · ожидание восстановления",remainingSeconds=0))
