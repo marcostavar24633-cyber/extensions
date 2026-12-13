@@ -61,6 +61,15 @@ class OverlayService : Service() {
    } }
   val inspect = Button(this).apply { text="Проверить ChatGPT"; setOnClickListener { diagnostic.text=AutomationAccessibility.instance?.inspectChat()?.reason ?: "Служба не подключена" } }
   handle.contentDescription="Переместить плашку"; handle.visibility=View.VISIBLE; bar.addView(handle); bar.addView(status); bar.addView(expand); root.addView(bar)
+  val installedVersion=runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull()?.takeIf{it.isNotBlank()} ?: "неизвестна"
+  root.addView(TextView(this).apply{
+   text="v"+installedVersion
+   contentDescription="Установленная версия "+installedVersion
+   textSize=10f
+   gravity=Gravity.END
+   setTextColor(0xffcbd5e1.toInt())
+   setPadding(dp(4),0,dp(4),dp(2))
+  },LinearLayout.LayoutParams(-1,-2))
   val queueLine=TextView(this).apply{visibility=View.GONE;textSize=12f;setTextColor(-1);maxLines=3}
   var completed=0
   var stopNotice=""
@@ -152,7 +161,7 @@ class OverlayService : Service() {
     }
    }
   })
-  details.addView(TextView(this).apply{text="Версия "+runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull().orEmpty()})
+  details.addView(TextView(this).apply{text="Установленная версия: "+installedVersion})
   details.addView(permission); details.addView(inspect); details.addView(diagnostic)
   val trace=SessionTrace()
   details.addView(Button(this).apply{
