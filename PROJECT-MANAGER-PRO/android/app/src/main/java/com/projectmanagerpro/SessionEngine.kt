@@ -94,7 +94,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  private fun iterationLimitReached(c:Config)=!(c.antiStuck && c.infinity) && state.completed>=c.maxIterations
  private fun intervalSeconds(c:Config):Int {
   val delay=if(cyclePause && correctionStep>0 && c.infinity && c.antiStuck)c.cycleSeconds else c.intervalSeconds
-  return maxOf(delay.coerceIn(1,3600),if(activeCi(clock())) c.ciWaitSeconds.coerceIn(0,3600) else 0)
+  return effectiveSessionDelay(delay,c.ciWaitSeconds,activeCi(clock()))
  }
  private fun step(){
   if(!state.running)return
@@ -264,3 +264,6 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   if(state.running)later(if(result==Result.WAIT)(if(quickFlight)c.quickPollMs else c.sendPollMs).coerceIn(250,2000).toLong() else 1000L)
  }
 }
+
+internal fun effectiveSessionDelay(delay:Int,ciWait:Int,ciActive:Boolean):Int =
+ maxOf(delay.coerceIn(1,3600),if(ciActive)ciWait.coerceIn(0,3600) else 0)
