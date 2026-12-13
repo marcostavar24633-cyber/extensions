@@ -9,7 +9,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  private val schedule:(Runnable,Long)->Unit={r,d->Handler(Looper.getMainLooper()).postDelayed(r,d)}) {
  data class Config(val command:String,val intervalSeconds:Int,val maxIterations:Int=1000,val antiStuck:Boolean=true,val repeatThreshold:Int=3,val autoConfirm:Boolean=false,val first:String="",val second:String="",val sendPollMs:Int=1000,val quickPollMs:Int=1000,val stallLimit:Int=5,
   val infinity:Boolean=false,val cycleSeconds:Int=60,val github:Boolean=false,
-  val commands:List<String> = emptyList())
+  val commands:List<String> = emptyList(),val ciWaitSeconds:Int=0)
  data class State(val running:Boolean=false,val completed:Int=0,val reason:String="",val remainingSeconds:Int=0,val stalls:Int=0,val level:Int=0,val cycle:Int=1,val stallReason:String="")
  enum class Result { CONFIRMED, WAIT, BLOCKED, UNCERTAIN }
  sealed interface Rollover { data object None:Rollover; data object Waiting:Rollover; data class Ready(val handoff:String):Rollover; data class Blocked(val reason:String):Rollover }
@@ -94,7 +94,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  private fun iterationLimitReached(c:Config)=!(c.antiStuck && c.infinity) && state.completed>=c.maxIterations
  private fun intervalSeconds(c:Config):Int {
   val delay=if(cyclePause && correctionStep>0 && c.infinity && c.antiStuck)c.cycleSeconds else c.intervalSeconds
-  return delay.coerceIn(1,3600)
+  return maxOf(delay.coerceIn(1,3600),if(activeCi(clock())) c.ciWaitSeconds.coerceIn(0,3600) else 0)
  }
  private fun step(){
   if(!state.running)return
