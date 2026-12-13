@@ -274,4 +274,17 @@ class StallRegressionTest {
   assertTrue(decisions[8].command.orEmpty().contains("ПРОГРЕСС НЕВОЗМОЖЕН"))
   assertNotNull(e.evaluate("Нет доступа к репозиторию.\nПРОГРЕСС НЕВОЗМОЖЕН",3,turn=10,stallLimit=20).stop)
  }
+ @Test fun pendingVerificationDoesNotInvalidateNewCommit(){
+  val e=AntiStuckEngine()
+  e.evaluate("Нет изменений",3)
+  e.evaluate("Коммит abcdef123. Итоговое тестирование ещё не завершено.",3)
+  assertEquals(0,e.stalls)
+  assertTrue(ProgressSignals.read("Тесты пока не подтверждены.").evidence.isEmpty())
+  assertEquals("нет прогресса",ProgressSignals.read("Тесты не выполнены.").reason)
+ }
+ @Test fun defaultEscalationIncludesFinalMarker(){
+  val e=AntiStuckEngine()
+  val d=(1..4).map{e.evaluate("Новых коммитов нет",3,turn=it)}
+  assertTrue(d.last().command.orEmpty().contains("ПРОГРЕСС НЕВОЗМОЖЕН"))
+ }
 }
