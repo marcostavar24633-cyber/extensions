@@ -560,6 +560,18 @@ class AutomationAccessibility : AccessibilityService() {
    webTurns=userTurns(parts)
    val fresh=gate.newUserTurn(webTurns)
    val parsed=parseWebReply(parts,sentCommand.orEmpty(),clearComposer && fresh,observedGeneration,baselineOnly)
+   if(!baselineOnly){
+    // Shadow inspection never supplies a candidate to the sending gate.
+    val shadow=parseWebReply(parts,sentCommand.orEmpty(),clearComposer && observedGeneration,observedGeneration,false)
+    val comparison=when {
+     parsed.answer==null && shadow.answer!=null->"только наблюдатель"
+     parsed.answer!=null && shadow.answer==null->"только основной"
+     parsed.answer==null->"оба не распознали"
+     parsed.answer==shadow.answer->"совпадение"
+     else->"различие"
+    }
+    recordReplySnapshot("Наблюдатель: "+comparison+" · основной="+(parsed.answer!=null)+" · альтернативный="+(shadow.answer!=null)+" · компактный="+shadow.compact)
+   }
    compactReply=parsed.compact
    // Never combine old prompt text with controls from a later poll.
    promptEvidence="";completionEvidence=""
