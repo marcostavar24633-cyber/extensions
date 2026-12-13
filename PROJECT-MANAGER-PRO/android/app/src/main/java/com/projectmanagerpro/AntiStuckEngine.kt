@@ -35,6 +35,7 @@ class AntiStuckEngine {
   if(turn!=null)lastTurn=turn
   if(response.isNullOrBlank())return Decision(stop="Ответ недоступен для анализа")
   val text=response.lowercase().replace(Regex("""\s+""")," ").trim()
+  if(enabled && response.lineSequence().lastOrNull{it.isNotBlank()}?.trim()?.trimEnd('.','!')?.equals("ПРОГРЕСС НЕВОЗМОЖЕН",ignoreCase=true)==true)return Decision(stop="Антитупик · прогресс невозможен")
   if(autoConfirm && text in setOf("продолжить разработку?","продолжать работу?")){
    if(confirmed)return Decision(stop="Повторный запрос подтверждения: нужна проверка")
    confirmed=true
@@ -54,7 +55,7 @@ class AntiStuckEngine {
   if(!enabled){reset();return Decision()}
   val current=sample(text.takeLast(32000))
   val report=ProgressSignals.read(response)
-  if(report.evidence.any{it !in recentResults}){
+  if(report.reason.isEmpty() && report.evidence.any{it !in recentResults}){
    val recovered=stalls>0
    recentResults.addAll(report.evidence.toList().takeLast(32))
    while(recentResults.size>32)recentResults.removeAt(0)
@@ -84,11 +85,11 @@ class AntiStuckEngine {
   val note="Антитупик · $reason"
   if(stalls>=limit)return Decision(stop="Антитупик · $limit/$limit · работа остановлена. Проверьте блокировку.")
   return when(stalls){
-   1->Decision(note=note)
+   1->Decision("Выполни конкретную незавершённую задачу доступными инструментами. Внеси реальные изменения и проверь результат. Не ограничивайся планами.",note=note)
    2->Decision("Проведи диагностику причины отсутствия прогресса. Проверь конкретную блокировку и попробуй другой безопасный подход.",note=note+" · диагностика",step=1)
    3->Decision("Если исходная задача заблокирована или требует участия пользователя, зафиксируй блокировку и переключись на независимую полезную задачу в рамках согласованной цели проекта. Сам выбери улучшение, внеси реальные изменения, проверь их тестами и сообщи результат. Не ограничивайся планами и не обходи разрешения.",note=note+" · независимая задача",step=2)
    4->Decision("Фактически используй доступные инструменты разработки. Проверь git status и diff, внеси нужные изменения, запусти тесты и сообщи их фактический результат. Если конкретный инструмент или задача недоступны, используй другой разрешённый инструмент либо реализуй независимое улучшение проекта. Остановись только если безопасных доступных задач не осталось. Не обходи ограничения.",note=note+" · инструменты",step=3)
-   else->Decision("Выбери другую независимую полезную задачу, не повторяй заблокированные действия. Выполни проверяемое изменение доступными инструментами. Не обходи ограничения.",note=note+" · $stalls/$limit · независимая задача",step=2)
+   else->if(stalls==limit-1)Decision("Найди безопасную выполнимую задачу, которую ещё не пытался выполнить. Если таких задач нет, укажи конкретную блокировку и необходимые действия пользователя, заверши ответ отдельной строкой ПРОГРЕСС НЕВОЗМОЖЕН. Не имитируй работу.",note=note+" · последняя попытка",step=3) else if(stalls%2==0)Decision("Используй другой разрешённый инструмент или подход, не повторяй уже испробованные действия. Подтверди результат тестами или артефактом.",note=note+" · альтернативный подход",step=3) else Decision("Выбери другую независимую полезную задачу, не повторяй заблокированные действия. Выполни проверяемое изменение доступными инструментами. Не обходи ограничения.",note=note+" · $stalls/$limit · независимая задача",step=2)
   }
  }
 }
