@@ -10,7 +10,8 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  data class Config(val command:String,val intervalSeconds:Int,val maxIterations:Int=1000,val antiStuck:Boolean=true,val repeatThreshold:Int=3,val autoConfirm:Boolean=false,val first:String="",val second:String="")
  data class State(val running:Boolean=false,val completed:Int=0,val reason:String="",val remainingSeconds:Int=0)
  enum class Result { CONFIRMED, WAIT, BLOCKED, UNCERTAIN }
- interface Adapter { fun intervalProblem():String?=null; fun recoverableIntervalProblem(reason:String):Boolean=false; fun transientFocus():Boolean=false; fun progress():String?=null; fun attempt(command:String):Result; fun completedResponse():String?=null; fun problem():String?=null; fun editing():Boolean=false }
+ sealed interface Rollover { data object None:Rollover; data object Waiting:Rollover; data class Ready(val handoff:String):Rollover; data class Blocked(val reason:String):Rollover }
+ interface Adapter { fun rollover():Rollover=Rollover.None; fun intervalProblem():String?=null; fun recoverableIntervalProblem(reason:String):Boolean=false; fun transientFocus():Boolean=false; fun progress():String?=null; fun attempt(command:String):Result; fun completedResponse():String?=null; fun problem():String?=null; fun editing():Boolean=false }
  private val antiStuck=AntiStuckEngine()
  private var intervalNote="Интервал"
  private var correctionStep=0
@@ -19,6 +20,8 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  private var lostSince:Long?=null
  private var intervalLostSince:Long?=null
  private var generation=0
+ private var rolloverSince:Long?=null
+ private var handoffCommand:String?=null
  private fun later(delay:Long){
   val token=generation
   schedule(Runnable{if(token==generation)try{step()}catch(e:Exception){stop("Ошибка проверки окна")}},delay)
@@ -31,7 +34,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   if(state.running)return
   val c=settings()
   if(c.command.isBlank()){publish(State(reason="Пустая команда"));return}
-  lostSince=null;intervalLostSince=null
+  lostSince=null;intervalLostSince=null;rolloverSince=null;handoffCommand=null
   antiStuck.reset();correctionStep=0;responseDue=false;nextCommand=null
   lastConfirmed=null
   waitStarted=clock()
@@ -50,6 +53,23 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    nextCommand=null
    correctionStep=0
    intervalNote="Интервал"
+  }
+  if(state.completed<c.maxIterations && handoffCommand==null){
+   when(val transition=adapter.rollover()){
+    Rollover.None->{if(rolloverSince!=null){stop("Переход в новый чат не подтверждён");return}}
+    Rollover.Waiting->{
+     val now=clock();val since=rolloverSince ?: now.also{rolloverSince=it}
+     if(now-since>=60000L){stop("Не удалось подтвердить новый чат");return}
+     publish(state.copy(reason="Переход в новый чат",remainingSeconds=0));later(1000L);return
+    }
+    is Rollover.Blocked->{stop(transition.reason);return}
+    is Rollover.Ready->{
+     if(rolloverSince==null || transition.handoff.isBlank()){stop("Переход не подтверждён");return}
+     rolloverSince=null;handoffCommand=transition.handoff
+     responseDue=false;lastConfirmed=null;intervalLostSince=null;lostSince=null
+     antiStuck.reset();nextCommand=null;correctionStep=0;intervalNote="Интервал";waitStarted=clock()
+    }
+   }
   }
   val problem=adapter.problem()
   if(problem!=null){
@@ -101,7 +121,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    later(1000L);return
   }
   if(nextCommand=="Да, продолжай" && !c.autoConfirm){stop("Подтверждение отключено");return}
-  val command=when {
+  val command=handoffCommand ?: when {
    correctionStep>0 && c.antiStuck -> {
     val custom=if(correctionStep==1)c.first else c.second
     val correction=custom.trim().ifBlank{requireNotNull(nextCommand)}
@@ -112,7 +132,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   lastConfirmed=null
   val result=try{adapter.attempt(command)}catch(e:Exception){Result.UNCERTAIN}
   when(result){
-   Result.CONFIRMED->{nextCommand=null;correctionStep=0;responseDue=true;waitStarted=clock();lastConfirmed=null;publish(state.copy(completed=state.completed+1,reason=""))}
+   Result.CONFIRMED->{handoffCommand=null;nextCommand=null;correctionStep=0;responseDue=true;waitStarted=clock();lastConfirmed=null;publish(state.copy(completed=state.completed+1,reason=""))}
    Result.WAIT->{adapter.progress()?.let{publish(state.copy(reason=it))};if(clock()-waitStarted>900000L){stop("Истекло время ожидания");return}}
    Result.BLOCKED->{stop("Требуется вмешательство");return}
    Result.UNCERTAIN->{stop(adapter.progress() ?: "Отправка не подтверждена");return}
