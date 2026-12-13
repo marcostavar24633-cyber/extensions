@@ -142,11 +142,11 @@ class InfinityTest {
  }
  @Test fun recoveryJournalMemoryIsBounded(){
   val search=Recovery.Search()
-  repeat(1005){search.guidance(1);search.recordOutcome(false)}
+  repeat(2005){search.guidance(1);search.recordOutcome(false)}
   val attempts=search.recentAttempts()
-  assertEquals(1000,attempts.size)
+  assertEquals(2000,attempts.size)
   assertEquals(6L,attempts.first().number)
-  assertEquals(1005L,attempts.last().number)
+  assertEquals(2005L,attempts.last().number)
   assertTrue(attempts.all{it.outcome=="unverified"})
  }
  @Test fun duplicateTurnCannotOverwriteRecoveryOutcome(){
