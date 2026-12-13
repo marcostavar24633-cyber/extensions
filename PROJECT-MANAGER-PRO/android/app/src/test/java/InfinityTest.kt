@@ -160,15 +160,30 @@ class InfinityTest {
   e.evaluate("Готово",3,turn=3,github=true,infinity=true,verifiedChange=true)
   assertEquals(listOf("unverified","verified"),e.recoveryAttempts().map{it.outcome})
  }
- @Test fun repeatedSearchWarnsOnlyForUnverifiedOutcome(){
+ @Test fun repeatedSearchDefersUnverifiedOutcome(){
   for(verified in listOf(false,true)){
    val search=Recovery.Search()
    search.guidance(1)
+   val first=search.recentAttempts().last()
    search.recordOutcome(verified)
    repeat(1999){search.guidance(1)}
-   val repeated=search.guidance(1)
-   assertEquals(!verified,repeated.contains("Комбинация уже не дала подтверждённого результата"))
-   if(!verified)assertTrue(repeated.contains("(поиск №1)"))
+   val seen=mutableSetOf<Triple<String,String,String>>()
+   repeat(2000){i->
+    search.guidance(1)
+    val a=search.recentAttempts().last()
+    val key=Triple(a.area,a.scope,a.method)
+    assertTrue(seen.add(key))
+    val original=key==Triple(first.area,first.scope,first.method)
+    assertEquals(if(verified)i==0 else i==1999,original)
+   }
+   assertEquals(2000,seen.size)
   }
+ }
+ @Test fun allUnverifiedCombinationsStillAllowNextCycle(){
+  val search=Recovery.Search()
+  repeat(2000){search.guidance(1);search.recordOutcome(false)}
+  val next=search.guidance(1)
+  assertTrue(next.contains("поиск №2001"))
+  assertTrue(next.contains("Комбинация уже не дала подтверждённого результата"))
  }
 }
