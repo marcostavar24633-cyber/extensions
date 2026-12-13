@@ -341,7 +341,7 @@ class OverlayService : Service() {
     }
     return result
    }
-  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),sessionLimit,prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false),prefs.getString("first","").orEmpty(),prefs.getString("second","").orEmpty(),prefs.getInt("sendPollMs",1000)) }, { state ->
+  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),sessionLimit,prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false),prefs.getString("first","").orEmpty(),prefs.getString("second","").orEmpty(),prefs.getInt("sendPollMs",1000),prefs.getInt("quickPollMs",1000)) }, { state ->
    val now=android.os.SystemClock.elapsedRealtime()
    if(!running && state.running){
     AutomationAccessibility.instance?.clearDiagnosticHistory()
@@ -450,6 +450,16 @@ class OverlayService : Service() {
    })
   })
   session.addView(TextView(this).apply{text="Рекомендуется 1000 мс. При сбоях увеличьте интервал.";textSize=11f})
+  val quickPollLabel=TextView(this).apply{text="Проверка быстрых команд · "+prefs.getInt("quickPollMs",1000).coerceIn(250,2000)+" мс"}
+  quickSettings.addView(quickPollLabel)
+  quickSettings.addView(SeekBar(this).apply{
+   max=7;progress=prefs.getInt("quickPollMs",1000).coerceIn(250,2000)/250-1
+   setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+    override fun onProgressChanged(s:SeekBar?,p:Int,u:Boolean){val ms=(p+1)*250;quickPollLabel.text="Проверка быстрых команд · $ms мс";prefs.edit().putInt("quickPollMs",ms).apply()}
+    override fun onStartTrackingTouch(s:SeekBar?){}
+    override fun onStopTrackingTouch(s:SeekBar?){}
+   })
+  })
   val apply=Button(this).apply{text="Применить изменения"}
   session.addView(apply)
   fun focusPanel(on:Boolean){
