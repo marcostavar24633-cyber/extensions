@@ -10,12 +10,12 @@ private val feedback=setOf("good response","bad response","хороший отв
  "good answer","bad answer","thumbs up","thumbs down","нравится","не нравится",
  "ответ понравился","ответ не понравился","хороший ответ chatgpt","плохой ответ chatgpt")
 private fun normalized(value:String)=value.replace(Regex("[\\s\\u00a0\\u200b]+")," ").trim()
-private val copyLabels=setOf("copy","copy response","copy answer","копировать","копировать ответ","скопировать ответ")
-private val readLabels=setOf("read aloud","прочитать вслух","читать вслух","озвучить")
+private val copyLabels=setOf("copy","copy response","copy answer","копировать","копировать ответ","скопировать ответ","скопировать")
+private val readLabels=setOf("read aloud","прочитать вслух","читать вслух","озвучить","чтение вслух","прочесть вслух")
 
 fun webReply(parts:List<WebPart>,command:String):String? {
  if(command.isBlank())return null
- fun WebPart.role()=if(heading)text.trim().removeSuffix(":").lowercase() else ""
+ fun WebPart.role()=if(heading)normalized(text).removeSuffix(":").lowercase() else ""
  val lastUser=parts.indexOfLast{it.role() in userHeadings}
  if(lastUser<0)return null
  val turn=parts.drop(lastUser+1)
