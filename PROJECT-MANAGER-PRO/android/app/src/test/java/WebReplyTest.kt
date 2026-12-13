@@ -42,7 +42,9 @@ class WebReplyTest {
   check(parseWebReply(turn,command).answer=="Сборка\nготова")
   check(parseWebReply(turn.dropLast(1),command).reason=="не найдены действия завершённого ответа")
   check(parseWebReply(turn.drop(1),command).reason=="не найден заголовок пользователя")
-  check(parseWebReply(turn,"другая команда").reason=="команда не совпадает")
+  val mismatch=parseWebReply(turn,"другая команда")
+  check(mismatch.answer==null)
+  check(mismatch.reason.startsWith("команда не совпадает · частей: 1 · длина: "))
   check(parseWebReply(turn.take(2),command).reason=="неоднозначный заголовок ответа")
  }
  @Test fun localizedChromeCompletion(){
