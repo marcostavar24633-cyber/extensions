@@ -100,6 +100,7 @@ class OverlayService : Service() {
      val issue=when{
       editing->"Сначала завершите редактирование"
       service==null->"Разрешите автоматизацию"
+      !running && prefs.getBoolean("autoBind",true) && !service.bindForegroundForAction()->"Откройте однозначное окно ChatGPT"
       service.bound==null->"Откройте ChatGPT и привяжите окно"
       !running && service.discover()!=service.bound->"Вернитесь в привязанный чат"
       else->null
@@ -391,7 +392,7 @@ class OverlayService : Service() {
    if(!running && state.reason.isNotBlank())Toast.makeText(this,state.reason,Toast.LENGTH_SHORT).show()
   })
   status.setOnClickListener {
-   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(AutomationAccessibility.instance?.bound==null)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { Toast.makeText(this,"Отправка · "+mode(),Toast.LENGTH_SHORT).show();sessionLimit=prefs.getInt("maxIterations",100); if(prefs.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
+   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(prefs.getBoolean("autoBind",true) && AutomationAccessibility.instance?.bindForegroundForAction()!=true)Toast.makeText(this,"Откройте однозначное окно ChatGPT",Toast.LENGTH_LONG).show() else if(AutomationAccessibility.instance?.bound==null || AutomationAccessibility.instance?.discover()!=AutomationAccessibility.instance?.bound)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { Toast.makeText(this,"Отправка · "+mode(),Toast.LENGTH_SHORT).show();sessionLimit=prefs.getInt("maxIterations",100); if(prefs.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
   }
   tileToggle={status.performClick()}
   session.addView(command)
@@ -619,6 +620,7 @@ class OverlayService : Service() {
   history.addView(decisions)
   val autoCollapse=Switch(this).apply{text="Сворачивать при запуске";isChecked=prefs.getBoolean("autoCollapse",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoCollapse",checked).apply()}}
   behavior.addView(autoCollapse)
+  behavior.addView(Switch(this).apply{text="Автопривязка при запуске и быстрых командах";isChecked=prefs.getBoolean("autoBind",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoBind",checked).apply()}})
   behavior.addView(Switch(this).apply{text="Привязка к краю";isChecked=prefs.getBoolean("snapEdge",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("snapEdge",checked).apply()}})
   fun tab(index:Int){
    pages.forEachIndexed{i,page->page.visibility=if(i==index)View.VISIBLE else View.GONE}
