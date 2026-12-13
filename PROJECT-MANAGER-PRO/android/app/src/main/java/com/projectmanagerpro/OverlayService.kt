@@ -236,6 +236,20 @@ class OverlayService : Service() {
    text="Скопировать историю сеансов (до 10)"
    setOnClickListener{copyReport("AutoClick Pro history",trace.title()+" · история\n"+trace.history().ifBlank{"Нет предыдущих сеансов"})}
   })
+  logs.addView(Button(this).apply{
+   text="Проверить распознавание без отправки"
+   setOnClickListener{
+    val service=AutomationAccessibility.instance
+    val result=when{
+     running->"Сначала остановите сеанс"
+     service==null->"Служба отключена"
+     service.bound==null || service.discover()!=service.bound->"Сначала привяжите текущее окно"
+     else->service.inspectReplyOnly()
+    }
+    diagnostic.text=result
+    Toast.makeText(this@OverlayService,result,Toast.LENGTH_LONG).show()
+   }
+  })
   logs.addView(preview)
   logs.addView(Switch(this).apply{
    text="Записывать текст проблемных узлов (до выключения)"
