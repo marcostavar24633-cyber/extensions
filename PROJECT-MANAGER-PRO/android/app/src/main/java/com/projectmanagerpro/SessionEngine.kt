@@ -16,7 +16,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  private var inFlight:String?=null
  private var quickFlight=false
  private var quickResponse=false
- fun enqueueQuick(command:String):Boolean=state.running && quick.enqueue(command)
+ fun enqueueQuick(command:String):Boolean=state.running && state.completed<settings().maxIterations && quick.enqueue(command)
  private val antiStuck=AntiStuckEngine()
  private var intervalNote="Интервал"
  private var correctionStep=0
@@ -61,7 +61,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    correctionStep=0
    intervalNote="Интервал"
   }
-  if(state.completed<c.maxIterations && handoffCommand==null){
+  if(state.completed<c.maxIterations && handoffCommand==null && inFlight==null && !quickResponse){
    when(val transition=adapter.rollover()){
     Rollover.None->{if(rolloverSince!=null){stop("Переход в новый чат не подтверждён");return}}
     Rollover.Waiting->{
@@ -128,7 +128,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    publish(state.copy(reason=intervalNote,remainingSeconds=c.intervalSeconds.coerceIn(1,3600)))
    later(1000L);return
   }
-  if(nextCommand=="Да, продолжай" && !c.autoConfirm){stop("Подтверждение отключено");return}
+  if(inFlight==null && nextCommand=="Да, продолжай" && !c.autoConfirm){stop("Подтверждение отключено");return}
   val normalCommand=handoffCommand ?: when {
    correctionStep>0 && c.antiStuck -> {
     val custom=if(correctionStep==1)c.first else c.second
