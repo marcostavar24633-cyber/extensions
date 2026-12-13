@@ -527,6 +527,10 @@ class AutomationAccessibility : AccessibilityService() {
      val candidates=parts.drop(last+1).takeWhile{!it.heading}.filterNot{it.button}
      promptEvidence=candidates.take(8).mapIndexed{i,part->"Узел "+(i+1)+": "+part.text.take(256)}.joinToString("\n")
     }
+    if(capturePromptEvidence && last>=0 && parsed.reason.startsWith("не найдены действия завершённого ответа")){
+     promptEvidence=parts.drop(last+1).dropWhile{!it.heading}.filter{it.button}
+      .take(16).mapIndexed{i,part->"Кнопка "+(i+1)+": "+part.text.take(120)}.joinToString("\n")
+    }
     replyStructure="Версия "+runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull()+" · сообщений "+webTurns+"\n"+replyDiagnostic+"\n"+structure.drop(last.coerceAtLeast(0)).take(40).joinToString("\n")
    }
    recordReplySnapshot(if(parsed.answer==null)replyStructure else "Ответ найден · сообщений "+webTurns+" · элементов управления "+parts.count{it.button})
