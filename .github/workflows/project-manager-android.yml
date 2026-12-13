@@ -44,7 +44,8 @@ jobs:
           fi
       - name: Prepare lower version for upgrade test
         run: |
-          APK_VERSION_CODE=$((APK_VERSION_CODE - 1)) gradle assembleDebug
+          APK_VERSION_CODE=$((APK_VERSION_CODE - 1)) gradle assembleDebug assembleRelease
+          cp app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/lower-release.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/previous.apk"
       - run: gradle --no-daemon testDebugUnitTest assembleDebugAndroidTest assembleDebug lintDebug assembleRelease
       - name: Verify APK signature
@@ -52,6 +53,34 @@ jobs:
           APK=$(find app/build/outputs/apk/debug -name '*.apk' -print -quit)
           test -n "$APK"
           "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --verbose --print-certs "$APK"
+      - name: Validate offline signing helper
+        run: node signing/test-generator.cjs
+      - name: Check last published Android release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/autoclicker-safe-sessions'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft==false and .prerelease==false) | .assets[] | select(.name | test("^project-manager-pro-[0-9]+[.]apk$")) | .name' > "$RUNNER_TEMP/release-names"
+          previous=$(sort -V "$RUNNER_TEMP/release-names" | tail -1)
+          if [[ -n "$previous" ]]; then
+            code=${previous#project-manager-pro-}
+            (( APK_VERSION_CODE > ${code%.apk} ))
+            gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft==false and .prerelease==false) | .assets[] | [.name,.id] | @tsv' > "$RUNNER_TEMP/release-ids"
+            id=$(awk -v name="$previous" '$1==name {print $2}' "$RUNNER_TEMP/release-ids")
+            [[ "$id" =~ ^[0-9]+$ ]]
+            gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$RUNNER_TEMP/published.apk"
+          fi
+      - name: Sign and validate both versions
+        id: release
+        env:
+          BUNDLE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feature/autoclicker-safe-sessions' && secrets.ANDROID_SIGNING_BUNDLE || '' }}
+          STORE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feature/autoclicker-safe-sessions' && secrets.RELEASE_KEYSTORE_BASE64 || '' }}
+          STORE_PASS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feature/autoclicker-safe-sessions' && secrets.RELEASE_STORE_PASSWORD || '' }}
+          KEY_ALIAS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feature/autoclicker-safe-sessions' && secrets.RELEASE_KEY_ALIAS || '' }}
+          KEY_PASS: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feature/autoclicker-safe-sessions' && secrets.RELEASE_KEY_PASSWORD || '' }}
+          CERT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/feature/autoclicker-safe-sessions' && secrets.RELEASE_CERT_SHA256 || '' }}
+        run: bash signing/sign.sh
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -72,42 +101,27 @@ jobs:
             adb install -t PROJECT-MANAGER-PRO/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w com.projectmanagerpro.compat.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/browser-test.log"
             grep -F "OK (9 tests)" "$RUNNER_TEMP/browser-test.log"
+            adb uninstall com.projectmanagerpro.compat.test
+            adb uninstall com.projectmanagerpro.compat
+            adb install "$RUNNER_TEMP/previous-release.apk"
+            adb install -r "PROJECT-MANAGER-PRO/android/project-manager-pro-$APK_VERSION_CODE.apk"
+            adb shell dumpsys package com.projectmanagerpro.compat | grep -F "versionCode=$APK_VERSION_CODE "
       - uses: actions/upload-artifact@v4
+        with:
+          name: AutoClick-Signing-Setup
+          path: PROJECT-MANAGER-PRO/android/signing/AutoClick-Signing.html
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: steps.release.outputs.mode == 'test'
         with:
           name: project-manager-pro-android-debug
           path: PROJECT-MANAGER-PRO/android/app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-      - name: Sign release and check pinned certificate
-        id: release
-        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/feature/autoclicker-safe-sessions'
-        env:
-          STORE: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
-          STORE_PASS: ${{ secrets.RELEASE_STORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD }}
-          CERT: ${{ secrets.RELEASE_CERT_SHA256 }}
-        run: |
-          if [ -z "$STORE" ]; then
-            echo "::warning::Release signing is not configured. Debug only."
-            exit 0
-          fi
-          set -eu
-          umask 077
-          key=$(mktemp)
-          trap 'rm -f "$key"' EXIT
-          printf '%s' "$STORE" | base64 -d > "$key"
-          signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-          apk="project-manager-pro-$APK_VERSION_CODE.apk"
-          "$signer" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out "$apk" app/build/outputs/apk/release/app-release-unsigned.apk
-          "$signer" verify --verbose --print-certs "$apk" > cert.txt
-          test -n "$CERT"
-          test "$(awk '/certificate SHA-256 digest:/{print $NF}' cert.txt)" = "$CERT"
-          sha256sum "$apk" > "$apk.sha256"
-          echo "signed=true" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: steps.release.outputs.signed == 'true'
+        if: steps.release.outputs.mode == 'release'
         with:
           name: project-manager-pro-release
+          if-no-files-found: error
           path: |
             PROJECT-MANAGER-PRO/android/project-manager-pro-*.apk
             PROJECT-MANAGER-PRO/android/project-manager-pro-*.apk.sha256
