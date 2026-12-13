@@ -82,7 +82,7 @@ fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
  val bot=turn.indexOfFirst{it.role() in botHeadings}
  if(bot<1 || turn.drop(bot+1).any{it.role() in botHeadings})return ReplyInspection(null,"неоднозначный заголовок ответа")
  val promptRegion=turn.take(bot)
- val boundary=promptRegion.indexOfFirst{it.button && actionLabel(it.text) in promptActions}
+ val boundary=promptRegion.indexOfFirst{it.button && (actionLabel(it.text) in promptActions || actionLabel(it.text) in copyLabels)}
  // Only a narrowly recognized processing-time label after prompt controls is metadata.
  val timing=Regex("""Обработка заняла [0-9]+ ?(?:s|с|сек\.?|секунд[уы]?|мин\.?)(?: [0-9]+ (?:с|сек\.?))?""",RegexOption.IGNORE_CASE)
  val promptNodes=promptRegion.filterIndexed{i,part->
