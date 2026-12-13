@@ -233,7 +233,7 @@ class OverlayService : Service() {
   logs.addView(preview)
   logs.addView(Switch(this).apply{
    text="Записывать текст проблемных узлов (до выключения)"
-   isChecked=AutomationAccessibility.instance?.capturePromptEvidence==true
+   isChecked=AutomationAccessibility.instance?.capturePromptEvidence ?: true
    setOnCheckedChangeListener{_,enabled->
     AutomationAccessibility.instance?.capturePromptEvidence=enabled
     if(enabled)Toast.makeText(this@OverlayService,"Текст хранится в памяти. Проверьте его перед передачей.",Toast.LENGTH_LONG).show()
