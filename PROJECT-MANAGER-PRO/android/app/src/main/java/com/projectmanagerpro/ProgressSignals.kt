@@ -31,6 +31,7 @@ internal object ProgressSignals {
    val hash=commit.find(line)?.groupValues?.get(1)
    when {
     line.startsWith("не требуется") || line.startsWith("не нужно") -> continue
+    Regex("^(?:итоговое |итоговый |новые |новый |последние )?(?:тестирование|тест|тесты|сборка|изменения|проверка|ci) (?:еще |пока )?(?:не подтвержден[аоы]?|не завершен[аоы]?|ожидает проверки|выполняется)").containsMatchIn(line) -> continue
     absent.containsMatchIn(line) || (negative.containsMatchIn(line) && outcome.containsMatchIn(line)) || stalled.containsMatchIn(line) -> reason="нет прогресса"
     blocked.containsMatchIn(line) -> reason="техническая блокировка"
     line.startsWith("не ") || " не " in line -> continue
