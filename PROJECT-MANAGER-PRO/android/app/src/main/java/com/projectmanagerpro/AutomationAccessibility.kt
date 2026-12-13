@@ -182,7 +182,10 @@ class AutomationAccessibility : AccessibilityService() {
   }
   if(buttons.isEmpty()){
    lastSemanticArrow=null
-   if(allowScroll && editors.size==1 && android.os.Build.VERSION.SDK_INT>=30)captureArrow(root,editors.single())
+   if(allowScroll && editors.size==1 && android.os.Build.VERSION.SDK_INT>=30 && OverlayService.automationRunning){
+    if(visionPending)return true
+    if(now>=visionFallbackUntil && captureArrow(root,editors.single()))return true
+   }
   }
   if(!allowScroll || buttons.size>1)return false
   val scroller=webScrolls.singleOrNull() ?: scrolls.singleOrNull() ?: return false
@@ -192,6 +195,7 @@ class AutomationAccessibility : AccessibilityService() {
   return moved
  }
  private var visionPending=false
+ private var visionFallbackUntil=0L
  private var visionEpoch=0L
  private var visionTime=0L
  private var visionCandidate:android.graphics.Point?=null
@@ -210,7 +214,7 @@ class AutomationAccessibility : AccessibilityService() {
   visionPending=true
   try {
    takeScreenshot(android.view.Display.DEFAULT_DISPLAY,mainExecutor,object:TakeScreenshotCallback {
-    override fun onFailure(errorCode:Int){visionPending=false;scrollDiagnostic="Снимок недоступен: "+errorCode}
+    override fun onFailure(errorCode:Int){visionPending=false;visionCandidate=null;visionTarget=null;visionFallbackUntil=android.os.SystemClock.elapsedRealtime()+5000;scrollDiagnostic="Снимок недоступен: "+errorCode}
     override fun onSuccess(result:ScreenshotResult){
      try {
       val hardware=android.graphics.Bitmap.wrapHardwareBuffer(result.hardwareBuffer,result.colorSpace) ?: return
@@ -219,7 +223,8 @@ class AutomationAccessibility : AccessibilityService() {
        if(crop.left<0 || crop.top<0 || crop.right>bitmap.width || crop.bottom>bitmap.height)return
        val point=ScrollArrowVision.find(crop.width(),crop.height(),density){x,y->bitmap.getPixel(crop.left+x,crop.top+y)}
        scrollDiagnostic=if(point==null)"Визуально: стрелка не подтверждена" else "Визуально: найден кандидат стрелки"
-       if(epoch!=visionEpoch || targetRoot()?.key()!=target || point==null){visionCandidate=null;visionTarget=null;return}
+       if(epoch!=visionEpoch || targetRoot()?.key()!=target)return
+       if(point==null){visionCandidate=null;visionTarget=null;visionFallbackUntil=android.os.SystemClock.elapsedRealtime()+5000;return}
        val absolute=android.graphics.Point(crop.left+point.x,crop.top+point.y)
        val previous=visionCandidate
        val now=android.os.SystemClock.elapsedRealtime()
@@ -301,7 +306,7 @@ class AutomationAccessibility : AccessibilityService() {
   progress=reason
   return SessionEngine.Result.UNCERTAIN
  }
- fun resetPending(){visionEpoch++;visionCandidate=null;visionTarget=null;lastSemanticArrow=null;gestureToken++;cancelled=false;preparedBounds=null;route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
+ fun resetPending(){visionFallbackUntil=0L;visionEpoch++;visionCandidate=null;visionTarget=null;lastSemanticArrow=null;gestureToken++;cancelled=false;preparedBounds=null;route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
  internal fun attempt(command:String,manualSend:Boolean=false,shortcut:Boolean=false,panel:TapBounds?=null):SessionEngine.Result {
   progress=null
   pendingWindow?.let { window ->
