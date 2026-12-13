@@ -96,4 +96,45 @@ class CompactToolbarTest {
   assertEquals(0,state.stalls)
   tick(36000);assertEquals(1,state.stalls);assertEquals(5,state.remainingSeconds)
  }
+ @Test fun codeCopyNeedsDistinctFinalTurnAction(){
+  val code=turn+toolbar.first()+WebPart("val x = 1")
+  val end=toolbar.first().copy(structuralRole="кнопка ответа")
+  val parts=code+end+toolbar.drop(1)
+  assertNull(parseWebReply(code+toolbar,command,true,true).answer)
+  assertNull(parseWebReply(parts,command,true,false).answer)
+  assertNull(parseWebReply(parts,command,false,true).answer)
+  assertNull(parseWebReply(code+end+toolbar,command,true,true).answer)
+  assertEquals(reply+"\nval x = 1",parseWebReply(parts,command,true,true).answer)
+ }
+ @Test fun chromeViewsAllowFiveSequentialTurns(){
+  val controls=toolbar.mapIndexed{i,b->b.copy(button=i==0 || i==2 || composerAction(b.text))}
+  val menu=controls.last()
+  for(extra in listOf(menu.copy(actionable=false),menu.copy(text="Ещё идёт ответ"))){
+   assertNull(parseWebReply(turn+controls.dropLast(1)+extra,command,true,true).answer)
+  }
+  assertFalse(composerAction("Нажмите Отправить"))
+  assertFalse(composerAction("Остановить"))
+  var now=0L
+  val sends=mutableListOf<Long>()
+  val gate=ResponseGate()
+  val queue=java.util.ArrayDeque<Pair<Runnable,Long>>()
+  val session=SessionEngine(object:SessionEngine.Adapter{
+   override fun attempt(command:String):SessionEngine.Result{
+    gate.begin(reply,sends.size)
+    sends.add(now)
+    return SessionEngine.Result.CONFIRMED
+   }
+   override fun completedResponse():String?{
+    val age=now-sends.last()
+    val parts=turn+if(age<3000)controls.take(1) else controls
+    val result=parseWebReply(parts,command,gate.newUserTurn(sends.size),true)
+    return gate.observe(result.answer,age<2000,now,result.compact,sends.size)
+   }
+  },{SessionEngine.Config(command,5,5,antiStuck=false)},{},{now},{r,d->queue.add(r to d)})
+  session.start()
+  repeat(500){if(queue.isNotEmpty()){val(r,d)=queue.removeFirst();now+=d;r.run()}}
+  assertEquals(5,sends.size)
+  assertTrue(sends.zipWithNext().all{(a,b)->b-a>=13000})
+  assertTrue(queue.isEmpty())
+ }
 }

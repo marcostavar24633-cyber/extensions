@@ -37,13 +37,23 @@ data class ReplyInspection(val answer:String?,val reason:String,val compact:Bool
 private val addFiles=setOf("добавить файлы и другое","add files and more","добавить файлы","add files")
 private val dictateLabels=setOf("диктовать","dictate")
 private val voiceLabels=setOf("начать голосовой режим","голосовой режим","start voice mode","use voice mode")
+// Chromium may expose a web control as a clickable View with only a tooltip.
+internal fun composerAction(value:String):Boolean {
+ val name=actionLabel(value)
+ return name in addFiles || name in dictateLabels || name in voiceLabels || sendName(name)
+}
+private val chromeMenu=setOf("настройка и управление google chrome","customize and control google chrome")
 private val footer=setOf("chatgpt может допускать ошибки","chatgpt can make mistakes",
  "chatgpt может допускать ошибки. проверяйте важную информацию","chatgpt can make mistakes. check important info")
 private data class CompactCheck(val end:Int=-1,val issue:String="")
 private fun compactEnd(body:List<WebPart>,observedGeneration:Boolean):CompactCheck {
  val buttons=body.indices.filter{body[it].button}
  val copies=buttons.filter{actionLabel(body[it].text) in copyLabels}
- val index=copies.singleOrNull() ?: return CompactCheck(issue="копирование: "+copies.size)
+ // Code snippets also have Copy controls. Only a unique final turn action
+ // can disambiguate them after a witnessed generation.
+ val tagged=copies.singleOrNull{body[it].structuralRole=="кнопка ответа"}
+ val index=copies.singleOrNull() ?: tagged?.takeIf{observedGeneration && it==copies.last()}
+  ?: return CompactCheck(issue="копирование: "+copies.size)
  if(index<1)return CompactCheck(issue="нет текста перед кнопкой")
  if(!body[index].actionable && !(observedGeneration && body[index].structuralRole=="кнопка ответа"))
   return CompactCheck(issue="копирование без действия")
@@ -58,8 +68,11 @@ private fun compactEnd(body:List<WebPart>,observedGeneration:Boolean):CompactChe
  if(labels.count{sendName(it) || it in voiceLabels}!=1)return CompactCheck(issue="неоднозначная панель")
  // Never truncate an answer at a Copy button inside code. Permit only
  // known UI metadata after observing generation and a return to idle.
- for(part in tail){
+ for((position,part) in tail.withIndex()){
   if(part.button || normalized(part.text).isBlank())continue
+  // Chrome's own overflow menu can be a clickable View after the composer.
+  if(observedGeneration && part.actionable && !part.heading && position==tail.lastIndex &&
+   actionLabel(part.text) in chromeMenu)continue
   if(!observedGeneration || part.actionable || part.heading || actionLabel(part.text) !in footer)
    return CompactCheck(issue="после копирования есть текст")
  }

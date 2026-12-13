@@ -508,13 +508,15 @@ class AutomationAccessibility : AccessibilityService() {
     val actionable=n.canClick()
     // Chrome sometimes exposes the accessible label only on the sole
     // unclickable icon child of an otherwise unnamed clickable control.
-    val iconAction=!actionable && n.childCount==0 && isPromptControl(names,true,null) &&
+    val composerLabel=if(actionable || n.childCount==0 || n.className=="android.widget.Button")names.firstOrNull{it.length<100 && composerAction(it)} else null
+    val iconAction=!actionable && n.childCount==0 && (isPromptControl(names,true,null) || composerLabel!=null) &&
      n.parent?.let{it.windowId==root.windowId && it.childCount==1 && it.canClick() &&
       !it.isEditable && it.label().isBlank()}==true
     val button=n.className?.toString() in setOf("android.widget.Button","android.widget.ImageButton") ||
-     isPromptControl(names,actionable || iconAction,id) || (actionable && names.any(::isReplyAction))
+     isPromptControl(names,actionable || iconAction,id) || (actionable && names.any(::isReplyAction)) ||
+     ((actionable || iconAction) && composerLabel!=null)
     val heading=(android.os.Build.VERSION.SDK_INT>=28 && n.isHeading) || n.className?.toString()=="android.widget.Heading"
-    val content=if(button)names.firstOrNull(::isReplyAction) ?: names.firstOrNull{it.isNotBlank()} else if(heading)n.contentDescription?.takeIf{it.isNotBlank()} ?: n.text else n.text
+    val content=if(button)names.firstOrNull(::isReplyAction) ?: composerLabel ?: names.firstOrNull{it.isNotBlank()} else if(heading)n.contentDescription?.takeIf{it.isNotBlank()} ?: n.text else n.text
     if(content!=null && content.isNotBlank() && (heading || button || n.childCount==0)){
      val rect=android.graphics.Rect();n.getBoundsInScreen(rect)
      val parent=n.parent
