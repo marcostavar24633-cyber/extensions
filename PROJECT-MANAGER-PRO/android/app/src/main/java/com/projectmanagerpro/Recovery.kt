@@ -17,7 +17,14 @@ internal object Recovery {
  // Traverse the product without repetition, even after progress or chat rollover.
  class Search {
   private var used=0L
-  fun clear(){used=0L}
+  data class Attempt(val number:Long,val level:Int,val area:String,val scope:String,val method:String,val outcome:String)
+  private val attempts=ArrayDeque<Attempt>()
+  fun recentAttempts():List<Attempt> = attempts.toList()
+  fun recordOutcome(verified:Boolean){
+   val last=attempts.removeLastOrNull() ?: return
+   attempts.addLast(last.copy(outcome=if(verified)"verified" else "unverified"))
+  }
+  fun clear(){used=0L;attempts.clear()}
   fun guidance(level:Int):String {
    val index=used++
    val pass=index/(scopes.size*methods.size)
@@ -25,6 +32,8 @@ internal object Recovery {
    val batch=pass/areas.size+1
    val scope=scopes[(index%scopes.size).toInt()]
    val method=methods[((index/scopes.size+index%scopes.size)%methods.size).toInt()]
+   if(attempts.size>=1000)attempts.removeFirst()
+   attempts.addLast(Attempt(index+1,level,area,scope,method,"suggested"))
    return "Уровень $level, поиск №${index+1}. Пакет $batch, $area. Проверь направление «$scope». Метод — $method. Сверься со всеми предыдущими попытками сеанса. Исключи уже испробованные сочетания задачи и способа решения. Укажи выбранный подход в отчёте. Если безопасных вариантов не осталось, заверши ответ строкой ПРОГРЕСС НЕВОЗМОЖЕН."
   }
  }
