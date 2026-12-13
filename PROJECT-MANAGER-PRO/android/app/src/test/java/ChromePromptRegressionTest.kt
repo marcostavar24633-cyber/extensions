@@ -95,6 +95,7 @@ class ChromePromptRegressionTest {
   assertTrue(unknown.reason.contains("40/20"))
   assertTrue(unknown.reason.contains("2/19 · действие"))
   assertFalse(unknown.reason.contains("xxx"))
-  assertNull(inspect("Продолжайразработку",false).answer)
+  assertEquals("Готово",inspect("Продолжайразработку",false).answer)
+  assertNull(inspect("Продолжайразработкx",false).answer)
  }
 }
