@@ -20,6 +20,20 @@ class ResponseGate {
  fun begin(previous:String?,turns:Int?=null){before=previous;baseline=turns;sample=null}
  fun turnDiagnostic(turns:Int?)=(baseline?.toString() ?: "—")+" → "+(turns ?: "—")
  fun newUserTurn(turns:Int?)=baseline?.let{turns==it+1} ?: false
+ fun diagnostic(answer:String?,turns:Int?,virtualized:Boolean,now:Long):String {
+  val reason=when {
+   answer.isNullOrBlank()->"ответ отсутствует"
+   baseline==null->if(answer==before)"ответ прежний" else "без счётчика"
+   newUserTurn(turns)->"новый ход"
+   turns!=baseline->"счётчик изменился неоднозначно"
+   !virtualized->"нет условий виртуализации"
+   before.isNullOrBlank()->"нет исходного ответа"
+   answer==before->"ответ совпадает с исходным"
+   else->"различный ответ при прежнем счётчике"
+  }
+  val stable=if(sample!=null && sample==answer && sampleTurns==turns)(now-since).coerceAtLeast(0) else 0
+  return "Шлюз: "+reason+" · ход "+turnDiagnostic(turns)+" · исходный="+(!before.isNullOrBlank())+" · кандидат="+(!answer.isNullOrBlank())+" · виртуализация="+virtualized+" · стабильность "+stable+" мс"
+ }
  fun eligible(answer:String?,turns:Int?,virtualized:Boolean=false):Boolean {
   if(answer.isNullOrBlank())return false
   // A known Chrome baseline must advance exactly one turn. Native replies
