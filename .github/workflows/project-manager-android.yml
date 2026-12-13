@@ -12,6 +12,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   build:
     outputs:
@@ -79,6 +80,8 @@ jobs:
             id=$(awk -v name="$previous" '$1==name {print $2}' "$RUNNER_TEMP/release-ids")
             [[ "$id" =~ ^[0-9]+$ ]]
             gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$RUNNER_TEMP/published.apk"
+          else
+            bash signing/previous-release.sh
           fi
       - name: Sign and validate both versions
         id: release
