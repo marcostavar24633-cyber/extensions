@@ -303,7 +303,7 @@ class AutomationAccessibility : AccessibilityService() {
   if(expected==null){
    recordReplySnapshot("Этап: подготовка отправки · длина команды "+command.length)
    observedGeneration=false
-   val previousAnswer=answer()
+   val previousAnswer=answer(baselineOnly=true)
    sentCommand=command;acceptedAnswer=null;acceptedTurns=null
    gate.begin(previousAnswer,webTurns)
    promptEvidence="";completionEvidence=""
@@ -486,7 +486,7 @@ class AutomationAccessibility : AccessibilityService() {
  var capturePromptEvidence=true
   set(value){field=value;if(!value){promptEvidence="";completionEvidence=""}}
  fun diagnosticEvidence()=if(capturePromptEvidence)listOf(completionEvidence,promptEvidence).filter{it.isNotBlank()}.joinToString("\n---\n") else ""
- private fun answer(clearComposer:Boolean=false):String? {
+ private fun answer(clearComposer:Boolean=false,baselineOnly:Boolean=false):String? {
   compactReply=false
   replyDiagnostic="Дерево ответа недоступно"
   webTurns=null
@@ -543,7 +543,7 @@ class AutomationAccessibility : AccessibilityService() {
   if(web){
    webTurns=userTurns(parts)
    val fresh=gate.newUserTurn(webTurns)
-   val parsed=parseWebReply(parts,sentCommand.orEmpty(),clearComposer && fresh,observedGeneration)
+   val parsed=parseWebReply(parts,sentCommand.orEmpty(),clearComposer && fresh,observedGeneration,baselineOnly)
    compactReply=parsed.compact
    // Never combine old prompt text with controls from a later poll.
    promptEvidence="";completionEvidence=""
