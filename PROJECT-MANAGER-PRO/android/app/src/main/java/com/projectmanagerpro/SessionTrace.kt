@@ -4,6 +4,9 @@ package com.projectmanagerpro
 class SessionTrace(private val version:String="—") {
  private var sessionId=""
  private var exportId=0
+ private val previous=java.util.ArrayDeque<String>()
+ fun history()=previous.joinToString("\n\n---\n\n")
+ fun clearHistory(){previous.clear()}
  fun clear(){
   lines.clear()
   last=""
@@ -17,6 +20,10 @@ class SessionTrace(private val version:String="—") {
  private var start=0L
  private var last=""
  fun begin(now:Long,mode:String){
+  if(sessionId.isNotEmpty() && lines.isNotEmpty()){
+   if(previous.size>=10)previous.removeFirst()
+   previous.addLast(title()+"\n"+report())
+  }
   clear()
   sessionId=java.util.UUID.randomUUID().toString().take(8)
   exportId=0
