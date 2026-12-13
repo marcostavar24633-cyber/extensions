@@ -24,7 +24,7 @@ class OverlayService : Service() {
  private var engine: SessionEngine? = null
  private var githubMonitor:GitHubMonitor?=null
  private var running=false
- private val prefs by lazy { getSharedPreferences("overlay", MODE_PRIVATE) }
+ private val global by lazy { getSharedPreferences("overlay", MODE_PRIVATE) }
  override fun onBind(intent: Intent?): IBinder? = null
  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
   if (intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
@@ -39,6 +39,7 @@ class OverlayService : Service() {
   val stop = PendingIntent.getService(this, 1, Intent(this, OverlayService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
   startForeground(1, Notification.Builder(this,"overlay").setSmallIcon(android.R.drawable.ic_media_pause).setContentTitle("Project Manager Pro").setContentText("Плавающая панель активна").addAction(Notification.Action.Builder(null,"Закрыть",stop).build()).build())
   if (!Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
+  if(intent?.action=="PROJECT_REFRESH" && panel!=null)reloadProject()
   if (panel == null) showPanel()
   // Restore only the panel after process reclamation, never resume sending.
   return START_STICKY
@@ -46,10 +47,19 @@ class OverlayService : Service() {
  private fun dp(value:Int)= (value*resources.displayMetrics.density+0.5f).toInt()
  private fun buttonSurface(color:Int,radius:Int=10)=ProTheme.ripple(color,dp(radius))
  private fun surface(color:Int,radius:Int=16)=ProTheme.box(color,dp(radius),ProTheme.line)
+ private fun reloadProject(){
+  engine?.stop("Смена проекта")
+  githubMonitor?.close()
+  panel?.let{wm.removeViewImmediate(it)}
+  panel=null
+  showPanel()
+ }
  private fun showPanel() {
+  val projects=Projects(this)
+  val prefs=projects.settings("overlay")
   wm = getSystemService(WINDOW_SERVICE) as WindowManager
   val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background=surface(ProTheme.panel,20); setPadding(dp(5),dp(5),dp(5),dp(5)); elevation=dp(8).toFloat() }
-  val params = WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=prefs.getInt("x",0); y=prefs.getInt("y",100) }
+  val params = WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=global.getInt("x",0); y=global.getInt("y",100) }
   val bar = LinearLayout(this)
   val handle=TextView(this).also(ProTheme::mark)
   val status = Button(this).apply { text="ПУСК"; background=buttonSurface(ProTheme.red,10); setTextColor(ProTheme.ink);typeface=android.graphics.Typeface.DEFAULT_BOLD; isAllCaps=false; minHeight=dp(36); minimumHeight=dp(36); minWidth=0; minimumWidth=0; setPadding(dp(12),0,dp(12),0); stateListAnimator=null }
@@ -57,17 +67,17 @@ class OverlayService : Service() {
   val diagnostic = TextView(this).apply { text="Проверка службы" }
   val githubStatus=TextView(this).apply{text="GitHub · мониторинг выключен";setTextColor(ProTheme.muted)}
   githubMonitor?.close()
-  val githubPrefs=getSharedPreferences("github_monitor",MODE_PRIVATE)
+  val githubPrefs=projects.settings("github_monitor")
   val githubCredentials=GitHubCredentialStore(applicationContext)
   githubMonitor=GitHubMonitor({GitHubProgressReader().read(githubPrefs.getString("repository","").orEmpty(),githubPrefs.getString("branch","").orEmpty(),githubCredentials.read())}){result,snapshot->
-   engine?.observeGitHub(snapshot)
+   val changedFiles=engine?.observeGitHub(snapshot)==true
    githubStatus.text="GitHub · "+when(result){
     VerifiedProgress.Result.BASELINE->"исходное состояние получено"
     VerifiedProgress.Result.UNCHANGED->"без изменений"
-    VerifiedProgress.Result.REVISION_CHANGED->"ветка изменилась"
+    VerifiedProgress.Result.REVISION_CHANGED->if(changedFiles)"новый коммит с изменениями файлов" else "изменилась ревизия"
     VerifiedProgress.Result.CI_CHANGED->"состояние CI изменилось"
     VerifiedProgress.Result.UNAVAILABLE->"данные недоступны"
-   }+if(snapshot!=null) " · "+snapshot.sha.take(12)+" · "+(snapshot.conclusion ?: snapshot.status ?: "CI нет") else ""
+   }+if(snapshot!=null) " · "+safeCheck(snapshot).substringAfter("SHA ") else ""
   }
   val permission = Button(this).apply { text="Настроить всё · разрешения"
    setOnClickListener {
@@ -431,7 +441,7 @@ class OverlayService : Service() {
    if(!running && state.reason.isNotBlank())Toast.makeText(this,state.reason,Toast.LENGTH_SHORT).show()
   })
   status.setOnClickListener {
-   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(prefs.getBoolean("autoBind",true) && AutomationAccessibility.instance?.bindForegroundForAction()!=true)Toast.makeText(this,"Откройте однозначное окно ChatGPT",Toast.LENGTH_LONG).show() else if(AutomationAccessibility.instance?.bound==null || AutomationAccessibility.instance?.discover()!=AutomationAccessibility.instance?.bound)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { Toast.makeText(this,"Отправка · "+mode(),Toast.LENGTH_SHORT).show();sessionLimit=prefs.getInt("maxIterations",1000); if(prefs.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
+   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(prefs.getBoolean("autoBind",true) && AutomationAccessibility.instance?.bindForegroundForAction()!=true)Toast.makeText(this,"Откройте однозначное окно ChatGPT",Toast.LENGTH_LONG).show() else if(AutomationAccessibility.instance?.bound==null || AutomationAccessibility.instance?.discover()!=AutomationAccessibility.instance?.bound)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { Toast.makeText(this,"Отправка · "+mode(),Toast.LENGTH_SHORT).show();sessionLimit=prefs.getInt("maxIterations",1000); if(global.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
   }
   tileToggle={status.performClick()}
   session.addView(command)
@@ -570,14 +580,36 @@ class OverlayService : Service() {
   var installReady=false
   val update=Button(this).apply{text="Обновить приложение"}
   pages[0].addView(update,0)
-  pages[3].addView(Button(this).apply{
-   text="Подключение GitHub"
+  fun openProject(create:Boolean){
+   if(!beforeFold())return
+   if(running)engine?.stop("Настройка проекта")
+   if(scroll.visibility==View.VISIBLE)expand.performClick()
+   startActivity(Intent(this,GitHubSettingsActivity::class.java).putExtra("create",create).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+  }
+  val picker=Button(this).apply{
+   text="Проект · "+projects.name+"  ▾"
    setOnClickListener{
-    if(running)engine?.stop("Настройка GitHub")
-    try{startActivity(Intent(this@OverlayService,GitHubSettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
-    catch(_:Exception){Toast.makeText(this@OverlayService,"Не удалось открыть настройки GitHub",Toast.LENGTH_LONG).show()}
+    if(!beforeFold())return@setOnClickListener
+    val menu=PopupMenu(this@OverlayService,this)
+    val entries=projects.entries()
+    entries.forEachIndexed{i,p->menu.menu.add(0,i+1,i,(if(p.first==projects.id)"✓ " else "")+p.second)}
+    menu.menu.add(0,entries.size+1,entries.size,"Настройки проекта и GitHub")
+    menu.menu.add(0,entries.size+2,entries.size+1,"＋ Новый проект")
+    menu.setOnMenuItemClickListener{item->
+     val entry=entries.getOrNull(item.itemId-1)
+     if(entry==null)openProject(item.itemId==entries.size+2)
+     else if(entry.first!=projects.id){
+      projects.select(entry.first)
+      reloadProject()
+      Toast.makeText(this@OverlayService,"Проект · "+entry.second+" · проверьте чат перед запуском",Toast.LENGTH_LONG).show()
+     }
+     true
+    }
+    menu.show()
    }
-  },0)
+  }
+  pages[0].addView(picker,1)
+  pages[3].addView(Button(this).apply{text="Подключение GitHub";setOnClickListener{openProject(false)}},0)
   fun openInstaller(){
    if(running)engine?.stop("Проверка обновления")
    try{
@@ -628,7 +660,7 @@ class OverlayService : Service() {
     update.post{if(!updateRequested)update.text="Обновить приложение · "+release.code}
    }
   }.start()
-  val size=SeekBar(this).apply {max=60;progress=prefs.getInt("size",100).coerceIn(70,130)-70}
+  val size=SeekBar(this).apply {max=60;progress=global.getInt("size",100).coerceIn(70,130)-70}
   fun applySize(percent:Int){
    status.textSize=14f*percent/100f
    expand.textSize=14f*percent/100f
@@ -637,15 +669,15 @@ class OverlayService : Service() {
   applySize(size.progress+70)
   appearance.addView(TextView(this).apply{text="Размер элементов"});appearance.addView(size)
   size.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
-   override fun onProgressChanged(s:SeekBar?,p:Int,u:Boolean){applySize(p+70);prefs.edit().putInt("size",p+70).apply()}
+   override fun onProgressChanged(s:SeekBar?,p:Int,u:Boolean){applySize(p+70);global.edit().putInt("size",p+70).apply()}
    override fun onStartTrackingTouch(s:SeekBar?){}
    override fun onStopTrackingTouch(s:SeekBar?){}
   })
-  val opacity=SeekBar(this).apply { max=80; progress=prefs.getInt("opacity",100)-20 }
+  val opacity=SeekBar(this).apply { max=80; progress=global.getInt("opacity",100)-20 }
   root.alpha=(opacity.progress+20)/100f
   appearance.addView(TextView(this).apply { text="Прозрачность" }); appearance.addView(opacity)
   opacity.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
-   override fun onProgressChanged(s:SeekBar?,p:Int,u:Boolean){ root.alpha=(p+20)/100f; prefs.edit().putInt("opacity",p+20).apply() }
+   override fun onProgressChanged(s:SeekBar?,p:Int,u:Boolean){ root.alpha=(p+20)/100f; global.edit().putInt("opacity",p+20).apply() }
    override fun onStartTrackingTouch(s:SeekBar?) {}
    override fun onStopTrackingTouch(s:SeekBar?) {}
   })
@@ -668,10 +700,10 @@ class OverlayService : Service() {
   corrections.addView(second)
   corrections.addView(Button(this).apply{text="Применить";setOnClickListener{save()}})
   history.addView(decisions)
-  val autoCollapse=Switch(this).apply{text="Сворачивать при запуске";isChecked=prefs.getBoolean("autoCollapse",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoCollapse",checked).apply()}}
+  val autoCollapse=Switch(this).apply{text="Сворачивать при запуске";isChecked=global.getBoolean("autoCollapse",true);setOnCheckedChangeListener{_,checked->global.edit().putBoolean("autoCollapse",checked).apply()}}
   behavior.addView(autoCollapse)
   behavior.addView(Switch(this).apply{text="Автопривязка при запуске и быстрых командах";isChecked=prefs.getBoolean("autoBind",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoBind",checked).apply()}})
-  behavior.addView(Switch(this).apply{text="Привязка к краю";isChecked=prefs.getBoolean("snapEdge",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("snapEdge",checked).apply()}})
+  behavior.addView(Switch(this).apply{text="Привязка к краю";isChecked=global.getBoolean("snapEdge",true);setOnCheckedChangeListener{_,checked->global.edit().putBoolean("snapEdge",checked).apply()}})
   fun tab(index:Int){
    pages.forEachIndexed{i,page->page.visibility=if(i==index)View.VISIBLE else View.GONE}
    for(i in 0 until tabs.childCount){
@@ -702,7 +734,7 @@ class OverlayService : Service() {
    when(e.actionMasked){
     MotionEvent.ACTION_DOWN->{sx=e.rawX;sy=e.rawY;px=params.x;py=params.y;dragging=false;true}
     MotionEvent.ACTION_MOVE->{if(!dragging && (kotlin.math.abs(e.rawX-sx)>touchSlop || kotlin.math.abs(e.rawY-sy)>touchSlop))dragging=true;if(!dragging)return@setOnTouchListener true;val dm=resources.displayMetrics;params.x=(px+(e.rawX-sx).toInt()).coerceIn(0,(dm.widthPixels-root.width).coerceAtLeast(0));params.y=(py+(e.rawY-sy).toInt()).coerceIn(0,(dm.heightPixels-root.height).coerceAtLeast(0));wm.updateViewLayout(root,params);true}
-    MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{if(!dragging)return@setOnTouchListener true;val right=(resources.displayMetrics.widthPixels-root.width).coerceAtLeast(0);if(prefs.getBoolean("snapEdge",true)){params.x=if(params.x<right/2)0 else right;wm.updateViewLayout(root,params)};prefs.edit().putInt("x",params.x).putInt("y",params.y).apply();true}
+    MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{if(!dragging)return@setOnTouchListener true;val right=(resources.displayMetrics.widthPixels-root.width).coerceAtLeast(0);if(global.getBoolean("snapEdge",true)){params.x=if(params.x<right/2)0 else right;wm.updateViewLayout(root,params)};global.edit().putInt("x",params.x).putInt("y",params.y).apply();true}
     else->false
    }
   }
@@ -753,6 +785,14 @@ class OverlayService : Service() {
   expand.contentDescription="Раскрыть панель"
   tab(0)
   expand.minWidth=dp(42);status.minWidth=dp(64)
+  root.addOnLayoutChangeListener{_,_,_,_,_,_,_,_,_->
+   if(root.isAttachedToWindow && !dragging){
+    val dm=resources.displayMetrics
+    val x=panelOffset(global.getInt("x",0),dm.widthPixels,root.width)
+    val y=panelOffset(global.getInt("y",100),dm.heightPixels,root.height)
+    if(params.x!=x || params.y!=y){params.x=x;params.y=y;wm.updateViewLayout(root,params)}
+   }
+  }
   wm.addView(root,params);panel=root;panelAvailable=true;refreshTile()
  }
  override fun onDestroy(){githubMonitor?.close();githubMonitor=null;panelAvailable=false;tileToggle=null;engine?.stop();automationRunning=false;refreshTile();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}

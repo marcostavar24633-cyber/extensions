@@ -21,3 +21,8 @@ Realme P3 Ultra / Android 15
 Android signing
 - Never distribute the emulator signing key or recommend Debug for routine upgrades. Keep an existing certificate and verify the last published APK before replacement.
 - Never ask for signing secrets in chat. Provision exactly one signing method through Actions Secrets only. Keep the ANDROID_SIGNING_SEED derivation and certificate bytes stable across upgrades. Owner enabled publication for the signed Android feature branch via android/signing/AUTOCLICK_PUBLISH_RELEASE. An explicit Actions variable overrides the file. Never publish PR or test artifacts.
+
+Project profiles
+- Preserve the default overlay and github_monitor preference files. Keep project settings separate from global panel geometry and the shared Keystore credential. Stop before switching projects and never replay pending sends.
+- Copy only allowlisted connection status, a validated SHA prefix and CI state. Never copy credentials, arbitrary response text or request headers.
+- Distinguish branch changes from verified file changes. CI status alone cannot prove implementation or authorize protected actions.

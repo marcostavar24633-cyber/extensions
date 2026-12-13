@@ -29,7 +29,7 @@ class AntiStuckEngine {
   return common>=0.88*(a.words.size+b.words.size-common)
  }
 
- fun evaluate(response:String?,threshold:Int,autoConfirm:Boolean=false,enabled:Boolean=true,turn:Int?=null,stallLimit:Int=5):Decision {
+ fun evaluate(response:String?,threshold:Int,autoConfirm:Boolean=false,enabled:Boolean=true,turn:Int?=null,stallLimit:Int=5,verifiedChange:Boolean=false):Decision {
   val limit=stallLimit.coerceIn(1,20)
   if(turn!=null && turn<=lastTurn)return Decision()
   if(turn!=null)lastTurn=turn
@@ -54,6 +54,10 @@ class AntiStuckEngine {
   confirmed=false
   if(!enabled){reset();return Decision()}
   val current=sample(text.takeLast(32000))
+  if(verifiedChange){
+   history.clear();history.add(current);stalls=0
+   return Decision(note="GitHub · подтверждено изменение файлов")
+  }
   val report=ProgressSignals.read(response)
   if(report.reason.isEmpty() && report.evidence.any{it !in recentResults} && !Regex("нет доступа к (репозиторию|github|инструментам)|доступ к (репозиторию|github) отсутствует|repository access unavailable|no access to (github|the repository)").containsMatchIn(text)){
    val recovered=stalls>0

@@ -1,37 +1,80 @@
 package com.projectmanagerpro
 
 import android.app.Activity
+import android.content.*
 import android.os.Bundle
 import android.text.InputType
 import android.widget.*
 
 class GitHubSettingsActivity:Activity(){
+ private var ticket=0
  override fun onCreate(savedInstanceState:Bundle?){
   super.onCreate(savedInstanceState)
-  val prefs=getSharedPreferences("github_monitor",MODE_PRIVATE)
+  window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE)
+  val projects=Projects(this)
+  val create=intent.getBooleanExtra("create",false)
+  val prefs=projects.settings("github_monitor")
   val credentials=GitHubCredentialStore(this)
-  val column=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(24,24,24,24)}
+  val column=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(32,40,32,32)}
+  fun title(label:String)=TextView(this).apply{text=label;textSize=18f;column.addView(this)}
   fun field(h:String,v:String="")=EditText(this).apply{hint=h;setText(v);setSingleLine(true);column.addView(this)}
-  val repo=field("owner/repository",prefs.getString("repository","") ?: "")
-  val branch=field("Ветка",prefs.getString("branch","main") ?: "main")
-  val token=field("Токен только для чтения").apply{inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD;isSaveEnabled=false}
-  val status=TextView(this).apply{text="Contents: Read, Actions: Read. Токен вводится только здесь.";column.addView(this)}
-  fun button(label:String,action:()->Unit)=Button(this).apply{text=label;setOnClickListener{action()};column.addView(this)}
-  val enabled=Switch(this).apply{text="Мониторинг во время сеанса";isChecked=prefs.getBoolean("enabled",false);column.addView(this)}
-  button("Сохранить"){
-   val r=repo.text.toString().trim();val b=branch.text.toString().trim()
-   if(!Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+").matches(r)||r.split('/').any{it=="."||it==".."}||b.isBlank()||b.length>255||b=="."||b==".."||b.any{it.isISOControl()}){status.text="Проверьте репозиторий и ветку";return@button}
-   if(token.text.isNotEmpty()&&!credentials.save(token.text.toString())){status.text="Не удалось сохранить токен";return@button}
-   token.text.clear();prefs.edit().putString("repository",r).putString("branch",b).putBoolean("enabled",enabled.isChecked).apply();status.text="Настройки сохранены"
+  fun button(label:String,action:()->Unit)=Button(this).apply{text=label;isAllCaps=false;setOnClickListener{action()};column.addView(this)}
+  title(if(create)"Новый проект" else "Проект · "+projects.name)
+  val name=field("Название проекта",if(create)"" else projects.name)
+  title("GitHub · необязательно")
+  val repo=field("owner/repository",if(create)"" else prefs.getString("repository","").orEmpty())
+  val branch=field("Ветка",if(create)"main" else prefs.getString("branch","main").orEmpty())
+  val enabled=Switch(this).apply{text="Мониторинг во время сеанса";isChecked=!create && prefs.getBoolean("enabled",false);column.addView(this)}
+  title("Общий токен для всех проектов")
+  val token=field("Оставьте пустым, чтобы сохранить текущий").apply{
+   inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+   isSaveEnabled=false;importantForAutofill=android.view.View.IMPORTANT_FOR_AUTOFILL_NO
   }
-  button("Удалить токен"){token.text.clear();status.text=if(credentials.clear()){enabled.isChecked=false;prefs.edit().putBoolean("enabled",false).apply();"Токен удалён · мониторинг выключен"} else "Ошибка удаления"}
+  val status=TextView(this).apply{text="Выдайте доступ к выбранным репозиториям. Contents и Actions — только чтение.";column.addView(this)}
+  var report=""
+  val copy=button("Скопировать результат проверки"){
+   getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("GitHub",report))
+   Toast.makeText(this,"Результат скопирован",Toast.LENGTH_SHORT).show()
+  }.apply{isEnabled=false}
+  fun invalidateCheck(){ticket++;copy.isEnabled=false;report="";status.text=""}
+  for(field in listOf(repo,branch,token))field.addTextChangedListener(object:android.text.TextWatcher{
+   override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+   override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){invalidateCheck()}
+   override fun afterTextChanged(s:android.text.Editable?){}
+  })
   button("Проверить подключение"){
-   val r=prefs.getString("repository","") ?: "";val b=prefs.getString("branch","") ?: ""
-   status.text="Проверка сохранённых настроек…"
+   invalidateCheck()
+   val current=ticket
+   val r=repo.text.toString().trim();val b=branch.text.toString().trim()
+   val entered=token.text.toString()
+   status.text="Проверка…"
    Thread{
-    val result=GitHubProgressReader().read(r,b,credentials.read())
-    runOnUiThread{if(!isFinishing&&!isDestroyed)status.text=if(result==null)"Данные недоступны. Проверьте настройки и права чтения." else "Подключено · SHA "+result.sha.take(12)}
+    val result=runCatching{GitHubProgressReader().read(r,b,entered.ifEmpty{credentials.read()})}.getOrNull()
+    runOnUiThread{if(current==ticket && !isFinishing && !isDestroyed){
+     report=safeCheck(result);status.text=report;copy.isEnabled=true
+    }}
    }.start()
+  }
+  button("Сохранить проект"){
+   val r=repo.text.toString().trim();val b=branch.text.toString().trim()
+   val label=name.text.toString().trim()
+   if(Projects(this).id!=projects.id){status.text="Проект уже переключён. Откройте настройки заново.";return@button}
+   if((enabled.isChecked || r.isNotEmpty()) && !validTarget(r,b)){status.text="Проверьте репозиторий и ветку";return@button}
+   if(label.isBlank() || label.length>48 || projects.entries().any{(create || it.first!=projects.id) && it.second.equals(label,true)}){
+    status.text="Нужно уникальное название до 48 символов";return@button
+   }
+   if(token.text.isNotEmpty()&&!credentials.save(token.text.toString())){status.text="Не удалось сохранить токен";return@button}
+   if(!projects.save(label,create))return@button
+   Projects(this).settings("github_monitor").edit().putString("repository",r).putString("branch",b).putBoolean("enabled",enabled.isChecked).apply()
+   token.text.clear()
+   if(OverlayService.panelAvailable)startService(Intent(this,OverlayService::class.java).setAction("PROJECT_REFRESH"))
+   finish()
+  }
+  button("Удалить общий токен"){
+   android.app.AlertDialog.Builder(this).setMessage("Удалить токен для всех проектов? Приватные репозитории станут недоступны.")
+    .setNegativeButton("Отмена",null).setPositiveButton("Удалить"){_,_->
+     token.text.clear();invalidateCheck();status.text=if(credentials.clear())"Токен удалён" else "Ошибка удаления"
+    }.show()
   }
   setContentView(ScrollView(this).apply{addView(column)})
  }

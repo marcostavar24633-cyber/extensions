@@ -29,10 +29,17 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  private val antiStuck=AntiStuckEngine()
  private var ciObservedAt:Long?=null
  private var ciActive=false
- internal fun observeGitHub(snapshot:VerifiedProgress.Snapshot?){
-  if(!state.running)return
+ private var observedHead:VerifiedProgress.Snapshot?=null
+ private var changedHead:String?=null
+ internal fun observeGitHub(snapshot:VerifiedProgress.Snapshot?):Boolean {
+  if(!state.running)return false
+  val changed=changedFiles(observedHead,snapshot)
+  if(changed)changedHead=snapshot?.sha
+  else if(snapshot?.sha!=changedHead || observedHead?.repository!=snapshot?.repository || observedHead?.branch!=snapshot?.branch)changedHead=null
+  observedHead=snapshot
   ciObservedAt=if(snapshot==null)null else clock()
   ciActive=snapshot?.status in setOf("queued","in_progress","waiting","pending")
+  return changed
  }
  private fun activeCi(now:Long)=ciActive && ciObservedAt?.let{now-it in 0L..90000L}==true
  private var intervalNote="Интервал"
@@ -60,7 +67,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   begin(false)
  }
  private fun begin(standalone:Boolean){
-  ciObservedAt=null;ciActive=false
+  ciObservedAt=null;ciActive=false;observedHead=null;changedHead=null
   quickOnly=standalone
   inFlight=null;quickFlight=false;quickResponse=false;quickPausedAt=null;quickSavedAnchor=null
   lostSince=null;intervalLostSince=null;rolloverSince=null;handoffCommand=null
@@ -167,7 +174,9 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
     publish(state.copy(reason="Ответ на быструю команду получен"))
     later(0);return
    }
-   val decision=antiStuck.evaluate(response,c.repeatThreshold,c.autoConfirm,c.antiStuck,turn=state.completed,stallLimit=c.stallLimit)
+   val verified=changedHead!=null && ciObservedAt?.let{now-it in 0L..90000L}==true
+   changedHead=null
+   val decision=antiStuck.evaluate(response,c.repeatThreshold,c.autoConfirm,c.antiStuck,turn=state.completed,stallLimit=c.stallLimit,verifiedChange=verified)
    if(decision.stop!=null){stop(decision.stop);return}
    nextCommand=decision.command
    correctionStep=decision.step
