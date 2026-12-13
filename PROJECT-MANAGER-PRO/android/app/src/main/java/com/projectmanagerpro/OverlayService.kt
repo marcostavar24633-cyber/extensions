@@ -381,7 +381,7 @@ class OverlayService : Service() {
    if(preview.text.toString()!=latest)preview.text=latest
    val changed=running!=state.running
    running=state.running;completed=state.completed
-   stallLine.text="Тупик ${state.stalls}/5"
+   stallLine.text="Тупик ${state.stalls}/${prefs.getInt("stallLimit",5)}"
    stallLine.visibility=if(state.stalls>0)View.VISIBLE else View.GONE
    automationRunning=running
    if(changed)refreshTile()
@@ -516,8 +516,8 @@ class OverlayService : Service() {
    })
   }
   quickEditor.addView(resetQuick)
-  val first=EditText(this).apply{hint="Тупик 2/5 · дополнение к диагностике";setText(prefs.getString("first",""))}
-  val second=EditText(this).apply{hint="Тупик 3/5 · независимая задача";setText(prefs.getString("second",""))}
+  val first=EditText(this).apply{hint="Тупик 2 · дополнение к диагностике";setText(prefs.getString("first",""))}
+  val second=EditText(this).apply{hint="Тупик 3 · независимая задача";setText(prefs.getString("second",""))}
   var limitEdited=false
   for(field in listOf(command,interval,limit,first,second))field.setOnTouchListener{_,event->
    if(event.actionMasked==MotionEvent.ACTION_DOWN){
