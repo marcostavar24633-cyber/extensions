@@ -101,10 +101,15 @@ class OverlayService : Service() {
       Toast.makeText(this@OverlayService,issue,Toast.LENGTH_LONG).show()
       return@setOnClickListener
      }
-     val value=shortcuts.read(index).payload
-     val accepted=engine?.enqueueQuick(value,text.toString())==true
+     val command=shortcuts.read(index)
+     val accepted=engine?.enqueueQuick(command.payload,command.label)==true
+     if(accepted){
+      animate().cancel();scaleX=0.94f;scaleY=0.94f
+      animate().scaleX(1f).scaleY(1f).setDuration(140).start()
+      performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+     }
      showQueue()
-     Toast.makeText(this@OverlayService,if(accepted)"В очереди: "+text else "Команда уже добавлена или очередь заполнена",Toast.LENGTH_SHORT).show()
+     Toast.makeText(this@OverlayService,if(accepted)"В очереди: "+command.label else "Команда уже добавлена или очередь заполнена",Toast.LENGTH_SHORT).show()
     }
     quickBar.addView(this,LinearLayout.LayoutParams(0,dp(36),1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))})
    }
