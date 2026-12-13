@@ -4,11 +4,11 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class InfinityTest {
- @Test fun noRepeatedSuggestionsInThousandTurns(){
+ @Test fun noRepeatedSuggestionsInTwoThousandTurns(){
   val search=Recovery.Search()
   val seen=mutableSetOf<String>()
-  repeat(1000){
-   val suggestion=search.guidance(it%5+1).substringAfter("Пакет 1, ")
+  repeat(2000){
+   val suggestion=search.guidance(it%5+1).substringAfter("Пакет ").substringAfter(", ")
    assertTrue(seen.add(suggestion))
   }
   search.clear()
@@ -119,7 +119,10 @@ class InfinityTest {
   assertTrue(search.guidance(1).contains("поиск №1000. Пакет 1,"))
   val next=search.guidance(1)
   assertTrue(next.contains("поиск №1001. Пакет 2,"))
-  assertEquals(first.substringAfter("Пакет 1, "),next.substringAfter("Пакет 2, "))
+  assertTrue(next.contains("наблюдаемость"))
+  assertNotEquals(first.substringAfter("Пакет 1, "),next.substringAfter("Пакет 2, "))
+  repeat(999){search.guidance(1)}
+  assertTrue(search.guidance(1).contains("поиск №2001. Пакет 3, основной сценарий"))
   search.clear()
   assertEquals(first,search.guidance(1))
  }
