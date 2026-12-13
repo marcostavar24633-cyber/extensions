@@ -50,6 +50,11 @@ class WebReplyTest {
   check(webReply(parts+listOf(WebPart("Скопировать",button=true),WebPart("Чтение вслух",button=true)),command)=="Сборка\nготова")
   check(webReply(parts+WebPart("Скопировать",button=true),command)==null)
  }
+ @Test fun embeddedCopyDoesNotTruncateReply(){
+  val parts=turn.take(3)+listOf(WebPart("Код"),WebPart("Копировать",button=true),WebPart("Продолжение ответа"),WebPart("Скопировать ответ",button=true),WebPart("Читать вслух",button=true))
+  check(webReply(parts,command)=="Код\nПродолжение ответа")
+  check(webReply(parts.dropLast(2),command)==null)
+ }
  @Test fun english(){
   val parts=listOf(WebPart("You said:",true),WebPart("go"),WebPart("ChatGPT said:",true),
    WebPart("Done"),WebPart("Bad response",button=true))
