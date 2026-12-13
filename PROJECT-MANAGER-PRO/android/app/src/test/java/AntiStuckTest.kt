@@ -71,4 +71,25 @@ class AntiStuckTest {
   check(e.stalls==0)
   check(d.command==null)
  }
+
+ @Test fun infinityIgnoresSessionIterationLimit(){
+  for(infinity in listOf(false,true)){
+   var now=0L
+   var sends=0
+   val queue=java.util.ArrayDeque<Runnable>()
+   var state=SessionEngine.State()
+   val session=SessionEngine(object:SessionEngine.Adapter{
+    override fun attempt(command:String):SessionEngine.Result{
+     sends++
+     return SessionEngine.Result.CONFIRMED
+    }
+    override fun completedResponse()="Нет изменений"
+   },{SessionEngine.Config("Цель",1,maxIterations=1,infinity=infinity)},{state=it},{now},{task,_->queue.add(task)})
+   session.start()
+   repeat(12){if(queue.isNotEmpty()){now+=1000;queue.remove().run()}}
+   check(if(infinity) sends>1 && state.running else sends==1 && !state.running)
+   session.stop()
+   check(!state.running)
+  }
+ }
 }
