@@ -6,24 +6,28 @@ trap 'rm -rf "$tmp"' EXIT
 signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
 test -x "$signer"
 mode=test
-if [[ -n ${BUNDLE:-} && -n ${STORE:-} ]]; then
+if [[ ( -n ${BUNDLE:-} && -n ${STORE:-} ) || ( -n ${SIGNING_SEED:-} && ( -n ${BUNDLE:-} || -n ${STORE:-} ) ) ]]; then
  echo "::error::Multiple signing configurations. Refusing to select a key."
  exit 1
 fi
-if [[ -n ${STORE:-} ]]; then
+if [[ -n ${SIGNING_SEED:-} || ( -z ${STORE:-} && -z ${BUNDLE:-} ) ]]; then
+ if [[ -n ${SIGNING_SEED:-} ]]; then
+  mode=release
+ else
+  echo '::warning::Testing with an ephemeral certificate. No Release APK will be exported.'
+ fi
+ CERT=$(python -B signing/identity.py "$tmp" "$mode")
+ unset SIGNING_SEED
+ args=(--key "$tmp/key.der" --cert "$tmp/cert.der")
+elif [[ -n ${STORE:-} ]]; then
  mode=release
  printf %s "$STORE" | base64 -d > "$tmp/store"
  unset STORE
  args=(--ks "$tmp/store" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS)
 else
- if [[ -n ${BUNDLE:-} ]]; then
-  mode=release
-  printf %s "$BUNDLE" > "$tmp/bundle"
-  unset BUNDLE
- else
-  echo '::warning::Testing with an ephemeral certificate. No Release APK will be exported.'
-  node signing/test-generator.cjs "$tmp/bundle"
- fi
+ mode=release
+ printf %s "$BUNDLE" > "$tmp/bundle"
+ unset BUNDLE
  jq -er .key "$tmp/bundle" | base64 -d > "$tmp/key.der"
  jq -er .cert "$tmp/bundle" | base64 -d > "$tmp/cert.der"
  CERT=$(jq -er .sha256 "$tmp/bundle")
