@@ -8,11 +8,15 @@ private val botHeadings=setOf("chatgpt said","chatgpt ответил","chatgpt �
 private val feedback=setOf("good response","bad response","хороший ответ","плохой ответ",
  "like response","dislike response","понравился ответ","не понравился ответ",
  "good answer","bad answer","thumbs up","thumbs down","нравится","не нравится",
- "ответ понравился","ответ не понравился","хороший ответ chatgpt","плохой ответ chatgpt")
+ "ответ понравился","ответ не понравился","хороший ответ chatgpt","плохой ответ chatgpt","good response button","bad response button","like","dislike","оценить положительно","оценить отрицательно","хороший ответ, кнопка","плохой ответ, кнопка")
 private fun normalized(value:String)=value.replace(Regex("[\\s\\u00a0\\u200b]+")," ").trim()
 private fun WebPart.role()=if(heading)normalized(text).trimEnd(':',' ').lowercase(java.util.Locale.ROOT) else ""
 private val copyLabels=setOf("copy","copy response","copy answer","копировать","копировать ответ","скопировать ответ","скопировать")
 private val readLabels=setOf("read aloud","прочитать вслух","читать вслух","озвучить","чтение вслух","прочесть вслух")
+
+private fun actionLabel(value:String)=normalized(value).lowercase(java.util.Locale.ROOT)
+ .removeSuffix(", button").removeSuffix(", кнопка").trimEnd('.', ':', ' ')
+fun isReplyAction(value:String)=actionLabel(value) in feedback || actionLabel(value) in copyLabels || actionLabel(value) in readLabels
 
 fun webReply(parts:List<WebPart>,command:String):String? = parseWebReply(parts,command).answer
 
@@ -27,11 +31,11 @@ fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
  val prompt=turn.take(bot).filterNot{it.button}.joinToString("\n"){it.text}
  if(normalized(prompt)!=normalized(command))return ReplyInspection(null,"команда не совпадает")
  val body=turn.drop(bot+1)
- val direct=body.indexOfFirst{it.button && normalized(it.text).lowercase() in feedback}
+ val direct=body.indexOfFirst{it.button && actionLabel(it.text) in feedback}
  // A code block may expose its own Copy button. Prefer the last copy
  // preceding a response-level read-aloud action, never an isolated copy.
- val read=body.indexOfLast{it.button && normalized(it.text).lowercase() in readLabels}
- val copy=if(read>0)body.take(read).indexOfLast{it.button && normalized(it.text).lowercase() in copyLabels} else -1
+ val read=body.indexOfLast{it.button && actionLabel(it.text) in readLabels}
+ val copy=if(read>0)body.take(read).indexOfLast{it.button && actionLabel(it.text) in copyLabels} else -1
  val end=if(direct>=0)direct else copy
  if(end<1)return ReplyInspection(null,"не найдены действия завершённого ответа")
  val answer=body.take(end).filterNot{it.button}.joinToString("\n"){it.text}.takeIf{it.isNotBlank()}
