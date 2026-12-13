@@ -43,11 +43,25 @@ class BrowserSubmissionTest {
   }
  }
 
+ // A cold WebView may expose only the two container nodes. Recreate the
+ // local test document once before interaction, never replay a click.
+ private fun scrollFixture(scenario:ActivityScenario<MainActivity>,install:(MainActivity)->Unit,
+  name:String,match:(Node)->Boolean):Node {
+  scenario.onActivity{install(it)}
+  val deadline=SystemClock.elapsedRealtime()+8000
+  var restored=false
+  return awaitNode(name,{
+   if(!restored && SystemClock.elapsedRealtime()>=deadline){
+    restored=true
+    scenario.onActivity{install(it)}
+   }
+  },match)
+ }
  @Test fun scrollToLatest(){
   val instrumentation=InstrumentationRegistry.getInstrumentation()
   instrumentation.runOnMainSync{WebView(instrumentation.targetContext.applicationContext).destroy()}
   ActivityScenario.launch(MainActivity::class.java).use{scenario->
-   scenario.onActivity{activity->
+   fun install(activity:MainActivity){
     val page=WebView(activity)
     activity.setContentView(page)
     page.settings.blockNetworkLoads=true
@@ -59,7 +73,7 @@ class BrowserSubmissionTest {
      <div style="height:500vh"></div><button>Latest reply</button>
     ""","text/html","UTF-8",null)
    }
-   val arrow=awaitNode("scroll arrow"){n->n.isVisibleToUser && n.isClickable &&
+   val arrow=scrollFixture(scenario,::install,"scroll arrow"){n->n.isVisibleToUser && n.isClickable &&
     ScrollControl.matches(listOfNotNull(n.contentDescription?.toString(),n.text?.toString()),null)}
    check(arrow.performAction(Node.ACTION_CLICK))
    awaitNode("visible reply after scroll"){it.isVisibleToUser && it.isClickable && it.label().contains("latest reply",true)}
@@ -69,7 +83,7 @@ class BrowserSubmissionTest {
   val instrumentation=InstrumentationRegistry.getInstrumentation()
   instrumentation.runOnMainSync{WebView(instrumentation.targetContext.applicationContext).destroy()}
   ActivityScenario.launch(MainActivity::class.java).use{scenario->
-   scenario.onActivity{activity->
+   fun install(activity:MainActivity){
     val page=WebView(activity)
     activity.setContentView(page)
     page.settings.blockNetworkLoads=true
@@ -80,7 +94,7 @@ class BrowserSubmissionTest {
      <div style="height:130vh"></div><button>Reached footer</button>
     ""","text/html","UTF-8",null)
    }
-   val arrow=awaitNode("stationary arrow"){it.isVisibleToUser && it.isClickable && it.label()=="scroll to bottom"}
+   val arrow=scrollFixture(scenario,::install,"stationary arrow"){it.isVisibleToUser && it.isClickable && it.label()=="scroll to bottom"}
    check(arrow.performAction(Node.ACTION_CLICK))
    awaitNode("ineffective click"){it.isVisibleToUser && it.isClickable && it.label()=="still here"}
    val area=awaitNode("web scroll area"){it.isVisibleToUser && it.isScrollable &&
