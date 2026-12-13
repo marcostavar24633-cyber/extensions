@@ -123,9 +123,9 @@ private fun matchesPrompt(parts:List<String>,expected:String):Boolean {
   parts[1].length<expected.length
 }
 
-fun parseWebReply(parts:List<WebPart>,command:String,freshAndClear:Boolean=false,observedGeneration:Boolean=false):ReplyInspection {
+fun parseWebReply(parts:List<WebPart>,command:String,freshAndClear:Boolean=false,observedGeneration:Boolean=false,baselineOnly:Boolean=false):ReplyInspection {
  val compact=compactRoles(parts)
- if(command.isBlank())return ReplyInspection(null,"нет отправленной команды")
+ if(!baselineOnly && command.isBlank())return ReplyInspection(null,"нет отправленной команды")
  val lastUser=compact.indexOfLast{it.role() in userHeadings}
  if(lastUser<0)return ReplyInspection(null,"не найден заголовок пользователя")
  val turn=compact.drop(lastUser+1)
@@ -151,7 +151,7 @@ fun parseWebReply(parts:List<WebPart>,command:String,freshAndClear:Boolean=false
  val clockSuffix=!matched && promptParts.size>=2 && stamp!=null &&
   !stamp.heading && !stamp.actionable && messageClock.matches(promptParts.last()) &&
   matchesPrompt(promptParts.dropLast(1),expected)
- if(!matched && !clockSuffix){
+ if(!baselineOnly && !matched && !clockSuffix){
   val other=promptParts.firstOrNull{!it.equals(expected,true)}
   // Only report structural categories. Never log the prompt or extra text.
   val index=promptParts.indexOfFirst{it!=expected}
@@ -186,7 +186,7 @@ fun parseWebReply(parts:List<WebPart>,command:String,freshAndClear:Boolean=false
   actionLabel(body[i-1].text) in copyLabels &&
   body.drop(i+1).none{it.role() in botHeadings || it.role() in userHeadings}}?.minus(1) ?: -1
  val standard=if(direct>=0)direct else if(copy>=0)copy else shared
- val check=if(standard<0 && freshAndClear)compactEnd(body,observedGeneration) else CompactCheck(standard)
+ val check=if(standard<0 && freshAndClear && !baselineOnly)compactEnd(body,observedGeneration) else CompactCheck(standard)
  val end=check.end
  if(end<1)return ReplyInspection(null,"не найдены действия завершённого ответа"+if(check.issue.isEmpty())"" else " · "+check.issue)
  val answer=body.take(end).filterNot{it.button}.joinToString("\n"){it.text}.takeIf{it.isNotBlank()}
