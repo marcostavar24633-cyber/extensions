@@ -85,7 +85,7 @@ class AutomationAccessibility : AccessibilityService() {
   var field:Composer?=null
   var disabled=false
   var visited=0
-  while(queue.isNotEmpty() && visited++<1500){
+  while(queue.isNotEmpty() && visited++<5000){
    val node=queue.removeFirst()
    if(node.isVisibleToUser){
     val label=node.label()
@@ -168,7 +168,7 @@ class AutomationAccessibility : AccessibilityService() {
   if(buttons.size==1){
    val button=buttons.single()
    if(targetRoot()?.key()!=root.key() || !button.refresh() || !button.isEnabled)return false
-   if(button.performAction(Node.ACTION_CLICK)){scrollDiagnostic+=" · нажатие принято";return true}
+   if(button.performAction(Node.ACTION_CLICK)){scrollDiagnostic+=" · нажатие принято";refreshAfterAction=true;return true}
    scrollDiagnostic+=" · нажатие отклонено"
    if(tapScrollArrow(button,root)){scrollDiagnostic+=" · касание стрелки";return true}
   }
@@ -187,7 +187,7 @@ class AutomationAccessibility : AccessibilityService() {
   val x=bounds.centerX();val y=bounds.centerY()
   val density=resources.displayMetrics.density
   if(bounds.width()>96*density || bounds.height()>96*density)return false
-  if(windows.any{w->w.id!=root.windowId && android.graphics.Rect().also{w.getBoundsInScreen(it)}.contains(x,y)})return false
+  if(windows.any{w->w.id!=root.windowId && w.layer>(windows.firstOrNull{it.id==root.windowId}?.layer ?: Int.MIN_VALUE) && android.graphics.Rect().also{w.getBoundsInScreen(it)}.contains(x,y)})return false
   val path=android.graphics.Path().apply{moveTo(x.toFloat(),y.toFloat())}
   val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,65)).build()
   return dispatchGesture(gesture,object:GestureResultCallback(){
@@ -448,7 +448,7 @@ class AutomationAccessibility : AccessibilityService() {
   val web=root.packageName?.toString()=="com.android.chrome"
   val parts=mutableListOf<WebPart>()
   val answers=mutableListOf<String>();var count=0
-  while(q.isNotEmpty()&&count++<1500){
+  while(q.isNotEmpty()&&count++<5000){
    val n=q.removeFirst()
    val id=n.viewIdResourceName?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
    if(n.isEditable || n.isPassword)continue
