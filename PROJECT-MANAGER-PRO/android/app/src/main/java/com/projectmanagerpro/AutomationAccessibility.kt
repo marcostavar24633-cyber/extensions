@@ -138,31 +138,36 @@ class AutomationAccessibility : AccessibilityService() {
  }
  private var lastFollowScroll=-3000L
  private var scrollDiagnostic="Прокрутка ещё не проверена"
- private var lastSemanticArrow:android.graphics.Rect?=null
- private fun followResponse(allowScroll:Boolean):Boolean {
+ private val scrollPlan=ScrollPlan()
+ private fun Node.scrollArrow():Node? {
+  if(!isVisibleToUser || isEditable || isPassword)return null
+  val names=listOfNotNull(contentDescription?.toString(),text?.toString())
+  if(!ScrollControl.matches(names,viewIdResourceName?.substringAfterLast('/')))return null
+  var node=this
+  repeat(5){
+   if(node.windowId!=windowId || !node.isEnabled || !node.isVisibleToUser || node.isEditable || node.isPassword)return null
+   if(node.isClickable){
+    if(node!=this && node.className?.toString() !in setOf("android.widget.Button","android.widget.ImageButton"))return null
+    return node.takeUnless{it.sendControl()}
+   }
+   node=node.parent ?: return null
+  }
+  return null
+ }
+ private fun followResponse():Boolean {
   val now=android.os.SystemClock.elapsedRealtime()
   if(now-lastFollowScroll<2500)return false
   val root=targetRoot() ?: return false
   if(root.packageName?.toString()!="com.android.chrome")return false
   val tree=nodes(root)
   if(tree.isEmpty()){scrollDiagnostic="Прокрутка: дерево недоступно";lastFollowScroll=now;return false}
-  val editors=mutableListOf<android.graphics.Rect>()
-  val buttons=mutableListOf<Node>()
+  val buttons=linkedMapOf<Node,Node>()
   val scrolls=mutableListOf<Node>()
   val webScrolls=mutableListOf<Node>()
   for(n in tree){
-   if(n.isEditable || n.isPassword){
-    if(n.isEditable && !n.isPassword && n.isVisibleToUser && n.composerHint())editors.add(android.graphics.Rect().also{n.getBoundsInScreen(it)})
-    continue
-   }
+   if(n.isEditable || n.isPassword)continue
    if(n.isVisibleToUser){
-    val names=listOf(n.contentDescription,n.text).mapNotNull{it?.toString()?.trim()?.lowercase(java.util.Locale.ROOT)?.trimEnd('.', '…')}
-    val id=n.viewIdResourceName?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT)
-    if(ScrollControl.matches(names,id)){
-     var control:Node?=n
-     repeat(4){if(control?.isClickable==false)control=control?.parent}
-     control?.takeIf{it.isClickable && it.isEnabled && it.isVisibleToUser && it.windowId==root.windowId}?.let{if(it !in buttons)buttons.add(it)}
-    }
+    n.scrollArrow()?.let{buttons[it]=n}
     if(n.isScrollable && n.actionList.any{it.id==Node.ACTION_SCROLL_FORWARD || it.id==Node.AccessibilityAction.ACTION_SCROLL_DOWN.id}){
      scrolls.add(n)
      if(n.className?.toString()=="android.webkit.WebView")webScrolls.add(n)
@@ -172,117 +177,33 @@ class AutomationAccessibility : AccessibilityService() {
   }
   lastFollowScroll=now
   scrollDiagnostic="Прокрутка: стрелок ${buttons.size}, областей ${scrolls.size}, WebView ${webScrolls.size}"
-  if(buttons.size==1){
-   val button=buttons.single()
-   if(targetRoot()?.key()!=root.key() || !button.refresh() || !button.isEnabled)return false
-   val rect=android.graphics.Rect();button.getBoundsInScreen(rect)
-   if(lastSemanticArrow==rect){
-    // A fixed position arrow does not move with the conversation.
-    scrollDiagnostic+=" · стрелка осталась, прокручиваем область"
-   }else{
-    if(button.performAction(Node.ACTION_CLICK)){
-     lastSemanticArrow=rect;scrollDiagnostic+=" · нажатие принято";refreshAfterAction=true;return true
-    }
-    scrollDiagnostic+=" · нажатие отклонено"
-    if(tapScrollArrow(button,root)){lastSemanticArrow=rect;scrollDiagnostic+=" · касание стрелки";return true}
-   }
-  }
-  if(buttons.isEmpty()){
-   lastSemanticArrow=null
-   if(allowScroll && editors.size==1 && android.os.Build.VERSION.SDK_INT>=30 && OverlayService.automationRunning){
-    if(visionPending)return true
-    if(now>=visionFallbackUntil && captureArrow(root,editors.single()))return true
-   }
-  }
-  if(!allowScroll || buttons.size>1)return false
-  val scroller=webScrolls.singleOrNull() ?: scrolls.singleOrNull() ?: run{
-   scrollDiagnostic+=" · нет однозначной области"
+  val scroller=webScrolls.singleOrNull() ?: scrolls.singleOrNull()
+  val action=scrollPlan.next(buttons.size,scroller!=null)
+  if(action==ScrollPlan.Action.NONE){
+   scrollDiagnostic+=" · нет однозначной цели"
    return false
   }
-  if(targetRoot()?.key()!=root.key() || !scroller.refresh())return false
+  if(action==ScrollPlan.Action.ARROW){
+   val (button,label)=buttons.entries.single()
+   if(!label.refresh() || !button.refresh() || label.scrollArrow()!=button ||
+      button.windowId!=root.windowId || targetRoot()?.key()!=root.key())return false
+   if(button.performAction(Node.ACTION_CLICK)){
+    scrollDiagnostic+=" · нажатие принято"
+    refreshAfterAction=true
+    return true
+   }
+   scrollDiagnostic+=" · нажатие отклонено"
+  }
+  if(scroller==null || !scroller.refresh() || targetRoot()?.key()!=root.key())return false
   val moved=scroller.scrollConversation(root.windowId)
   if(moved)refreshAfterAction=true
   scrollDiagnostic+=if(moved)" · прокрутка принята" else " · прокрутка отклонена"
   return moved
  }
- private var visionPending=false
- private var visionFallbackUntil=0L
- private var visionEpoch=0L
- private var visionTime=0L
- private var visionCandidate:android.graphics.Point?=null
- private var visionTarget:Target?=null
- @android.annotation.TargetApi(30)
- private fun captureArrow(root:Node,editor:android.graphics.Rect):Boolean {
-  if(visionPending || editor.isEmpty || pendingWindow!=null || staged!=null)return false
-  // Local screenshot analysis only; never persist or transmit the bitmap.
-  val target=root.key()
-  val epoch=visionEpoch
-  val captureStarted=android.os.SystemClock.elapsedRealtime()
-  val density=resources.displayMetrics.density
-  val area=android.graphics.Rect();root.getBoundsInScreen(area)
-  val cx=area.centerX()
-  val crop=android.graphics.Rect(cx-(40*density).toInt(),editor.top-(100*density).toInt(),cx+(40*density).toInt(),editor.top)
-  if(!area.contains(crop))return false
-  visionPending=true
-  try {
-   takeScreenshot(android.view.Display.DEFAULT_DISPLAY,mainExecutor,object:TakeScreenshotCallback {
-    override fun onFailure(errorCode:Int){visionPending=false;if(epoch!=visionEpoch)return;visionCandidate=null;visionTarget=null;visionFallbackUntil=android.os.SystemClock.elapsedRealtime()+5000;scrollDiagnostic="Снимок недоступен: "+errorCode}
-    override fun onSuccess(result:ScreenshotResult){
-     try {
-      val hardware=android.graphics.Bitmap.wrapHardwareBuffer(result.hardwareBuffer,result.colorSpace) ?: return
-      val bitmap=try{hardware.copy(android.graphics.Bitmap.Config.ARGB_8888,false)}finally{hardware.recycle()} ?: return
-      try {
-       if(crop.left<0 || crop.top<0 || crop.right>bitmap.width || crop.bottom>bitmap.height)return
-       val point=ScrollArrowVision.find(crop.width(),crop.height(),density){x,y->bitmap.getPixel(crop.left+x,crop.top+y)}
-       scrollDiagnostic=if(point==null)"Визуально: стрелка не подтверждена" else "Визуально: найден кандидат стрелки"
-       if(epoch!=visionEpoch || targetRoot()?.key()!=target)return
-       if(point==null){visionCandidate=null;visionTarget=null;visionFallbackUntil=android.os.SystemClock.elapsedRealtime()+5000;return}
-       val absolute=android.graphics.Point(crop.left+point.x,crop.top+point.y)
-       val previous=visionCandidate
-       val now=android.os.SystemClock.elapsedRealtime()
-       val stable=now-visionTime in 0..6000 && visionTarget==target && previous!=null && kotlin.math.abs(previous.x-absolute.x)<=density*2 && kotlin.math.abs(previous.y-absolute.y)<=density*2
-       visionCandidate=absolute;visionTarget=target;visionTime=now
-       if(stable && OverlayService.automationRunning && pendingWindow==null && staged==null){
-        if(android.os.SystemClock.elapsedRealtime()-captureStarted>1500)return
-        val current=targetRoot() ?: return
-        val ws=windows
-        val layer=ws.firstOrNull{it.id==current.windowId}?.layer ?: return
-        if(ws.any{it.id!=current.windowId && it.layer>layer && android.graphics.Rect().also{r->it.getBoundsInScreen(r)}.contains(absolute.x,absolute.y)})return
-        val path=android.graphics.Path().apply{moveTo(absolute.x.toFloat(),absolute.y.toFloat())}
-        val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,65)).build()
-        visionCandidate=null;visionTarget=null
-        if(dispatchGesture(gesture,object:GestureResultCallback(){
-         override fun onCompleted(gestureDescription:GestureDescription){refreshAfterAction=true}
-         override fun onCancelled(gestureDescription:GestureDescription){scrollDiagnostic="Визуальное касание отменено"}
-        },null))scrollDiagnostic="Визуально: касание стрелки запрошено"
-       }
-      }finally{bitmap.recycle()}
-     }catch(e:Exception){if(epoch==visionEpoch){visionCandidate=null;visionTarget=null;visionFallbackUntil=android.os.SystemClock.elapsedRealtime()+5000;scrollDiagnostic="Ошибка анализа снимка"}}finally{result.hardwareBuffer.close();visionPending=false}
-    }
-   })
-  }catch(e:Exception){visionPending=false;return false}
-  return true
- }
- private fun tapScrollArrow(button:Node,root:Node):Boolean {
-  if(targetRoot()?.key()!=root.key() || !button.refresh() || !button.isVisibleToUser || !button.isEnabled)return false
-  val bounds=android.graphics.Rect();button.getBoundsInScreen(bounds)
-  val area=android.graphics.Rect();root.getBoundsInScreen(area)
-  if(bounds.isEmpty || !area.contains(bounds))return false
-  val x=bounds.centerX();val y=bounds.centerY()
-  val density=resources.displayMetrics.density
-  if(bounds.width()>96*density || bounds.height()>96*density)return false
-  if(windows.any{w->w.id!=root.windowId && w.layer>(windows.firstOrNull{it.id==root.windowId}?.layer ?: Int.MIN_VALUE) && android.graphics.Rect().also{w.getBoundsInScreen(it)}.contains(x,y)})return false
-  val path=android.graphics.Path().apply{moveTo(x.toFloat(),y.toFloat())}
-  val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,65)).build()
-  return dispatchGesture(gesture,object:GestureResultCallback(){
-   override fun onCompleted(gestureDescription:GestureDescription){refreshAfterAction=true}
-   override fun onCancelled(gestureDescription:GestureDescription){scrollDiagnostic="Касание стрелки отменено Android"}
-  },null)
- }
  fun completedResponse(strict:Boolean):String? {
   val state=inspectChat()
   val candidate=if(state.ready)answer() else null
-  val following=candidate==null && (state.ready || state.generating) && followResponse(true)
+  val following=candidate==null && (state.ready || state.generating) && followResponse()
   progress=when {
    following->"Прокручиваем к последнему ответу"
    state.generating->"Ответ генерируется"
@@ -319,7 +240,7 @@ class AutomationAccessibility : AccessibilityService() {
   progress=reason
   return SessionEngine.Result.UNCERTAIN
  }
- fun resetPending(){visionFallbackUntil=0L;visionEpoch++;visionCandidate=null;visionTarget=null;lastSemanticArrow=null;gestureToken++;cancelled=false;preparedBounds=null;route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
+ fun resetPending(){scrollPlan.reset();gestureToken++;cancelled=false;preparedBounds=null;route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
  internal fun attempt(command:String,manualSend:Boolean=false,shortcut:Boolean=false,panel:TapBounds?=null):SessionEngine.Result {
   progress=null
   pendingWindow?.let { window ->
