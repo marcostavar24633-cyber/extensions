@@ -170,6 +170,7 @@ class AutomationAccessibility : AccessibilityService() {
    if(targetRoot()?.key()!=root.key() || !button.refresh() || !button.isEnabled)return false
    if(button.performAction(Node.ACTION_CLICK)){scrollDiagnostic+=" · нажатие принято";return true}
    scrollDiagnostic+=" · нажатие отклонено"
+   if(tapScrollArrow(button,root)){scrollDiagnostic+=" · касание стрелки";return true}
   }
   if(!allowScroll || buttons.size>1)return false
   val scroller=webScrolls.singleOrNull() ?: scrolls.singleOrNull() ?: return false
@@ -177,6 +178,22 @@ class AutomationAccessibility : AccessibilityService() {
   val moved=scroller.performAction(Node.AccessibilityAction.ACTION_SCROLL_DOWN.id) || scroller.performAction(Node.ACTION_SCROLL_FORWARD)
   scrollDiagnostic+=if(moved)" · прокрутка принята" else " · прокрутка отклонена"
   return moved
+ }
+ private fun tapScrollArrow(button:Node,root:Node):Boolean {
+  if(targetRoot()?.key()!=root.key() || !button.refresh() || !button.isVisibleToUser || !button.isEnabled)return false
+  val bounds=android.graphics.Rect();button.getBoundsInScreen(bounds)
+  val area=android.graphics.Rect();root.getBoundsInScreen(area)
+  if(bounds.isEmpty || !area.contains(bounds))return false
+  val x=bounds.centerX();val y=bounds.centerY()
+  val density=resources.displayMetrics.density
+  if(bounds.width()>96*density || bounds.height()>96*density)return false
+  if(windows.any{w->w.id!=root.windowId && android.graphics.Rect().also{w.getBoundsInScreen(it)}.contains(x,y)})return false
+  val path=android.graphics.Path().apply{moveTo(x.toFloat(),y.toFloat())}
+  val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,65)).build()
+  return dispatchGesture(gesture,object:GestureResultCallback(){
+   override fun onCompleted(gestureDescription:GestureDescription){refreshAfterAction=true}
+   override fun onCancelled(gestureDescription:GestureDescription){scrollDiagnostic="Касание стрелки отменено Android"}
+  },null)
  }
  fun completedResponse(strict:Boolean):String? {
   val state=inspectChat()
