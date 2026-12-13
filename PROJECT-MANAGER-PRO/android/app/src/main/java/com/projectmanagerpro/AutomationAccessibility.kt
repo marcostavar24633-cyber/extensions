@@ -122,6 +122,7 @@ class AutomationAccessibility : AccessibilityService() {
   }
  }
  private val gate=ResponseGate()
+ fun interruptObservation()=gate.interruptObservation()
  private val fastReply=FastReply()
  private var webTurns:Int?=null
  fun clearSession(){

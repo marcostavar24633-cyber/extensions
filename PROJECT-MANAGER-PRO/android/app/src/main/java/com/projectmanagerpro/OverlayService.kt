@@ -205,6 +205,7 @@ class OverlayService : Service() {
    override fun progress()=AutomationAccessibility.instance?.progress
    private var transient=false
    override fun transientFocus()=transient
+   override fun interruptObservation(){AutomationAccessibility.instance?.interruptObservation()}
    override fun problem():String? {
     transient=false
     val service=AutomationAccessibility.instance ?: return "Служба отключена"

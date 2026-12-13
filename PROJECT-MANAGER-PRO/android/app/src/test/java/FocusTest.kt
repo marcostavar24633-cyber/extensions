@@ -43,4 +43,22 @@ class FocusTest {
   engine.start();lost=true;keyboard=false;tick(0)
   check(!state.running && calls==0)
  }
+ @Test fun focusGapBreaksStabilityAndPausesCountdown(){
+  val gate=ResponseGate()
+  gate.begin("Previous",1)
+  val session=SessionEngine(object:SessionEngine.Adapter{
+   override fun transientFocus()=lost
+   override fun problem()=if(lost)"focus" else null
+   override fun interruptObservation()=gate.interruptObservation()
+   override fun completedResponse()=gate.observe("Ready",false,now,false,2)
+   override fun attempt(command:String):SessionEngine.Result{calls++;return SessionEngine.Result.CONFIRMED}
+  },{SessionEngine.Config("Continue",10,2,false)},{state=it},{now},{r,_->queue.add(r)})
+  session.start();tick(0);tick(1000)
+  lost=true;tick(2000);lost=false;tick(8000)
+  check(state.remainingSeconds==0 && calls==1)
+  tick(10000);check(state.remainingSeconds==10)
+  lost=true;tick(14000);lost=false;tick(24000)
+  check(state.remainingSeconds==6 && calls==1)
+  tick(30000);check(calls==2 && state.completed==2)
+ }
 }

@@ -11,7 +11,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  data class State(val running:Boolean=false,val completed:Int=0,val reason:String="",val remainingSeconds:Int=0)
  enum class Result { CONFIRMED, WAIT, BLOCKED, UNCERTAIN }
  sealed interface Rollover { data object None:Rollover; data object Waiting:Rollover; data class Ready(val handoff:String):Rollover; data class Blocked(val reason:String):Rollover }
- interface Adapter { fun rollover():Rollover=Rollover.None; fun intervalProblem():String?=null; fun recoverableIntervalProblem(reason:String):Boolean=false; fun transientFocus():Boolean=false; fun progress():String?=null; fun attempt(command:String):Result; fun completedResponse():String?=null; fun problem():String?=null; fun editing():Boolean=false }
+ interface Adapter { fun interruptObservation(){}; fun rollover():Rollover=Rollover.None; fun intervalProblem():String?=null; fun recoverableIntervalProblem(reason:String):Boolean=false; fun transientFocus():Boolean=false; fun progress():String?=null; fun attempt(command:String):Result; fun completedResponse():String?=null; fun problem():String?=null; fun editing():Boolean=false }
  private val quick=QuickCommands()
  private var inFlight:String?=null
  private var quickFlight=false
@@ -94,6 +94,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   val problem=adapter.problem()
   if(problem!=null){
    if(adapter.transientFocus()){
+    if(responseDue)adapter.interruptObservation()
     val time=clock()
     val since=lostSince ?: time.also{lostSince=it}
     if(time-since<60000L){
@@ -102,6 +103,10 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
     stop("Фокус не вернулся за 60 с. Проверьте привязанный чат");return
    }
    stop(problem);return
+  }
+  lostSince?.let{since->
+   // An ongoing reply outage already covers this pause.
+   if(intervalLostSince==null)lastConfirmed=lastConfirmed?.plus(clock()-since)
   }
   lostSince=null
   if(!responseDue && quickOnly && quick.size==0){stop("Быстрые команды выполнены");return}

@@ -15,6 +15,7 @@ class ResponseGate {
  private var sample:String?=null
  private var since=0L
  private var baseline:Int?=null
+ fun interruptObservation(){sample=null}
  fun begin(previous:String?,turns:Int?=null){before=previous;baseline=turns;sample=null}
  fun observe(answer:String?,busy:Boolean,now:Long,strict:Boolean,turns:Int?=null):String? {
   val newTurn=baseline?.let{turns==it+1} ?: false
