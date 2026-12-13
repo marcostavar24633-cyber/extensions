@@ -43,6 +43,8 @@ private fun compactRoles(raw:List<WebPart>):List<WebPart> {
  return out
 }
 
+private val messageClock=Regex("""(?:[01][0-9]|2[0-3]):[0-5][0-9]""")
+
 private fun matchesPrompt(parts:List<String>,expected:String):Boolean {
  if(expected.isBlank())return false
  // A parent may expose the complete prompt again as split leaf nodes.
@@ -95,7 +97,14 @@ fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
  // Chrome can expose duplicate text nodes and invisible formatting marks.
  // Accept only exact command text, never an arbitrary substring.
  val prompt=promptParts.joinToString(" ")
- if(!matchesPrompt(promptParts,expected)){
+ // Realme Chrome can append a separate HH:mm node to the user turn.
+ // Prefer the full match so an intentional time in the command is preserved.
+ val matched=matchesPrompt(promptParts,expected)
+ val stamp=promptNodes.lastOrNull()
+ val clockSuffix=!matched && promptParts.size>=2 && stamp!=null &&
+  !stamp.heading && !stamp.actionable && messageClock.matches(promptParts.last()) &&
+  matchesPrompt(promptParts.dropLast(1),expected)
+ if(!matched && !clockSuffix){
   val other=promptParts.firstOrNull{!it.equals(expected,true)}
   // Only report structural categories. Never log the prompt or extra text.
   val index=promptParts.indexOfFirst{it!=expected}
