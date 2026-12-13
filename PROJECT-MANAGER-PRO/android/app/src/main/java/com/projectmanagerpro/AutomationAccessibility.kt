@@ -533,7 +533,9 @@ class AutomationAccessibility : AccessibilityService() {
    val id=n.viewIdResourceName?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
    if(n.isEditable || n.isPassword)continue
    if(web){
-    val button=n.className?.toString()=="android.widget.Button" || (n.isClickable && listOfNotNull(n.contentDescription,n.text).any{isReplyAction(it.toString())})
+    val names=listOfNotNull(n.contentDescription?.toString(),n.text?.toString())
+    val button=n.className?.toString() in setOf("android.widget.Button","android.widget.ImageButton") ||
+     isPromptControl(names,n.canClick(),id) || (n.canClick() && names.any(::isReplyAction))
     val heading=(android.os.Build.VERSION.SDK_INT>=28 && n.isHeading) || n.className?.toString()=="android.widget.Heading"
     val content=if(button || heading)n.contentDescription?.takeIf{it.isNotBlank()} ?: n.text else n.text
     if(content!=null && content.isNotBlank() && (heading || button || n.childCount==0))

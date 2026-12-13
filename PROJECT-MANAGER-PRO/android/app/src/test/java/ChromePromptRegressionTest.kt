@@ -35,4 +35,22 @@ class ChromePromptRegressionTest {
   assertNull(gate.observe("Готово",false,2900,false,2))
   assertEquals("Готово",gate.observe("Готово",false,3000,false,2))
  }
+ @Test fun realmeTwoEqualLengthNodes(){
+  val command="Продолжай разработку"
+  val label="Копировать сообщение"
+  assertEquals(20,command.length)
+  assertEquals(command.length,label.length)
+  fun inspect(value:String,actionable:Boolean):ReplyInspection {
+   val parts=listOf(WebPart("Вы сказали",true),WebPart(command),
+    WebPart(value,button=isPromptControl(listOf(value),actionable,null)),
+    WebPart("ChatGPT сказал",true),WebPart("Готово"),WebPart("Нравится",button=true))
+   return parseWebReply(parts,command)
+  }
+  assertEquals("Готово",inspect(label,true).answer)
+  assertNull(inspect(label,false).answer)
+  val ambiguous=inspect("x".repeat(20),true)
+  assertNull(ambiguous.answer)
+  assertTrue(ambiguous.reason.contains("41/20"))
+  assertFalse(ambiguous.reason.contains("xxx"))
+ }
 }

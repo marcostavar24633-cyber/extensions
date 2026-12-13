@@ -16,6 +16,12 @@ private val readLabels=setOf("read aloud","прочитать вслух","чи�
 
 private fun actionLabel(value:String)=normalized(value).lowercase(java.util.Locale.ROOT)
  .removeSuffix(", button").removeSuffix(", кнопка").trimEnd('.', ':', ' ')
+private val promptActions=setOf("копировать сообщение","скопировать сообщение","изменить сообщение",
+ "редактировать сообщение","редактировать запрос","изменить запрос","copy message","edit message","edit prompt","copy prompt")
+fun isPromptControl(names:List<String>,actionable:Boolean,id:String?):Boolean {
+ if(id in setOf("copy-turn-action-button","edit-turn-action-button"))return true
+ return actionable && names.any{actionLabel(it) in promptActions}
+}
 fun isReplyAction(value:String)=actionLabel(value) in feedback || actionLabel(value) in copyLabels || actionLabel(value) in readLabels
 
 fun webReply(parts:List<WebPart>,command:String):String? = parseWebReply(parts,command).answer
@@ -73,7 +79,16 @@ fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
  // Chrome can expose duplicate text nodes and invisible formatting marks.
  // Accept only exact command text, never an arbitrary substring.
  val prompt=promptParts.joinToString(" ")
- if(!matchesPrompt(promptParts,expected))return ReplyInspection(null,"команда не совпадает · частей: "+promptParts.size+" · длина: "+prompt.length+"/"+expected.length+" · точных: "+promptParts.count{it==expected}+" · размеры: "+promptParts.joinToString(","){it.length.toString()})
+ if(!matchesPrompt(promptParts,expected)){
+  val other=promptParts.firstOrNull{!it.equals(expected,true)}
+  val shape=when{
+   other==null -> "нет отличающейся части"
+   other.length!=expected.length -> "другая длина"
+   else -> "различий по позициям "+other.indices.count{other[it]!=expected[it]}
+  }
+  return ReplyInspection(null,"команда не совпадает · частей: "+promptParts.size+" · длина: "+prompt.length+"/"+expected.length+
+   " · точных: "+promptParts.count{it==expected}+" · "+shape)
+ }
  val body=turn.drop(bot+1)
  val direct=body.indexOfFirst{it.button && actionLabel(it.text) in feedback}
  // A code block may expose its own Copy button. Prefer the last copy
