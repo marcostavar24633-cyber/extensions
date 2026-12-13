@@ -31,6 +31,13 @@ class WebReplyTest {
   check(!fast.observe(1,"changed",true))
   check(!fast.observe(1,"changed",true))
  }
+ @Test fun localizedActions(){
+  val body=turn.dropLast(2)
+  check(webReply(body+WebPart("Нравится",button=true),command)=="Сборка\nготова")
+  check(webReply(body+listOf(WebPart("Копировать ответ",button=true),WebPart("Читать вслух",button=true)),command)=="Сборка\nготова")
+  check(webReply(body+WebPart("Копировать ответ",button=true),command)==null)
+  check(webReply(turn,"Продолжай  разработку")=="Сборка\nготова")
+ }
  @Test fun english(){
   val parts=listOf(WebPart("You said:",true),WebPart("go"),WebPart("ChatGPT said:",true),
    WebPart("Done"),WebPart("Bad response",button=true))
