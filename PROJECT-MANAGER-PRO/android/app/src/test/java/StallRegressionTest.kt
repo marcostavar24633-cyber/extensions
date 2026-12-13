@@ -138,4 +138,21 @@ class StallRegressionTest {
   assertEquals(listOf("Продолжай","Продолжай"),sent.takeLast(2))
   assertEquals(0,state.stalls)
  }
+ @Test fun virtualizedChromeReplyRequiresDistinctStableAnswer(){
+  val gate=ResponseGate()
+  gate.begin("Предыдущий ответ",4)
+  assertFalse(gate.eligible("Новый ответ",4))
+  assertFalse(gate.eligible("Предыдущий ответ",4,true))
+  assertFalse(gate.eligible("Новый ответ",3,true))
+  assertNull(gate.observe("Новый ответ",false,0,false,4,true))
+  assertNull(gate.observe("Новый ответ",false,4999,false,4,true))
+  assertEquals("Новый ответ",gate.observe("Новый ответ",false,5000,false,4,true))
+  gate.begin(null,4)
+  assertFalse(gate.eligible("Новый ответ",4,true))
+  gate.begin("Предыдущий ответ",4)
+  assertTrue(gate.eligible("Предыдущий ответ",5))
+  assertNull(gate.observe("Новый ответ",false,0,false,4,true))
+  assertNull(gate.observe("Новый ответ",true,5000,false,4,true))
+  assertNull(gate.observe("Новый ответ",false,6000,false,4,true))
+ }
 }
