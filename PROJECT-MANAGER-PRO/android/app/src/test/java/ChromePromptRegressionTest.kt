@@ -111,4 +111,16 @@ class ChromePromptRegressionTest {
   assertNull(webReply(prefix+controls+WebPart("Посторонний текст")+end,command))
   assertNull(webReply(prefix+controls+WebPart("Обработка заняла 20 с")+end,"Статус"))
  }
+ @Test fun processingDurationCannotReplaceCommandOrCompletion(){
+  val command="Продолжай разработку"
+  val timing=WebPart("Обработка заняла несколько секунд")
+  val user=WebPart("Вы сказали",true)
+  val control=WebPart("Копировать сообщение",button=true)
+  val end=listOf(WebPart("ChatGPT сказал",true),WebPart("Готово"),WebPart("Хороший ответ",button=true))
+  assertNull(webReply(listOf(user,control,timing)+end,command))
+  assertNull(webReply(listOf(user,WebPart(command),timing)+end,command))
+  assertNull(webReply(listOf(user,WebPart(command),control,timing,WebPart("Статус"))+end,command))
+  assertNull(webReply(listOf(user,WebPart(command),control,timing.copy(actionable=true))+end,command))
+  assertNull(webReply(listOf(user,WebPart(command),control,timing.copy(heading=true))+end,command))
+ }
 }
