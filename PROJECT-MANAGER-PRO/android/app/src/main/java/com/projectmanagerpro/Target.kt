@@ -20,17 +20,17 @@ class ResponseGate {
  fun begin(previous:String?,turns:Int?=null){before=previous;baseline=turns;sample=null}
  fun turnDiagnostic(turns:Int?)=(baseline?.toString() ?: "—")+" → "+(turns ?: "—")
  fun newUserTurn(turns:Int?)=baseline?.let{turns==it+1} ?: false
- fun eligible(answer:String?,turns:Int?):Boolean {
+ fun eligible(answer:String?,turns:Int?,virtualized:Boolean=false):Boolean {
   if(answer.isNullOrBlank())return false
   // A known Chrome baseline must advance exactly one turn. Native replies
   // without a turn counter still need distinct text.
   val previous=baseline ?: return answer!=before
-  return turns==previous+1
+  return turns==previous+1 || (virtualized && turns==previous && !before.isNullOrBlank() && answer!=before)
  }
- fun observe(answer:String?,busy:Boolean,now:Long,strict:Boolean,turns:Int?=null):String? {
-  if(busy || !eligible(answer,turns)){sample=null;return null}
+ fun observe(answer:String?,busy:Boolean,now:Long,strict:Boolean,turns:Int?=null,virtualized:Boolean=false):String? {
+  if(busy || !eligible(answer,turns,virtualized)){sample=null;return null}
   if(sample!=answer || sampleTurns!=turns){sample=answer;sampleTurns=turns;since=now;return null}
-  return answer.takeIf{now-since >= if(strict)5000L else 2000L}
+  return answer.takeIf{now-since >= if(strict || virtualized && !newUserTurn(turns))5000L else 2000L}
  }
 }
 
