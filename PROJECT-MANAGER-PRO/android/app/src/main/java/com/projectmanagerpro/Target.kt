@@ -33,3 +33,19 @@ class ResponseGate {
   return answer.takeIf{now-since >= if(strict)5000L else 2000L}
  }
 }
+
+/** Invalidate cached accessibility data only while a confirmed send lacks a reply.
+ * Never infer completion from a cache refresh or a scroll result. */
+internal class ReplyRefresh {
+ private var since:Long?=null
+ private var attempt=0
+ fun reset(){since=null;attempt=0}
+ fun due(now:Long,waiting:Boolean):Boolean {
+  if(!waiting){reset();return false}
+  val start=since ?: now.also{since=it}
+  val delay=when(attempt){0->2000L;1->5000L;else->15000L}
+  if(now-start<delay)return false
+  since=now;attempt++
+  return true
+ }
+}

@@ -201,3 +201,24 @@ class FastReply {
   return repeated
  }
 }
+
+// Report only known control categories, never user-defined labels or chat data.
+internal fun toolbarSummary(parts:List<WebPart>):String {
+ val start=parts.indexOfLast{it.role() in botHeadings || it.role() in userHeadings}
+ if(start<0 || parts[start].role() !in botHeadings)return "Нет последнего ответа"
+ val actions=parts.drop(start+1).filter{it.button}.takeLast(12).map{
+  val label=actionLabel(it.text)
+  when{
+   label in copyLabels->if(it.actionable)"копия" else "копия без клика"
+   label in shareLabels->"поделиться"
+   label in readLabels->"озвучить"
+   label in feedback->"оценка"
+   label in addFiles->"файлы"
+   label in dictateLabels->"диктовка"
+   label in voiceLabels->"голос"
+   sendName(label)->"отправка"
+   else->"?"
+  }
+ }
+ return "Панель: "+actions.joinToString(" › ").ifEmpty{"нет кнопок"}
+}

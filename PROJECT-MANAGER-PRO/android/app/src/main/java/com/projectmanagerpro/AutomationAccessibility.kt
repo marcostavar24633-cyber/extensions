@@ -122,6 +122,7 @@ class AutomationAccessibility : AccessibilityService() {
   }
  }
  private val gate=ResponseGate()
+ private val replyRefresh=ReplyRefresh()
  fun interruptObservation()=gate.interruptObservation()
  private val fastReply=FastReply()
  private var observedGeneration=false
@@ -208,8 +209,14 @@ class AutomationAccessibility : AccessibilityService() {
   if(state.generating){observedGeneration=true;recordReplySnapshot("Этап: генерация ответа")}
   val candidate=if(state.ready)answer(state.inputClear) else null
   val eligible=gate.eligible(candidate,webTurns)
-  val following=!eligible && (state.ready || state.generating) && followResponse()
+  val refresh=android.os.Build.VERSION.SDK_INT>=33 && replyRefresh.due(
+   android.os.SystemClock.elapsedRealtime(),
+   !eligible && state.ready && state.inputClear && bound?.pkg=="com.android.chrome")
+  // The next poll starts with a fresh root and revalidates the origin and editor.
+  if(refresh)refreshAfterAction=true
+  val following=!refresh && !eligible && (state.ready || state.generating) && followResponse()
   progress=when {
+   refresh->"Обновляем дерево Chrome · "+replyDiagnostic
    following->"Прокручиваем к последнему ответу"
    state.generating->"Ответ генерируется"
    candidate==null->"Ожидаем конец ответа · "+replyDiagnostic+" · "+scrollDiagnostic
@@ -247,7 +254,7 @@ class AutomationAccessibility : AccessibilityService() {
   progress=reason
   return SessionEngine.Result.UNCERTAIN
  }
- fun resetPending(){scrollPlan.reset();gestureToken++;cancelled=false;preparedBounds=null;route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
+ fun resetPending(){replyRefresh.reset();scrollPlan.reset();gestureToken++;cancelled=false;preparedBounds=null;route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
  internal fun attempt(command:String,manualSend:Boolean=false,shortcut:Boolean=false,panel:TapBounds?=null):SessionEngine.Result {
   progress=null
   pendingWindow?.let { window ->
@@ -540,6 +547,7 @@ class AutomationAccessibility : AccessibilityService() {
     " · поле "+(if(clearComposer)"пустое" else "не подтверждено")+" · генерация "+(if(observedGeneration)"была" else "не замечена")+
     " · элементов управления: "+parts.count{it.button}
    if(parsed.answer==null){
+    if(parsed.reason.startsWith("не найдены действия"))replyDiagnostic+=" · "+toolbarSummary(parts)
     val last=parts.indexOfLast{it.heading && it.text.trim().trimEnd(':').lowercase(java.util.Locale.ROOT) in setOf("you said","вы сказали","вы написали","вы")}
     if(capturePromptEvidence && fresh && last>=0 && parsed.reason.startsWith("команда не совпадает")){
      val candidates=parts.drop(last+1).takeWhile{!it.heading}.filterNot{it.button}
