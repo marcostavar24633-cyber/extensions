@@ -114,4 +114,21 @@ class QuickSessionTest {
   check(state.completed==1 && state.remainingSeconds==7)
   tick(22000);check(state.completed==2 && sent.last()=="Основная")
  }
+ @Test fun standaloneQueueIgnoresMainIntervalAndReplyAnchor(){
+  val tasks=java.util.ArrayDeque<Runnable>()
+  val sent=mutableListOf<String>()
+  var state=SessionEngine.State()
+  var intervalChecks=0
+  val engine=SessionEngine(object:SessionEngine.Adapter{
+   override fun attempt(command:String):SessionEngine.Result{sent.add(command);return SessionEngine.Result.CONFIRMED}
+   override fun completedResponse()="Готово"
+   override fun intervalProblem():String?{intervalChecks++;return "Недоступен основной ответ"}
+  },{SessionEngine.Config("",3600,0,false)},{state=it},{0L},{task,_->tasks.add(task)})
+  check(engine.enqueueQuick("Статус"))
+  check(engine.enqueueQuick("Прогресс"))
+  check(engine.enqueueQuick("Проверь"))
+  repeat(6){tasks.remove().run()}
+  check(sent==listOf("Статус","Прогресс","Проверь"))
+  check(intervalChecks==0 && state.completed==0 && !state.running && tasks.isEmpty())
+ }
 }
