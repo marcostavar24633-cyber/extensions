@@ -112,4 +112,15 @@ class InfinityTest {
   finish!!();tick()
   assertEquals(1,state.stalls)
  }
+ @Test fun searchBatchBoundaryAndReset(){
+  val search=Recovery.Search()
+  val first=search.guidance(1)
+  repeat(998){search.guidance(1)}
+  assertTrue(search.guidance(1).contains("поиск №1000. Пакет 1,"))
+  val next=search.guidance(1)
+  assertTrue(next.contains("поиск №1001. Пакет 2,"))
+  assertEquals(first.substringAfter("Пакет 1, "),next.substringAfter("Пакет 2, "))
+  search.clear()
+  assertEquals(first,search.guidance(1))
+ }
 }
