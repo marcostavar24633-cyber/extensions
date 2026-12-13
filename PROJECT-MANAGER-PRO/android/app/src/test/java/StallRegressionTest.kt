@@ -287,4 +287,12 @@ class StallRegressionTest {
   val d=(1..4).map{e.evaluate("Новых коммитов нет",3,turn=it)}
   assertTrue(d.last().command.orEmpty().contains("ПРОГРЕСС НЕВОЗМОЖЕН"))
  }
+ @Test fun repeatedAccessClaimsEscalate(){
+  val e=AntiStuckEngine()
+  val first=e.evaluate("Нет доступа к GitHub",3,turn=1)
+  val second=e.evaluate("Нет доступа к GitHub",3,turn=2)
+  assertTrue(first.command.orEmpty().contains("фактическим вызовом"))
+  assertTrue(second.command.orEmpty().contains("диагностику"))
+  assertEquals(2,e.stalls)
+ }
 }
