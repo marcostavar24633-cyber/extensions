@@ -134,4 +134,19 @@ class ChromePromptRegressionTest {
   }
   assertNull(webReply(prefix+WebPart("Поделиться",button=true)+timing+end,command))
  }
+ @Test fun realmeCompactReplyToolbar(){
+  val prefix=listOf(WebPart("Вы сказали",true),WebPart("Продолжай разработку"),
+   WebPart("ChatGPT сказал",true),WebPart("Готово"))
+  val copy=WebPart("Копировать",button=true,actionable=true)
+  val share=WebPart("Поделиться",button=true,actionable=true)
+  fun parse(parts:List<WebPart>)=webReply(parts,"Продолжай разработку")
+  assertEquals("Готово",parse(prefix+copy+share))
+  assertNull(parse(prefix+copy))
+  assertNull(parse(prefix+share))
+  assertNull(parse(prefix+copy+share.copy(actionable=false)))
+  assertNull(parse(prefix+copy+WebPart("Текст")+share))
+  assertNull(parse(prefix+share+copy))
+  assertNull(parse(prefix+copy+share+WebPart("ChatGPT сказал",true)))
+  assertEquals("Готово",parse(prefix+copy+share+WebPart("Добавить файлы и другое",button=true)))
+ }
 }
