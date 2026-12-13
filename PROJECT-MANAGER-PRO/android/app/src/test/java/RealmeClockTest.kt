@@ -56,4 +56,22 @@ class RealmeClockTest {
   repeat(3){tick()};assertEquals(2,state.stalls)
   repeat(3){tick()};assertEquals(3,sent.size);assertTrue(sent.last().contains("диагностику"))
  }
+ @Test fun activeCiExtendsIntervalButCompletionRestoresUserSetting(){
+  var now=0L
+  val tasks=java.util.ArrayDeque<Pair<Runnable,Long>>()
+  val sent=mutableListOf<String>()
+  var state=SessionEngine.State()
+  val session=SessionEngine(object:SessionEngine.Adapter{
+   override fun attempt(command:String):SessionEngine.Result{sent.add(command);return SessionEngine.Result.CONFIRMED}
+   override fun completedResponse()="Работа выполнена"
+  },{SessionEngine.Config(command,3,5,antiStuck=false)},{state=it},{now},{r,d->tasks.add(r to d)})
+  fun tick(){val(r,d)=tasks.removeFirst();now+=d;r.run()}
+  session.start();tick()
+  val ci=VerifiedProgress.Snapshot("owner/repo","main","a".repeat(40),1,null,"in_progress")
+  session.observeGitHub(ci)
+  tick();assertEquals(60,state.remainingSeconds)
+  repeat(4){tick()};assertEquals(1,sent.size)
+  session.observeGitHub(ci.copy(status="completed",conclusion="success"))
+  tick();assertEquals(2,sent.size)
+ }
 }
