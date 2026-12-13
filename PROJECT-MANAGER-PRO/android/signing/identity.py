@@ -45,7 +45,7 @@ if __name__ == "__main__":
     seed = os.environ.pop("SIGNING_SEED", "")
     if sys.argv[2] == "test":
         # Only the test branch can create an ephemeral key.
-        seed = secrets.token_hex(32)
+        seed = secrets.token_urlsafe(48)
     elif sys.argv[2] != "release" or not seed or seed in (seed + seed)[1:-1]:
         raise SystemExit("Missing signing configuration")
     key, cert = identity(seed)

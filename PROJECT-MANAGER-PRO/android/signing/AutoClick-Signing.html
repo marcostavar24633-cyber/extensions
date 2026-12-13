@@ -12,8 +12,15 @@ input{background:#243449;color:white}button,a{background:#6ce3c6;color:#102537;t
 <p>Откройте скачанный файл на личном устройстве в Chrome. Ключ создаётся локально. Если у вас уже есть ключ, восстановите копию ниже.</p>
 <label>Пароль для резервной копии · от 16 символов<input id="pass" type="password" autocomplete="new-password"></label>
 <label>Повторите пароль<input id="confirmPass" type="password" autocomplete="new-password"></label>
-<button id="create">Создать ключ и скачать копию</button>
+<button id="create">Создать ключ и зашифровать копию</button>
 <small>Сохраните файл и пароль отдельно. Проверьте копию перед переносом секрета в GitHub.</small>
+<button id="download" disabled>Скачать зашифрованную копию</button>
+<details><summary>Если скачивание не работает</summary>
+<p>Скопируйте весь зашифрованный текст в защищённую заметку. Затем вставьте сохранённую копию в нижнее поле для проверки.</p>
+<textarea id="encrypted" readonly rows="4" style="width:100%" aria-label="Зашифрованная копия"></textarea>
+<textarea id="pasted" rows="4" style="width:100%" spellcheck="false" placeholder="Вставьте сохранённую копию"></textarea>
+<button id="verify">Проверить текст копии</button>
+</details>
 <label><input id="restore" type="file" accept=".json,application/json">Выберите сохранённую копию для проверки или восстановления</label>
 <p><output id="report" aria-live="polite"></output></p>
 <p>В GitHub создайте секрет Actions с именем <code>ANDROID_SIGNING_BUNDLE</code>. Вставьте скопированное значение только в поле Secret. Не публикуйте его и не отправляйте в чат.</p>
@@ -74,16 +81,25 @@ el("create").onclick=async()=>{
   const fresh=await generate();
   const data=await backup(fresh,password);
   expected=fresh.sha256;
-  const link=document.createElement("a");
-  link.href=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:"application/json"}));
-  link.download="AutoClick-"+expected.slice(0,12)+".encrypted.json";
-  link.click();setTimeout(()=>URL.revokeObjectURL(link.href),60000);
-  el("report").value="Выберите скачанный файл для проверки. SHA-256 "+expected;
+  el("encrypted").value=JSON.stringify(data);
+  el("download").disabled=false;
+  el("report").value="Копия готова. Скачайте файл или сохраните зашифрованный текст. SHA-256 "+expected;
  }catch{el("report").value="Не удалось создать ключ. Откройте локальный файл в Chrome.";el("create").disabled=false}
  finally{el("restore").disabled=false}
 };
+el("download").onclick=()=>{
+ const link=document.createElement("a");
+ link.href=URL.createObjectURL(new Blob([el("encrypted").value],{type:"application/json"}));
+ link.download="AutoClick-"+expected.slice(0,12)+".encrypted.json";
+ document.body.append(link);link.click();link.remove();
+ setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+};
+el("verify").onclick=()=>restore(new Blob([el("pasted").value]));
 el("restore").onchange=async e=>{
  const file=e.target.files[0];if(!file)return;
+ await restore(file);e.target.value="";
+};
+async function restore(file){
  el("copy").disabled=true;bundle=null;
  try{
   if(file.size>32768)throw Error();
@@ -92,8 +108,7 @@ el("restore").onchange=async e=>{
   bundle=restored;el("create").disabled=true;el("copy").disabled=false;
   el("report").value="Копия проверена. SHA-256 "+bundle.sha256;
  }catch{el("report").value="Проверьте пароль и файл копии."}
- e.target.value="";
-};
+}
 el("copy").onclick=async()=>{
  try{await navigator.clipboard.writeText(JSON.stringify(bundle));el("report").value="Значение скопировано. Сохраните его в GitHub Secrets."}
  catch{el("report").value="Браузер запретил копирование. Разрешите буфер обмена для локального файла."}

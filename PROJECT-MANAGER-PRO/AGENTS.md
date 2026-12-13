@@ -17,4 +17,4 @@ Realme P3 Ultra / Android 15
 
 Android signing
 - Never distribute the emulator signing key or recommend Debug for routine upgrades. Keep an existing certificate and verify the last published APK before replacement.
-- Never ask for signing secrets in chat. Provision ANDROID_SIGNING_BUNDLE through Actions Secrets only. Publication requires explicit owner opt-in via AUTOCLICK_PUBLISH_RELEASE.
+- Never ask for signing secrets in chat. Provision exactly one signing method through Actions Secrets only. Keep the ANDROID_SIGNING_SEED derivation and certificate bytes stable across upgrades. Publication requires explicit owner opt-in via AUTOCLICK_PUBLISH_RELEASE.
