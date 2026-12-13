@@ -208,7 +208,8 @@ class AutomationAccessibility : AccessibilityService() {
   val state=inspectChat()
   if(state.generating){observedGeneration=true;recordReplySnapshot("Этап: генерация ответа")}
   val candidate=if(state.ready)answer(state.inputClear) else null
-  val eligible=gate.eligible(candidate,webTurns)
+  val virtualized=bound?.pkg=="com.android.chrome" && observedGeneration && state.ready && state.inputClear
+  val eligible=gate.eligible(candidate,webTurns,virtualized)
   val refresh=android.os.Build.VERSION.SDK_INT>=33 && replyRefresh.due(
    android.os.SystemClock.elapsedRealtime(),
    !eligible && state.ready && state.inputClear && bound?.pkg=="com.android.chrome")
@@ -224,7 +225,7 @@ class AutomationAccessibility : AccessibilityService() {
    compactReply->"Проверяем ответ · компактная панель · 5 с"
    else->"Проверяем стабильность ответа"
   }
-  return gate.observe(candidate,!state.ready,android.os.SystemClock.elapsedRealtime(),strict || compactReply,webTurns)?.also{acceptedAnswer=it;acceptedTurns=webTurns}
+  return gate.observe(candidate,!state.ready,android.os.SystemClock.elapsedRealtime(),strict || compactReply,webTurns,virtualized)?.also{acceptedAnswer=it;acceptedTurns=webTurns}
  }
  val preparingSend get()=staged!=null
  val awaitingDelivery get()=pendingWindow!=null
@@ -302,8 +303,9 @@ class AutomationAccessibility : AccessibilityService() {
   if(expected==null){
    recordReplySnapshot("Этап: подготовка отправки · длина команды "+command.length)
    observedGeneration=false
+   val previousAnswer=answer()
    sentCommand=command;acceptedAnswer=null;acceptedTurns=null
-   gate.begin(answer(),webTurns)
+   gate.begin(previousAnswer,webTurns)
    promptEvidence="";completionEvidence=""
    fastReply.begin(webTurns)
    recordReplySnapshot("Этап: до ввода · сообщений "+webTurns)
