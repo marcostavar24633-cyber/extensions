@@ -83,7 +83,12 @@ fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
  if(bot<1 || turn.drop(bot+1).any{it.role() in botHeadings})return ReplyInspection(null,"неоднозначный заголовок ответа")
  val promptRegion=turn.take(bot)
  val boundary=promptRegion.indexOfFirst{it.button && actionLabel(it.text) in promptActions}
- val promptNodes=promptRegion.filterNot{it.button}.filter{normalized(it.text).isNotBlank()}
+ // Only a narrowly recognized processing-time label after prompt controls is metadata.
+ val timing=Regex("""Обработка заняла [0-9]+ (?:с|сек\.?|секунд[уы]?|мин\.?)(?: [0-9]+ (?:с|сек\.?))?""",RegexOption.IGNORE_CASE)
+ val promptNodes=promptRegion.filterIndexed{i,part->
+  !part.button && normalized(part.text).isNotBlank() &&
+   !(boundary>=0 && i>boundary && !part.heading && !part.actionable && timing.matches(normalized(part.text)))
+ }
  val promptParts=promptNodes.map{normalized(it.text)}
  val expected=normalized(command)
  // Chrome can expose duplicate text nodes and invisible formatting marks.
