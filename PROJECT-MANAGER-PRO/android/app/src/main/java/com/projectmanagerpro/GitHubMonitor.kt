@@ -35,7 +35,7 @@ internal class GitHubMonitor(
      if(ticket==generation){
       val result=progress.observe(snapshot)
       report(result,snapshot)
-      if(active && !closed)handler.postDelayed(poll,when {
+      if(active && !closed && ticket==generation)handler.postDelayed(poll,when {
        result==VerifiedProgress.Result.UNAVAILABLE->120000L
        snapshot?.status in setOf("queued","in_progress","waiting","pending")->30000L
        else->60000L
