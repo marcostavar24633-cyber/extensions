@@ -193,6 +193,13 @@ class OverlayService : Service() {
     }
    }
   })
+  details.addView(Button(this).apply{
+   text="Очистить расширенную диагностику"
+   setOnClickListener{
+    AutomationAccessibility.instance?.clearDiagnosticHistory()
+    Toast.makeText(this@OverlayService,"Снимки и текст узлов очищены",Toast.LENGTH_SHORT).show()
+   }
+  })
   var sessionLimit=prefs.getInt("maxIterations",100)
   val decisions=TextView(this).apply{text="Решений пока нет"}
   val events=mutableListOf<String>()
