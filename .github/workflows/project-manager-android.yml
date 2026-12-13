@@ -14,6 +14,8 @@ permissions:
   contents: read
 jobs:
   build:
+    outputs:
+      mode: ${{ steps.release.outputs.mode }}
     runs-on: ubuntu-latest
     env:
       APK_VERSION_CODE: ${{ github.run_number }}
@@ -103,7 +105,7 @@ jobs:
             grep -F "OK (9 tests)" "$RUNNER_TEMP/browser-test.log"
             adb uninstall com.projectmanagerpro.compat.test
             adb uninstall com.projectmanagerpro.compat
-            adb install "$RUNNER_TEMP/previous-release.apk"
+            if [ -f "$RUNNER_TEMP/upgrade-source.apk" ]; then adb install "$RUNNER_TEMP/upgrade-source.apk"; else adb install "$RUNNER_TEMP/previous-release.apk"; fi
             adb install -r "PROJECT-MANAGER-PRO/android/project-manager-pro-$APK_VERSION_CODE.apk"
             adb shell dumpsys package com.projectmanagerpro.compat | grep -F "versionCode=$APK_VERSION_CODE "
       - uses: actions/upload-artifact@v4
@@ -125,3 +127,30 @@ jobs:
           path: |
             PROJECT-MANAGER-PRO/android/project-manager-pro-*.apk
             PROJECT-MANAGER-PRO/android/project-manager-pro-*.apk.sha256
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/autoclicker-safe-sessions' && needs.build.outputs.mode == 'release' && vars.AUTOCLICK_PUBLISH_RELEASE == 'true'
+    runs-on: ubuntu-latest
+    concurrency: autoclick-android-publish
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: project-manager-pro-release
+      - name: Publish verified Android update
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          apk="project-manager-pro-$GITHUB_RUN_NUMBER.apk"
+          test -f "$apk"
+          sha256sum --check "$apk.sha256"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq '.[] | select(.draft==false and .prerelease==false) | .assets[] | select(.name | test("^project-manager-pro-[0-9]+[.]apk$")) | .name' > "$RUNNER_TEMP/public-apks"
+          last=$(sort -V "$RUNNER_TEMP/public-apks" | tail -1)
+          if [[ -n "$last" ]]; then
+            code=${last#project-manager-pro-}
+            (( GITHUB_RUN_NUMBER > ${code%.apk} ))
+          fi
+          gh release create "android-$GITHUB_RUN_NUMBER" "$apk" "$apk.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest --title "AutoClick Pro Android $GITHUB_RUN_NUMBER" --notes "Android APK · $GITHUB_SHA"

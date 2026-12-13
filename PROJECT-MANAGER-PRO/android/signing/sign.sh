@@ -41,6 +41,7 @@ verify(){
 }
 if [[ "$mode" == release && -f "$RUNNER_TEMP/published.apk" ]]; then
  verify "$RUNNER_TEMP/published.apk"
+ cp "$RUNNER_TEMP/published.apk" "$RUNNER_TEMP/upgrade-source.apk"
 fi
 sign(){
  "$signer" sign "${args[@]}" --out "$2" "$1"

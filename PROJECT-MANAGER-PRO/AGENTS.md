@@ -14,3 +14,7 @@ Realme P3 Ultra / Android 15
 - For identical successive Chrome replies require a new user turn and stable completion. Never infer a successful send from a scroll action.
 - Test queued commands with a pending main reply, a user question, duplicate requests and a partially elapsed timer. Snapshot labels and payloads at enqueue time. Keep both out of diagnostics.
 - The emulator checks local WebView and settings fixtures. Report physical PWA behavior separately.
+
+Android signing
+- Never distribute the emulator signing key or recommend Debug for routine upgrades. Keep an existing certificate and verify the last published APK before replacement.
+- Never ask for signing secrets in chat. Provision ANDROID_SIGNING_BUNDLE through Actions Secrets only. Publication requires explicit owner opt-in via AUTOCLICK_PUBLISH_RELEASE.
