@@ -54,4 +54,19 @@ class SessionRecoveryRegressionTest {
   repeat(20){if(tasks.isNotEmpty())tick()}
   assertEquals(2,sent);assertEquals(2,state.completed);assertFalse(state.running)
  }
+
+ @Test fun activeCiDoesNotOverrideConfiguredInterval(){
+  var now=0L
+  val tasks=java.util.ArrayDeque<Pair<Runnable,Long>>()
+  val sends=mutableListOf<Long>()
+  val engine=SessionEngine(object:SessionEngine.Adapter{
+   override fun attempt(command:String):SessionEngine.Result{sends.add(now);return SessionEngine.Result.CONFIRMED}
+   override fun completedResponse()="Response "+sends.size
+  },{SessionEngine.Config("Continue",1,2,false)},{},{now},{r,d->tasks.add(r to d)})
+  engine.start()
+  engine.observeGitHub(VerifiedProgress.Snapshot("owner/repo","main","a".repeat(40),status="in_progress"))
+  repeat(12){if(tasks.isNotEmpty()){val(r,d)=tasks.removeFirst();now+=d;r.run()}}
+  assertEquals(2,sends.size)
+  assertTrue(sends[1]-sends[0] in 1000L..3000L)
+ }
 }
