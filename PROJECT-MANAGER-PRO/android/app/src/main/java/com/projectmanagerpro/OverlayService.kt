@@ -232,6 +232,10 @@ class OverlayService : Service() {
     copyReport("AutoClick Pro diagnostics",trace.export()+"\n\nОкно при копировании\n"+structure)
    }
   })
+  logs.addView(Button(this).apply{
+   text="Скопировать историю сеансов (до 10)"
+   setOnClickListener{copyReport("AutoClick Pro history",trace.title()+" · история\n"+trace.history().ifBlank{"Нет предыдущих сеансов"})}
+  })
   logs.addView(preview)
   logs.addView(Switch(this).apply{
    text="Записывать текст проблемных узлов (до выключения)"
@@ -253,6 +257,7 @@ class OverlayService : Service() {
    text="Очистить журнал и диагностику"
    setOnClickListener{
     trace.clear()
+    trace.clearHistory()
     AutomationAccessibility.instance?.clearDiagnosticHistory()
     diagnostic.text=""
     preview.text=""
