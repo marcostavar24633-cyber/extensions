@@ -451,6 +451,10 @@ class AutomationAccessibility : AccessibilityService() {
  }
  private var replyDiagnostic="Ответ ещё не проверен"
  private var replyStructure=""
+ private var promptEvidence=""
+ var capturePromptEvidence=false
+  set(value){field=value;if(!value)promptEvidence=""}
+ fun diagnosticEvidence()=if(capturePromptEvidence)promptEvidence else ""
  fun answer():String? {
   replyDiagnostic="Дерево ответа недоступно"
   webTurns=null
@@ -507,6 +511,10 @@ class AutomationAccessibility : AccessibilityService() {
    replyDiagnostic=parsed.reason+" · элементов управления: "+parts.count{it.button}
    if(parsed.answer==null){
     val last=parts.indexOfLast{it.heading && it.text.trim().trimEnd(':').lowercase(java.util.Locale.ROOT) in setOf("you said","вы сказали","вы написали","вы")}
+    if(capturePromptEvidence && last>=0 && parsed.reason.startsWith("команда не совпадает")){
+     val candidates=parts.drop(last+1).takeWhile{!it.heading}.filterNot{it.button}
+     promptEvidence=candidates.take(8).mapIndexed{i,part->"Узел "+(i+1)+": "+part.text.take(256)}.joinToString("\n")
+    }
     replyStructure="Версия "+runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull()+" · сообщений "+webTurns+"\n"+replyDiagnostic+"\n"+structure.drop(last.coerceAtLeast(0)).take(40).joinToString("\n")
    }
    return parsed.answer
