@@ -550,6 +550,14 @@ class OverlayService : Service() {
   var installReady=false
   val update=Button(this).apply{text="Обновить приложение"}
   pages[0].addView(update,0)
+  pages[3].addView(Button(this).apply{
+   text="Подключение GitHub"
+   setOnClickListener{
+    if(running)engine?.stop("Настройка GitHub")
+    try{startActivity(Intent(this@OverlayService,GitHubSettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))}
+    catch(_:Exception){Toast.makeText(this@OverlayService,"Не удалось открыть настройки GitHub",Toast.LENGTH_LONG).show()}
+   }
+  },0)
   fun openInstaller(){
    if(running)engine?.stop("Проверка обновления")
    try{
