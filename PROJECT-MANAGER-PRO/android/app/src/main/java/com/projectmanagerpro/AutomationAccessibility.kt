@@ -48,7 +48,7 @@ class AutomationAccessibility : AccessibilityService() {
  fun report():String {
   val current=foreground()
   val list=windows.take(8).joinToString{"#${it.id}/${it.type}"+(if(it.isActive)" A" else "")+(if(it.isFocused)" F" else "")}
-  return "Выбрано: ${bound ?: "—"}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+scrollDiagnostic+"\n"+replyHistory.joinToString("\n---\n")
+  return "Выбрано: ${bound ?: "—"}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+scrollDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.joinToString("\n---\n")
  }
  override fun onInterrupt() {}
  override fun onDestroy(){if(instance===this)instance=null;super.onDestroy()}
@@ -218,6 +218,11 @@ class AutomationAccessibility : AccessibilityService() {
   val virtualized=bound?.pkg=="com.android.chrome" && observedGeneration && state.ready && state.inputClear
   val eligible=gate.eligible(candidate,webTurns,virtualized)
   recordReplySnapshot(gate.diagnostic(candidate,webTurns,virtualized,android.os.SystemClock.elapsedRealtime())+" · готовность="+state.ready+" · пустое поле="+state.inputClear+" · генерация="+observedGeneration)
+  if(!eligible && state.ready && state.inputClear && observedGeneration){
+   val snapshot=gate.diagnostic(candidate,webTurns,virtualized,android.os.SystemClock.elapsedRealtime())+" · "+replyDiagnostic
+   if(firstReplyBlock.isEmpty())firstReplyBlock=snapshot
+   lastReplyBlock=snapshot
+  }
   val refresh=android.os.Build.VERSION.SDK_INT>=33 && replyRefresh.due(
    android.os.SystemClock.elapsedRealtime(),
    !eligible && state.ready && state.inputClear && bound?.pkg=="com.android.chrome")
@@ -313,6 +318,7 @@ class AutomationAccessibility : AccessibilityService() {
    observedGeneration=false
    val previousAnswer=answer(baselineOnly=true)
    sentCommand=command;acceptedAnswer=null;acceptedTurns=null
+   firstReplyBlock="";lastReplyBlock=""
    gate.begin(previousAnswer,webTurns)
    promptEvidence="";completionEvidence=""
    fastReply.begin(webTurns)
@@ -479,7 +485,7 @@ class AutomationAccessibility : AccessibilityService() {
  private val replyHistory=ArrayDeque<String>()
  private var lastReplySnapshot=""
  fun clearDiagnosticHistory(){
-  replyHistory.clear();lastReplySnapshot="";replyStructure="";promptEvidence="";completionEvidence=""
+  replyHistory.clear();firstReplyBlock="";lastReplyBlock="";lastReplySnapshot="";replyStructure="";promptEvidence="";completionEvidence=""
   replyDiagnostic="Ответ ещё не проверен"
   scrollDiagnostic="Прокрутка ещё не проверена"
  }
@@ -489,6 +495,8 @@ class AutomationAccessibility : AccessibilityService() {
   if(replyHistory.size>=40)replyHistory.removeFirst()
   replyHistory.addLast(android.os.SystemClock.elapsedRealtime().toString()+" ms · "+value)
  }
+ private var firstReplyBlock=""
+ private var lastReplyBlock=""
  private var promptEvidence=""
  private var completionEvidence=""
  var capturePromptEvidence=true
