@@ -62,14 +62,15 @@ class OverlayService : Service() {
   val inspect = Button(this).apply { text="Проверить ChatGPT"; setOnClickListener { diagnostic.text=AutomationAccessibility.instance?.inspectChat()?.reason ?: "Служба не подключена" } }
   handle.contentDescription="Переместить плашку"; handle.visibility=View.VISIBLE; bar.addView(handle); bar.addView(status); bar.addView(expand); root.addView(bar)
   val quickBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;visibility=if(prefs.getBoolean("quickVisible",true))View.VISIBLE else View.GONE}
-  val quickButtons=QuickCommands.presets.map{label->
+  val quickButtons=QuickCommands.presets.mapIndexed{index,label->
    Button(this).apply{
-    text=label;isAllCaps=false;textSize=10f;minWidth=0;minimumWidth=0;minHeight=dp(32)
+    text=prefs.getString("quickLabel$index",label);isAllCaps=false;textSize=10f;minWidth=0;minimumWidth=0;minHeight=dp(32)
     setPadding(dp(3),0,dp(3),0);setTextColor(-1);background=surface(0xff334155.toInt(),8)
     isEnabled=false
     setOnClickListener{
-     val accepted=engine?.enqueueQuick(label)==true
-     Toast.makeText(this@OverlayService,if(accepted)"В очереди: "+label else "Команда уже в очереди или сессия остановлена",Toast.LENGTH_SHORT).show()
+     val value=prefs.getString("quickCommand$index",label) ?: label
+     val accepted=engine?.enqueueQuick(value)==true
+     Toast.makeText(this@OverlayService,if(accepted)"В очереди: "+text else "Команда уже в очереди или сессия остановлена",Toast.LENGTH_SHORT).show()
     }
     quickBar.addView(this,LinearLayout.LayoutParams(0,dp(36),1f))
    }
@@ -85,6 +86,14 @@ class OverlayService : Service() {
   details.addView(android.widget.Switch(this).apply{
    text="Быстрые команды на плашке";setTextColor(-1);isChecked=prefs.getBoolean("quickVisible",true)
    setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("quickVisible",checked).apply();quickBar.visibility=if(checked)View.VISIBLE else View.GONE}
+  })
+  details.addView(Button(this).apply{
+   text="Сбросить быстрые команды"
+   setOnClickListener{
+    val edit=prefs.edit()
+    QuickCommands.presets.forEachIndexed{index,label->edit.remove("quickLabel$index").remove("quickCommand$index");quickButtons[index].text=label}
+    edit.apply()
+   }
   })
   val command=EditText(this).apply { setText(prefs.getString("command","Продолжай разработку")); hint="Команда" }
   val interval=EditText(this).apply { inputType=2; setText(prefs.getInt("interval",10).toString()); hint="Интервал, сек." }
