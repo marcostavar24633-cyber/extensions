@@ -27,11 +27,12 @@ fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
  val prompt=turn.take(bot).filterNot{it.button}.joinToString("\n"){it.text}
  if(normalized(prompt)!=normalized(command))return ReplyInspection(null,"команда не совпадает")
  val body=turn.drop(bot+1)
- val end=body.indexOfFirst{it.button && normalized(it.text).lowercase() in feedback}.let { direct ->
-  if(direct>=0)direct else body.indexOfFirst{it.button && normalized(it.text).lowercase() in copyLabels}.takeIf { copy ->
-   copy>=1 && body.drop(copy+1).any{it.button && normalized(it.text).lowercase() in readLabels}
-  } ?: -1
- }
+ val direct=body.indexOfFirst{it.button && normalized(it.text).lowercase() in feedback}
+ // A code block may expose its own Copy button. Prefer the last copy
+ // preceding a response-level read-aloud action, never an isolated copy.
+ val read=body.indexOfLast{it.button && normalized(it.text).lowercase() in readLabels}
+ val copy=if(read>0)body.take(read).indexOfLast{it.button && normalized(it.text).lowercase() in copyLabels} else -1
+ val end=if(direct>=0)direct else copy
  if(end<1)return ReplyInspection(null,"не найдены действия завершённого ответа")
  val answer=body.take(end).filterNot{it.button}.joinToString("\n"){it.text}.takeIf{it.isNotBlank()}
  return ReplyInspection(answer,if(answer==null)"пустой ответ" else "ответ найден")
