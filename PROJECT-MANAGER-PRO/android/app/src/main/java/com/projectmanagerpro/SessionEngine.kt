@@ -68,7 +68,11 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  private fun step(){
   if(!state.running)return
   val c=settings()
-  if(adapter.editing()){publish(state.copy(reason="Редактирование",remainingSeconds=0));later(500);return}
+  if(adapter.editing()){
+   if(responseDue)adapter.interruptObservation()
+   publish(state.copy(reason="Редактирование",remainingSeconds=0))
+   later(500);return
+  }
   if(!c.antiStuck && (correctionStep>0 || antiStuck.stalls>0)){
    antiStuck.reset()
    if(correctionStep>0)nextCommand=null

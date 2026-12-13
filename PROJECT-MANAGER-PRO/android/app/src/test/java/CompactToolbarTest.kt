@@ -79,4 +79,21 @@ class CompactToolbarTest {
   assertEquals(1,sends);assertEquals(1,state.completed);assertEquals(0,state.stalls)
   assertFalse(state.running);assertTrue(state.reason.contains("черновик"))
  }
+ @Test fun editingBreaksStableObservation(){
+  var now=0L
+  var state=SessionEngine.State()
+  val queue=java.util.ArrayDeque<Runnable>()
+  val gate=ResponseGate()
+  gate.begin(null,0)
+  val session=SessionEngine(object:SessionEngine.Adapter{
+   override fun attempt(command:String)=SessionEngine.Result.CONFIRMED
+   override fun editing()=now==26000L
+   override fun interruptObservation()=gate.interruptObservation()
+   override fun completedResponse()=gate.observe(reply,false,now,true,1)
+  },{SessionEngine.Config(command,5,10)},{state=it},{now},{r,_->queue.add(r)})
+  fun tick(t:Long){now=t;queue.removeFirst().run()}
+  session.start();tick(0);tick(25000);tick(26000);tick(31000)
+  assertEquals(0,state.stalls)
+  tick(36000);assertEquals(1,state.stalls);assertEquals(5,state.remainingSeconds)
+ }
 }
