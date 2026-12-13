@@ -110,7 +110,10 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   }
   lostSince=null
   if(!responseDue && quickOnly && quick.size==0){stop("Быстрые команды выполнены");return}
-  if(!responseDue && !quickOnly && (c.command.isBlank()||state.completed>=c.maxIterations)){stop("Лимит или пустая команда");return}
+  if(!responseDue && !quickOnly && (c.command.isBlank()||state.completed>=c.maxIterations)){
+   if(quick.size==0 || inFlight!=null || handoffCommand!=null || nextCommand!=null){stop("Лимит или пустая команда");return}
+   quickOnly=true
+  }
   val now=clock()
   val remaining=lastConfirmed?.let{(it+c.intervalSeconds.coerceIn(1,3600)*1000L-now).coerceAtLeast(0L)} ?: 0L
   if(!responseDue && inFlight==null && lastConfirmed!=null){
@@ -144,7 +147,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
     quickResponse=false;quick.confirmed()
     if(quickOnly && quick.size==0){stop("Быстрые команды выполнены");return}
     val finished=clock()
-    lastConfirmed=quickSavedAnchor?.let{it+(finished-(quickPausedAt ?: finished))} ?: finished
+    lastConfirmed=if(quickOnly)null else quickSavedAnchor?.let{it+(finished-(quickPausedAt ?: finished))} ?: finished
     quickSavedAnchor=null;quickPausedAt=null;waitStarted=finished
     publish(state.copy(reason="Ответ на быструю команду получен"))
     later(0);return
