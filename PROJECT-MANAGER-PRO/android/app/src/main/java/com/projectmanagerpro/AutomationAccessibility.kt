@@ -127,6 +127,11 @@ class AutomationAccessibility : AccessibilityService() {
    pendingWindow!=null && editors==0->ChatState(true,"Ждём обновления поля")
    busy && (pendingWindow==null || (editors==1 && field?.empty(true)==true))->ChatState(false,"Ответ генерируется",generating=true)
    staged!=null && editors==0 && age()<10000->ChatState(true,"Ожидание поля")
+   editors==0 && bound?.pkg=="com.android.chrome" && staged==null && pendingWindow==null->{
+    refreshAfterAction=true
+    recordReplySnapshot("Редактор Chrome временно отсутствует · запрошено свежее дерево")
+    ChatState(false,"Редактор Chrome временно отсутствует · ждём восстановления",transientFocus=true)
+   }
    editors!=1->ChatState(false,"Найдено полей: $editors · требуется одно")
    sends>1->ChatState(false,"Несколько кнопок отправки")
    staged!=null && field?.matchesInput(staged.orEmpty())==true->ChatState(true,"Ожидание кнопки отправки")
