@@ -170,4 +170,23 @@ class QuickSessionTest {
    check(tasks.remove().second==1000L && attempts==2)
   }
  }
+ @Test fun missingEditorAfterConfirmedSendDoesNotDuplicate(){
+  val tasks=java.util.ArrayDeque<Runnable>()
+  var now=0L
+  var missing=false
+  var attempts=0
+  var state=SessionEngine.State()
+  val engine=SessionEngine(object:SessionEngine.Adapter{
+   override fun transientFocus()=missing
+   override fun attempt(command:String):SessionEngine.Result{attempts++;return SessionEngine.Result.CONFIRMED}
+   override fun completedResponse()="Готово"
+  },{SessionEngine.Config("Продолжай",10,2,false)},{state=it},{now},{task,_->tasks.add(task)})
+  fun tick(){now+=1000;tasks.remove().run()}
+  engine.start();tick()
+  check(attempts==1 && state.completed==1)
+  missing=true
+  repeat(10){tick();check(state.running && attempts==1 && state.completed==1)}
+  missing=false;tick()
+  check(state.running && attempts==1 && state.completed==1)
+ }
 }
