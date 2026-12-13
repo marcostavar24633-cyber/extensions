@@ -50,9 +50,9 @@ class RealmeClockTest {
   parts=turn(listOf(prompt,clock))
   repeat(3){tick()};assertEquals(1,state.stalls);assertEquals(3,state.remainingSeconds)
   repeat(2){tick()};assertEquals(1,sent.size)
-  tick();assertEquals(listOf(command,command),sent)
+  tick();assertEquals(2,sent.size);assertEquals(command,sent.first());assertTrue(sent.last().startsWith(command));assertTrue(sent.last().contains("конкретную незавершённую задачу"))
   repeat(4){tick()};assertEquals(1,state.stalls)
-  parts=parts+turn(listOf(prompt,WebPart("17:00")),"Продвинуться по проекту не удалось. За текущую итерацию никаких правок не сделано. Сборка не выполнена, результаты тестирования отсутствуют.")
+  parts=parts+turn(listOf(WebPart(sent.last()),WebPart("17:00")),"Продвинуться по проекту не удалось. За текущую итерацию никаких правок не сделано. Сборка не выполнена, результаты тестирования отсутствуют.")
   repeat(3){tick()};assertEquals(2,state.stalls)
   repeat(3){tick()};assertEquals(3,sent.size);assertTrue(sent.last().contains("диагностику"))
  }
