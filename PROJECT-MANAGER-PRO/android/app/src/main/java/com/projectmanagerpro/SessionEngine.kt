@@ -178,7 +178,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
     nextCommand=null;correctionStep=0;quickOnly=true
    }
    lastConfirmed=clock();waitStarted=clock()
-   publish(state.copy(reason=intervalNote,remainingSeconds=c.intervalSeconds.coerceIn(1,3600)))
+   publish(state.copy(reason=intervalNote,remainingSeconds=if(activeCi(clock()))maxOf(60,c.intervalSeconds.coerceIn(1,3600)) else c.intervalSeconds.coerceIn(1,3600)))
    later(1000L);return
   }
   if(inFlight==null && nextCommand=="Да, продолжай" && !c.autoConfirm){stop("Подтверждение отключено");return}
