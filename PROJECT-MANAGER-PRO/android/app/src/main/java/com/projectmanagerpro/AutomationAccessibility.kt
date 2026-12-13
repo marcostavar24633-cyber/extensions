@@ -480,7 +480,14 @@ class AutomationAccessibility : AccessibilityService() {
     val heading=(android.os.Build.VERSION.SDK_INT>=28 && n.isHeading) || n.className?.toString()=="android.widget.Heading"
     val content=if(button || heading)n.contentDescription?.takeIf{it.isNotBlank()} ?: n.text else n.text
     if(content!=null && content.isNotBlank() && (heading || button || n.childCount==0))
-     parts.add(WebPart(content.toString(),heading,button,actionable))
+     parts.add(WebPart(content.toString(),heading,button,actionable,
+      when{
+       id in setOf("copy-turn-action-button","edit-turn-action-button")->"управление"
+       n.parent?.canClick()==true->"дочерний узел действия"
+       n.parent?.childCount==1->"единственный дочерний"
+       n.parent!=null->"соседний текст"
+       else->"без родителя"
+      }))
     if(button)continue
    }
    if(n.isVisibleToUser&&id in setOf("assistant_message","assistant_response","assistant_message_text")){
