@@ -58,7 +58,7 @@ class AntiStuckEngine {
   confirmed=false
   if(!enabled){reset(false);return Decision()}
   val current=sample(text.takeLast(32000))
-  if(github && search.recentAttempts().lastOrNull()?.outcome=="suggested")search.recordOutcome(verifiedChange && !blocked)
+  if(github)search.recordOutcome(verifiedChange && !blocked)
   if(verifiedChange && !blocked){
    history.clear();history.add(current);stalls=0;reason=""
    return Decision(note="GitHub · подтверждено изменение файлов")
