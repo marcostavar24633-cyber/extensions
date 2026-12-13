@@ -359,7 +359,7 @@ class OverlayService : Service() {
     }
     return result
    }
-  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),sessionLimit,prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false),prefs.getString("first","").orEmpty(),prefs.getString("second","").orEmpty(),prefs.getInt("sendPollMs",1000),prefs.getInt("quickPollMs",1000)) }, { state ->
+  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),sessionLimit,prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false),prefs.getString("first","").orEmpty(),prefs.getString("second","").orEmpty(),prefs.getInt("sendPollMs",1000),prefs.getInt("quickPollMs",1000),prefs.getInt("stallLimit",5)) }, { state ->
    val now=android.os.SystemClock.elapsedRealtime()
    if(!running && state.running){
     AutomationAccessibility.instance?.clearDiagnosticHistory()
@@ -623,6 +623,9 @@ class OverlayService : Service() {
   })
   rules.addView(Switch(this).apply{text="Ждать стабильный ответ 5 с вместо 2";isChecked=prefs.getBoolean("strict",false);setOnCheckedChangeListener{_,v->prefs.edit().putBoolean("strict",v).apply()}})
   rules.addView(Switch(this).apply{text="Антитупик";isChecked=prefs.getBoolean("antiStuck",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("antiStuck",checked).apply()}})
+  val stallLabel=TextView(this).apply{text="Лимит тупиков: "+prefs.getInt("stallLimit",5)}
+  rules.addView(stallLabel)
+  rules.addView(SeekBar(this).apply{max=19;progress=prefs.getInt("stallLimit",5).coerceIn(1,20)-1;setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean){stallLabel.text="Лимит тупиков: "+(value+1);prefs.edit().putInt("stallLimit",value+1).apply()};override fun onStartTrackingTouch(bar:SeekBar?){};override fun onStopTrackingTouch(bar:SeekBar?){} })})
   val thresholdLabel=TextView(this).apply{text="Порог похожих ответов · "+prefs.getInt("repeatThreshold",3)}
   rules.addView(thresholdLabel)
   rules.addView(SeekBar(this).apply{max=3;progress=prefs.getInt("repeatThreshold",3).coerceIn(2,5)-2;setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
