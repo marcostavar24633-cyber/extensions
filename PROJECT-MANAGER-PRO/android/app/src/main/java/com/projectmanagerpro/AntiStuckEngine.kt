@@ -55,7 +55,7 @@ class AntiStuckEngine {
   if(!enabled){reset();return Decision()}
   val current=sample(text.takeLast(32000))
   val report=ProgressSignals.read(response)
-  if(report.reason.isEmpty() && report.evidence.any{it !in recentResults}){
+  if(report.reason.isEmpty() && report.evidence.any{it !in recentResults} && !Regex("нет доступа к (репозиторию|github|инструментам)|доступ к (репозиторию|github) отсутствует|repository access unavailable|no access to (github|the repository)").containsMatchIn(text)){
    val recovered=stalls>0
    recentResults.addAll(report.evidence.toList().takeLast(32))
    while(recentResults.size>32)recentResults.removeAt(0)
