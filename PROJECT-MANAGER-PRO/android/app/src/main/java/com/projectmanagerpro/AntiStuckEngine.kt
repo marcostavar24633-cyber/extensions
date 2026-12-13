@@ -29,7 +29,8 @@ class AntiStuckEngine {
   return common>=0.88*(a.words.size+b.words.size-common)
  }
 
- fun evaluate(response:String?,threshold:Int,autoConfirm:Boolean=false,enabled:Boolean=true,turn:Int?=null):Decision {
+ fun evaluate(response:String?,threshold:Int,autoConfirm:Boolean=false,enabled:Boolean=true,turn:Int?=null,stallLimit:Int=5):Decision {
+  val limit=stallLimit.coerceIn(1,20)
   if(turn!=null && turn<=lastTurn)return Decision()
   if(turn!=null)lastTurn=turn
   if(response.isNullOrBlank())return Decision(stop="Ответ недоступен для анализа")
@@ -44,8 +45,8 @@ class AntiStuckEngine {
    it.value.replace("?.",".").replace("?:",":")
   }
   if(enabled && taskBlock.containsMatchIn(text) && !protectedRequest.containsMatchIn(text) && '?' !in prose){
-   stalls=(stalls+1).coerceAtMost(5)
-   if(stalls>=5)return Decision(stop="Антитупик · 5/5 · независимые задачи не найдены")
+   stalls=(stalls+1).coerceAtMost(limit)
+   if(stalls>=limit)return Decision(stop="Антитупик · $limit/$limit · независимые задачи не найдены")
    return Decision(command="Зафиксируй блокировку исходной задачи. Не выполняй действие, требующее участия пользователя. Не повторяй уже заблокированные задачи этого сеанса. Выбери независимое полезное улучшение в рамках согласованного проекта, реализуй его доступными инструментами и проверь тестами. После проверяемого результата вернись к основной цели, если блокировка устранена; иначе продолжай независимые задачи. Не обходи ограничения.",note="Антитупик · блокировка задачи · независимое улучшение",step=2)
   }
   if('?' in prose || intervention.containsMatchIn(text))return Decision(stop="Нужен ответ пользователя")
@@ -79,14 +80,15 @@ class AntiStuckEngine {
   }
   // The configurable similarity threshold applies only to ambiguous repeats.
   if(stalls==0 && report.reason.isEmpty() && report.evidence.isEmpty())stalls=1
-  stalls=(stalls+1).coerceAtMost(5)
+  stalls=(stalls+1).coerceAtMost(limit)
   val note="Антитупик · $reason"
+  if(stalls>=limit)return Decision(stop="Антитупик · $limit/$limit · работа остановлена. Проверьте блокировку.")
   return when(stalls){
    1->Decision(note=note)
    2->Decision("Проведи диагностику причины отсутствия прогресса. Проверь конкретную блокировку и попробуй другой безопасный подход.",note=note+" · диагностика",step=1)
    3->Decision("Если исходная задача заблокирована или требует участия пользователя, зафиксируй блокировку и переключись на независимую полезную задачу в рамках согласованной цели проекта. Сам выбери улучшение, внеси реальные изменения, проверь их тестами и сообщи результат. Не ограничивайся планами и не обходи разрешения.",note=note+" · независимая задача",step=2)
    4->Decision("Фактически используй доступные инструменты разработки. Проверь git status и diff, внеси нужные изменения, запусти тесты и сообщи их фактический результат. Если конкретный инструмент или задача недоступны, используй другой разрешённый инструмент либо реализуй независимое улучшение проекта. Остановись только если безопасных доступных задач не осталось. Не обходи ограничения.",note=note+" · инструменты",step=3)
-   else->Decision(stop="Антитупик · 5/5 · работа остановлена. Проверьте блокировку.")
+   else->Decision("Выбери другую независимую полезную задачу, не повторяй заблокированные действия. Выполни проверяемое изменение доступными инструментами. Не обходи ограничения.",note=note+" · $stalls/$limit · независимая задача",step=2)
   }
  }
 }
