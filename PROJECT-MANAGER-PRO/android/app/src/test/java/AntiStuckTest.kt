@@ -50,4 +50,11 @@ class AntiStuckTest {
    check(sent.size==4 && sent.last()=="Цель")
   }
  }
+ @Test fun longerCycles(){
+  for(period in 3..5){
+   val e=AntiStuckEngine()
+   repeat(period*3-1){check(e.evaluate("ответ ${it%period}",3).command==null)}
+   check(e.evaluate("ответ ${period-1}",3).note.contains("цикл"))
+  }
+ }
 }
