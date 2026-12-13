@@ -78,12 +78,14 @@ class OverlayService : Service() {
   val stallLine=TextView(this).apply{
    visibility=View.GONE;textSize=14f;setTextColor(ProTheme.amber)
   }
-  val queueLine=TextView(this).apply{visibility=View.GONE;textSize=12f;setTextColor(-1);maxLines=3}
+  val queueLine=TextView(this).apply{visibility=View.GONE;textSize=11f;setTextColor(-1);maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;setPadding(dp(4),dp(2),dp(4),dp(2))}
   var completed=0
   var stopNotice=""
   fun showQueue(){
    val labels=engine?.quickLabels().orEmpty()
-   queueLine.text=if(labels.isEmpty())stopNotice else "Очередь · "+labels.joinToString(" → ")
+   val next=if(labels.isEmpty())stopNotice else "Очередь (${labels.size}) · "+labels.joinToString(" → ")
+   if(queueLine.text.toString()!=next)queueLine.text=next
+   queueLine.setTextColor(if(labels.isEmpty())0xffcbd5e1.toInt() else 0xff93c5fd.toInt())
    queueLine.visibility=if(queueLine.text.isEmpty())View.GONE else View.VISIBLE
   }
   var editing=false
