@@ -12,6 +12,11 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  enum class Result { CONFIRMED, WAIT, BLOCKED, UNCERTAIN }
  sealed interface Rollover { data object None:Rollover; data object Waiting:Rollover; data class Ready(val handoff:String):Rollover; data class Blocked(val reason:String):Rollover }
  interface Adapter { fun rollover():Rollover=Rollover.None; fun intervalProblem():String?=null; fun recoverableIntervalProblem(reason:String):Boolean=false; fun transientFocus():Boolean=false; fun progress():String?=null; fun attempt(command:String):Result; fun completedResponse():String?=null; fun problem():String?=null; fun editing():Boolean=false }
+ private val quick=QuickCommands()
+ private var inFlight:String?=null
+ private var quickFlight=false
+ private var quickResponse=false
+ fun enqueueQuick(command:String):Boolean=state.running && quick.enqueue(command)
  private val antiStuck=AntiStuckEngine()
  private var intervalNote="Интервал"
  private var correctionStep=0
@@ -34,6 +39,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   if(state.running)return
   val c=settings()
   if(c.command.isBlank()){publish(State(reason="Пустая команда"));return}
+  quick.clear();inFlight=null;quickFlight=false;quickResponse=false
   lostSince=null;intervalLostSince=null;rolloverSince=null;handoffCommand=null
   antiStuck.reset();correctionStep=0;responseDue=false;nextCommand=null
   lastConfirmed=null
@@ -41,6 +47,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   publish(State(running=true));later(0)
  }
  fun stop(reason:String="Остановлено") {
+  quick.clear();inFlight=null;quickFlight=false;quickResponse=false
   generation++;publish(state.copy(running=false,reason=reason,remainingSeconds=0))
  }
  private fun publish(next:State){state=next;changed(next)}
@@ -109,6 +116,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    val response=adapter.completedResponse()
    if(response==null){if(now-waitStarted>900000L){stop("Ответ не подтверждён");return};publish(state.copy(reason=adapter.progress() ?: "Ожидание подтверждения ответа"));later(1000L);return}
    responseDue=false
+   if(quickResponse){quickResponse=false;lastConfirmed=clock();waitStarted=clock();later(0);return}
    val decision=antiStuck.evaluate(response,c.repeatThreshold,c.autoConfirm,c.antiStuck)
    if(decision.stop!=null){stop(decision.stop);return}
    nextCommand=decision.command
@@ -121,7 +129,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    later(1000L);return
   }
   if(nextCommand=="Да, продолжай" && !c.autoConfirm){stop("Подтверждение отключено");return}
-  val command=handoffCommand ?: when {
+  val normalCommand=handoffCommand ?: when {
    correctionStep>0 && c.antiStuck -> {
     val custom=if(correctionStep==1)c.first else c.second
     val correction=custom.trim().ifBlank{requireNotNull(nextCommand)}
@@ -129,10 +137,12 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    }
    else -> nextCommand ?: c.command
   }
+  if(inFlight==null){val selected=if(handoffCommand==null && nextCommand==null)quick.claim() else null;quickFlight=selected!=null;inFlight=selected ?: normalCommand}
+  val command=requireNotNull(inFlight)
   lastConfirmed=null
   val result=try{adapter.attempt(command)}catch(e:Exception){Result.UNCERTAIN}
   when(result){
-   Result.CONFIRMED->{handoffCommand=null;nextCommand=null;correctionStep=0;responseDue=true;waitStarted=clock();lastConfirmed=null;publish(state.copy(completed=state.completed+1,reason=""))}
+   Result.CONFIRMED->{inFlight=null;quickResponse=quickFlight;if(quickFlight){quick.confirmed()}else{handoffCommand=null;nextCommand=null;correctionStep=0};quickFlight=false;responseDue=true;waitStarted=clock();lastConfirmed=null;publish(state.copy(completed=state.completed+if(quickResponse)0 else 1,reason=if(quickResponse)"Быстрая команда отправлена" else ""))}
    Result.WAIT->{adapter.progress()?.let{publish(state.copy(reason=it))};if(clock()-waitStarted>900000L){stop("Истекло время ожидания");return}}
    Result.BLOCKED->{stop("Требуется вмешательство");return}
    Result.UNCERTAIN->{stop(adapter.progress() ?: "Отправка не подтверждена");return}
