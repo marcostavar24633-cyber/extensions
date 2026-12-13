@@ -127,7 +127,8 @@ class AutomationAccessibility : AccessibilityService() {
  private var acceptedAnswer:String?=null
  fun intervalProblem():String? {
   val accepted=acceptedAnswer ?: return "Нет подтверждённого ответа"
-  return if(answer()==accepted)null else "Последний ответ изменился или недоступен. Проверьте чат"
+  val current=answer()
+  return when { current==null -> "Ответ временно недоступен"; current==accepted -> null; else -> "Последний ответ изменился. Проверьте чат" }
  }
  fun completedResponse(strict:Boolean):String? {
   val state=inspectChat()
