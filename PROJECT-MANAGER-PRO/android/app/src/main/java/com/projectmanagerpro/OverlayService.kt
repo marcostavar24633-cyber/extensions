@@ -61,6 +61,12 @@ class OverlayService : Service() {
    } }
   val inspect = Button(this).apply { text="Проверить ChatGPT"; setOnClickListener { diagnostic.text=AutomationAccessibility.instance?.inspectChat()?.reason ?: "Служба не подключена" } }
   handle.contentDescription="Переместить плашку"; handle.visibility=View.VISIBLE; bar.addView(handle); bar.addView(status); bar.addView(expand); root.addView(bar)
+  val queueLine=TextView(this).apply{visibility=View.GONE;textSize=12f;setTextColor(-1);maxLines=3}
+  fun showQueue(){
+   val labels=engine?.quickLabels().orEmpty()
+   queueLine.text="Очередь · "+labels.joinToString(" → ")
+   queueLine.visibility=if(labels.isEmpty())View.GONE else View.VISIBLE
+  }
   val quickBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;visibility=if(prefs.getBoolean("quickVisible",true))View.VISIBLE else View.GONE}
   val quickButtons=QuickCommands.presets.mapIndexed{index,label->
    Button(this).apply{
@@ -69,13 +75,15 @@ class OverlayService : Service() {
     isEnabled=false
     setOnClickListener{
      val value=prefs.getString("quickCommand$index",label) ?: label
-     val accepted=engine?.enqueueQuick(value)==true
+     val accepted=engine?.enqueueQuick(value,text.toString())==true
+     showQueue()
      Toast.makeText(this@OverlayService,if(accepted)"В очереди: "+text else "Команда уже в очереди или сессия остановлена",Toast.LENGTH_SHORT).show()
     }
     quickBar.addView(this,LinearLayout.LayoutParams(0,dp(36),1f))
    }
   }
   root.addView(quickBar,LinearLayout.LayoutParams(dp(280),-2))
+  root.addView(queueLine,LinearLayout.LayoutParams(dp(280),-2))
   val details = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; visibility=View.GONE }
   val scroll=ScrollView(this).apply{isFillViewport=false;visibility=View.GONE;addView(details)}
   details.visibility=View.VISIBLE
@@ -228,6 +236,7 @@ class OverlayService : Service() {
    running=state.running;completed=state.completed
    automationRunning=running
    if(changed)refreshTile()
+   showQueue()
    quickButtons.forEach{it.isEnabled=running}
    target.isEnabled=!running
    manualSend.isEnabled=!running;automatic.isEnabled=!running;shortcut.isEnabled=!running
@@ -293,8 +302,9 @@ class OverlayService : Service() {
    params.flags=if(on) WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
    wm.updateViewLayout(root,params)
   }
+  var editorOpen=false
   val quickEditor=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE}
-  details.addView(Button(this).apply{text="Редактировать быстрые команды";setOnClickListener{quickEditor.visibility=if(quickEditor.visibility==View.VISIBLE)View.GONE else View.VISIBLE}})
+  details.addView(Button(this).apply{text="Редактировать быстрые команды";setOnClickListener{editorOpen=!editorOpen;quickEditor.visibility=if(editorOpen)View.VISIBLE else View.GONE;if(!editorOpen)focusPanel(false)}})
   details.addView(quickEditor)
   QuickCommands.presets.forEachIndexed{index,label->
    val name=EditText(this).apply{hint="Название кнопки";setText(prefs.getString("quickLabel$index",label));isSingleLine=true}
@@ -311,7 +321,7 @@ class OverlayService : Service() {
     text="Сохранить кнопку "+(index+1)
     setOnClickListener{
      val n=name.text.toString().trim();val v=payload.text.toString().trim()
-     if(n.isEmpty()||n.length>24||v.isEmpty()||v.length>16000){Toast.makeText(this@OverlayService,"Проверьте название и команду",Toast.LENGTH_SHORT).show()}
+     if(QuickCommands.entry(n,v)==null){Toast.makeText(this@OverlayService,"Проверьте название и команду",Toast.LENGTH_SHORT).show()}
      else{prefs.edit().putString("quickLabel$index",n).putString("quickCommand$index",v).apply();quickButtons[index].text=n;focusPanel(false)}
     }
    })
@@ -407,6 +417,7 @@ class OverlayService : Service() {
     val group=when(i){in aiStart until aiEnd->1;in 2 until viewStart->0;else->2}
     details.getChildAt(i).visibility=if(group==index)View.VISIBLE else View.GONE
    }
+   quickEditor.visibility=if(index==0 && editorOpen)View.VISIBLE else View.GONE
    for(i in 0 until tabs.childCount)tabs.getChildAt(i).background=surface(if(i==index)0xff0369a1.toInt() else 0xff334155.toInt(),8)
    scroll.scrollTo(0,0)
   }

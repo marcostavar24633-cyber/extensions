@@ -18,7 +18,9 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  private var quickResponse=false
  private var quickPausedAt:Long?=null
  private var quickSavedAnchor:Long?=null
- fun enqueueQuick(command:String):Boolean=state.running && state.completed<settings().maxIterations && quick.enqueue(command)
+ fun quickLabels()=quick.labels()
+ fun enqueueQuick(command:String,label:String="Команда"):Boolean =
+  state.running && state.completed<settings().maxIterations && quick.enqueue(command,label)
  private val antiStuck=AntiStuckEngine()
  private var intervalNote="Интервал"
  private var correctionStep=0
@@ -119,10 +121,15 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    if(response==null){if(now-waitStarted>900000L){stop("Ответ не подтверждён");return};publish(state.copy(reason=(adapter.progress() ?: "Ожидание подтверждения ответа")+(if(quick.size>0)" · быстрых в очереди: "+quick.size else "")));later(1000L);return}
    responseDue=false
    if(quickResponse){
+    // A quick reply can request a user decision too. Never auto-confirm it.
+    val intervention=AntiStuckEngine().evaluate(response,2,enabled=false).stop
+    if(intervention!=null){stop(intervention);return}
     quickResponse=false;quick.confirmed()
     val finished=clock()
     lastConfirmed=quickSavedAnchor?.let{it+(finished-(quickPausedAt ?: finished))} ?: finished
-    quickSavedAnchor=null;quickPausedAt=null;waitStarted=finished;later(0);return
+    quickSavedAnchor=null;quickPausedAt=null;waitStarted=finished
+    publish(state.copy(reason="Ответ на быструю команду получен"))
+    later(0);return
    }
    val decision=antiStuck.evaluate(response,c.repeatThreshold,c.autoConfirm,c.antiStuck)
    if(decision.stop!=null){stop(decision.stop);return}
