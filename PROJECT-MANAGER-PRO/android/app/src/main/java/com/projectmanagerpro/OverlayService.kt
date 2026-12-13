@@ -61,7 +61,7 @@ class OverlayService : Service() {
    } }
   val inspect = Button(this).apply { text="Проверить ChatGPT"; setOnClickListener { diagnostic.text=AutomationAccessibility.instance?.inspectChat()?.reason ?: "Служба не подключена" } }
   handle.contentDescription="Переместить плашку"; handle.visibility=View.VISIBLE; bar.addView(handle); bar.addView(status); bar.addView(expand); root.addView(bar)
-  val quickBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+  val quickBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;visibility=if(prefs.getBoolean("quickVisible",true))View.VISIBLE else View.GONE}
   val quickButtons=QuickCommands.presets.map{label->
    Button(this).apply{
     text=label;isAllCaps=false;textSize=10f;minWidth=0;minimumWidth=0;minHeight=dp(32)
@@ -82,6 +82,10 @@ class OverlayService : Service() {
   details.addView(tabs)
   val summary=TextView(this)
   details.addView(summary)
+  details.addView(android.widget.Switch(this).apply{
+   text="Быстрые команды на плашке";setTextColor(-1);isChecked=prefs.getBoolean("quickVisible",true)
+   setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("quickVisible",checked).apply();quickBar.visibility=if(checked)View.VISIBLE else View.GONE}
+  })
   val command=EditText(this).apply { setText(prefs.getString("command","Продолжай разработку")); hint="Команда" }
   val interval=EditText(this).apply { inputType=2; setText(prefs.getInt("interval",10).toString()); hint="Интервал, сек." }
   fun darkAdapter(items:List<String>)=object:ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,items){
