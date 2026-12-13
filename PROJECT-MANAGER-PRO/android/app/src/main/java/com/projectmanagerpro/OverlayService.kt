@@ -61,6 +61,20 @@ class OverlayService : Service() {
    } }
   val inspect = Button(this).apply { text="Проверить ChatGPT"; setOnClickListener { diagnostic.text=AutomationAccessibility.instance?.inspectChat()?.reason ?: "Служба не подключена" } }
   handle.contentDescription="Переместить плашку"; handle.visibility=View.VISIBLE; bar.addView(handle); bar.addView(status); bar.addView(expand); root.addView(bar)
+  val quickBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+  val quickButtons=QuickCommands.presets.map{label->
+   Button(this).apply{
+    text=label;isAllCaps=false;textSize=10f;minWidth=0;minimumWidth=0;minHeight=dp(32)
+    setPadding(dp(3),0,dp(3),0);setTextColor(-1);background=surface(0xff334155.toInt(),8)
+    isEnabled=false
+    setOnClickListener{
+     val accepted=engine?.enqueueQuick(label)==true
+     Toast.makeText(this@OverlayService,if(accepted)"В очереди: "+label else "Команда уже в очереди или сессия остановлена",Toast.LENGTH_SHORT).show()
+    }
+    quickBar.addView(this,LinearLayout.LayoutParams(0,dp(36),1f))
+   }
+  }
+  root.addView(quickBar,LinearLayout.LayoutParams(dp(280),-2))
   val details = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; visibility=View.GONE }
   val scroll=ScrollView(this).apply{isFillViewport=false;visibility=View.GONE;addView(details)}
   details.visibility=View.VISIBLE
@@ -200,6 +214,7 @@ class OverlayService : Service() {
    running=state.running;completed=state.completed
    automationRunning=running
    if(changed)refreshTile()
+   quickButtons.forEach{it.isEnabled=running}
    target.isEnabled=!running
    manualSend.isEnabled=!running;automatic.isEnabled=!running;shortcut.isEnabled=!running
    val service=AutomationAccessibility.instance
