@@ -8,17 +8,14 @@ class AntiStuckTest {
   check(engine.evaluate("ответ 1",5).step==1)
  }
  @Test fun escalation(){
-  repeat(2){i->
-   check(engine.evaluate("Ошибка сети",2).command==null)
-   check(engine.evaluate("Ошибка сети",2).step==i+1)
-  }
-  engine.evaluate("Ошибка сети",2)
+  check(engine.evaluate("Ошибка сети",2).command==null)
+  for(i in 1..3)check(engine.evaluate("Ошибка сети",2).step==i)
   check(engine.evaluate("Ошибка сети",2).stop!=null)
  }
  @Test fun progress(){
   engine.evaluate("Сейчас проверю сборку",2)
   check(engine.evaluate("Попробую ещё раз",2).step==1)
-  check(engine.evaluate("Не исправил сборку",2).note.isBlank())
+  check(engine.evaluate("Не исправил сборку",2).step==2)
   check(engine.evaluate("Исправил сборку, тесты прошли",2).note.isNotBlank())
   engine.evaluate("Без изменений",2)
   check(engine.evaluate("Нет прогресса",2).step==1)

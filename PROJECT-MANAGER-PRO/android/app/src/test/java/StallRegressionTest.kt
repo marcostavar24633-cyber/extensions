@@ -1,0 +1,60 @@
+package com.projectmanagerpro
+import org.junit.Test
+import org.junit.Assert.*
+
+class StallRegressionTest {
+ private val replies=listOf("Нет изменений","Новых коммитов нет","Тесты не выполнены","Разработка не выполнена","Никаких правок не внесено")
+ @Test fun fiveDistinctReports(){
+  val engine=AntiStuckEngine()
+  replies.forEachIndexed{i,response->
+   val decision=engine.evaluate(response,5,turn=i+1)
+   assertEquals(response,i+1,engine.stalls)
+   assertEquals(i==4,decision.stop!=null)
+   engine.evaluate(response,5,turn=i+1)
+   assertEquals(i+1,engine.stalls)
+  }
+ }
+ @Test fun realReportsAndRecovery(){
+  val e=AntiStuckEngine()
+  for(s in listOf("Нет доступа к репозиторию","Ошибка сети","Сборка заблокирована. CI недоступен"))e.evaluate(s,5)
+  assertEquals(3,e.stalls)
+  e.evaluate("На последнем коммите прошли все 98 локальных тестов, Windows и Cloud. Android №320 проверяет установку на эмуляторе.",3)
+  assertEquals(0,e.stalls)
+  e.evaluate("Новых коммитов нет",3)
+  e.evaluate("В ветку отправлены два коммита. Прошли 93 локальных теста, включая неподвижную стрелку, повторяющийся ответ и смену сообщения во время проверки.",3)
+  assertEquals(0,e.stalls)
+  e.evaluate("Нет изменений",3)
+  e.evaluate("Добавил тест для ошибки «40/20» со скриншота. Все 94 локальных теста прошли.",3)
+  assertEquals(0,e.stalls)
+ }
+ @Test fun avoidFalseSignals(){
+  for(s in listOf("Если нет изменений, проверь ветку","Проверил фразу «новых коммитов нет»","Тесты прошли. На Realme ещё не проверено","Исправил сборку, но тесты не выполнены","Ошибок нет","Пример: `нет изменений`")){
+   val e=AntiStuckEngine();e.evaluate(s,3);assertEquals(s,0,e.stalls)
+  }
+ }
+ @Test fun fiveConfirmedTurnsNoPrematureSend(){
+  var now=0L
+  var state=SessionEngine.State()
+  val tasks=java.util.ArrayDeque<Pair<Runnable,Long>>()
+  val sent=mutableListOf<String>()
+  var answer:String?=null
+  val session=SessionEngine(object:SessionEngine.Adapter{
+   override fun attempt(command:String):SessionEngine.Result{sent.add(command);return SessionEngine.Result.CONFIRMED}
+   override fun completedResponse()=answer
+  },{SessionEngine.Config("Продолжай разработку",3,5)},{state=it},{now},{r,d->tasks.add(r to d)})
+  fun tick(){val(r,d)=tasks.removeFirst();now+=d;r.run()}
+  session.start();tick()
+  replies.forEachIndexed{i,reply->
+   answer=null;repeat(3){tick()}
+   assertEquals(i+1,sent.size);assertEquals(i,state.stalls)
+   answer=reply;tick()
+   assertEquals(i+1,state.completed);assertEquals(i+1,state.stalls)
+   if(i<4){repeat(2){tick()};assertEquals(i+1,sent.size);tick()}
+  }
+  assertEquals(5,sent.size);assertEquals(sent[0],sent[1])
+  assertTrue(sent[2].contains("диагностику"))
+  assertTrue(sent[3].contains("независимую"))
+  assertTrue(sent[4].contains("инструменты разработки"))
+  assertFalse(state.running);assertTrue(state.reason.contains("5/5"));assertTrue(tasks.isEmpty())
+ }
+}

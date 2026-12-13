@@ -72,6 +72,9 @@ class OverlayService : Service() {
    setTextColor(0xffcbd5e1.toInt())
    setPadding(dp(4),0,dp(4),dp(2))
   },LinearLayout.LayoutParams(-1,-2))
+  val stallLine=TextView(this).apply{
+   visibility=View.GONE;textSize=14f;setTextColor(0xffffcc80.toInt())
+  }
   val queueLine=TextView(this).apply{visibility=View.GONE;textSize=12f;setTextColor(-1);maxLines=3}
   var completed=0
   var stopNotice=""
@@ -115,6 +118,7 @@ class OverlayService : Service() {
    }
   }
   root.addView(quickBar,LinearLayout.LayoutParams(dp(280),-2))
+  root.addView(stallLine)
   root.addView(queueLine,LinearLayout.LayoutParams(dp(280),-2))
   val details = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; visibility=View.GONE }
   val scroll=ScrollView(this).apply{isFillViewport=false;visibility=View.GONE;addView(details)}
@@ -312,6 +316,8 @@ class OverlayService : Service() {
    trace.record(now,state.reason)
    val changed=running!=state.running
    running=state.running;completed=state.completed
+   stallLine.text="Тупик ${state.stalls}/5"
+   stallLine.visibility=if(state.stalls>0)View.VISIBLE else View.GONE
    automationRunning=running
    if(changed)refreshTile()
    stopNotice=if(!running && state.reason.isNotBlank() &&
@@ -411,8 +417,8 @@ class OverlayService : Service() {
     }
    })
   }
-  val first=EditText(this).apply{hint="Шаг 1 · проверить прогресс";setText(prefs.getString("first",""))}
-  val second=EditText(this).apply{hint="Шаг 2 · сменить подход";setText(prefs.getString("second",""))}
+  val first=EditText(this).apply{hint="Тупик 2/5 · дополнение к диагностике";setText(prefs.getString("first",""))}
+  val second=EditText(this).apply{hint="Тупик 3/5 · независимая задача";setText(prefs.getString("second",""))}
   var limitEdited=false
   for(field in listOf(command,interval,limit,first,second))field.setOnTouchListener{_,event->
    if(event.actionMasked==MotionEvent.ACTION_DOWN){
@@ -519,10 +525,10 @@ class OverlayService : Service() {
   val aiStart=details.childCount
   details.addView(Switch(this).apply{text="Ждать стабильный ответ 5 с вместо 2";isChecked=prefs.getBoolean("strict",false);setOnCheckedChangeListener{_,v->prefs.edit().putBoolean("strict",v).apply()}})
   details.addView(Switch(this).apply{text="Антитупик";isChecked=prefs.getBoolean("antiStuck",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("antiStuck",checked).apply()}})
-  val thresholdLabel=TextView(this).apply{text="Порог повторов · "+prefs.getInt("repeatThreshold",3)}
+  val thresholdLabel=TextView(this).apply{text="Порог похожих ответов · "+prefs.getInt("repeatThreshold",3)}
   details.addView(thresholdLabel)
   details.addView(SeekBar(this).apply{max=3;progress=prefs.getInt("repeatThreshold",3).coerceIn(2,5)-2;setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
-   override fun onProgressChanged(s:SeekBar?,p:Int,u:Boolean){thresholdLabel.text="Порог повторов · "+(p+2);prefs.edit().putInt("repeatThreshold",p+2).apply()}
+   override fun onProgressChanged(s:SeekBar?,p:Int,u:Boolean){thresholdLabel.text="Порог похожих ответов · "+(p+2);prefs.edit().putInt("repeatThreshold",p+2).apply()}
    override fun onStartTrackingTouch(s:SeekBar?){}
    override fun onStopTrackingTouch(s:SeekBar?){}
   })})

@@ -8,7 +8,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  private val clock:()->Long={android.os.SystemClock.elapsedRealtime()},
  private val schedule:(Runnable,Long)->Unit={r,d->Handler(Looper.getMainLooper()).postDelayed(r,d)}) {
  data class Config(val command:String,val intervalSeconds:Int,val maxIterations:Int=1000,val antiStuck:Boolean=true,val repeatThreshold:Int=3,val autoConfirm:Boolean=false,val first:String="",val second:String="")
- data class State(val running:Boolean=false,val completed:Int=0,val reason:String="",val remainingSeconds:Int=0)
+ data class State(val running:Boolean=false,val completed:Int=0,val reason:String="",val remainingSeconds:Int=0,val stalls:Int=0)
  enum class Result { CONFIRMED, WAIT, BLOCKED, UNCERTAIN }
  sealed interface Rollover { data object None:Rollover; data object Waiting:Rollover; data class Ready(val handoff:String):Rollover; data class Blocked(val reason:String):Rollover }
  interface Adapter { fun interruptObservation(){}; fun rollover():Rollover=Rollover.None; fun intervalProblem():String?=null; fun recoverableIntervalProblem(reason:String):Boolean=false; fun transientFocus():Boolean=false; fun progress():String?=null; fun attempt(command:String):Result; fun completedResponse():String?=null; fun problem():String?=null; fun editing():Boolean=false }
@@ -64,14 +64,14 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   quick.clear();inFlight=null;quickFlight=false;quickResponse=false;quickPausedAt=null;quickSavedAnchor=null
   generation++;publish(state.copy(running=false,reason=reason,remainingSeconds=0))
  }
- private fun publish(next:State){state=next;changed(next)}
+ private fun publish(next:State){state=next.copy(stalls=antiStuck.stalls);changed(state)}
  private fun step(){
   if(!state.running)return
   val c=settings()
   if(adapter.editing()){publish(state.copy(reason="Редактирование",remainingSeconds=0));later(500);return}
-  if(!c.antiStuck && correctionStep>0){
+  if(!c.antiStuck && (correctionStep>0 || antiStuck.stalls>0)){
    antiStuck.reset()
-   nextCommand=null
+   if(correctionStep>0)nextCommand=null
    correctionStep=0
    intervalNote="Интервал"
   }
@@ -135,7 +135,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
     later(0L);return
    }
   }
-  if(!responseDue && inFlight==null && remaining>0 && !(quick.size>0 && handoffCommand==null && nextCommand==null)){publish(state.copy(remainingSeconds=((remaining+999)/1000).toInt(),reason=intervalNote));later(minOf(1000L,remaining));return}
+  if(!responseDue && inFlight==null && remaining>0 && !(quick.size>0 && handoffCommand==null && (nextCommand==null || correctionStep>0))){publish(state.copy(remainingSeconds=((remaining+999)/1000).toInt(),reason=intervalNote));later(minOf(1000L,remaining));return}
   if(state.remainingSeconds!=0)publish(state.copy(remainingSeconds=0,reason=""))
   if(responseDue){
    val response=adapter.completedResponse()
@@ -153,15 +153,15 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
     publish(state.copy(reason="Ответ на быструю команду получен"))
     later(0);return
    }
-   val decision=antiStuck.evaluate(response,c.repeatThreshold,c.autoConfirm,c.antiStuck)
+   val decision=antiStuck.evaluate(response,c.repeatThreshold,c.autoConfirm,c.antiStuck,turn=state.completed)
    if(decision.stop!=null){stop(decision.stop);return}
    nextCommand=decision.command
    correctionStep=decision.step
    intervalNote=decision.note.ifBlank{"Интервал"}
    if(decision.note.isNotBlank())publish(state.copy(reason=decision.note))
    if(state.completed>=c.maxIterations){
-    if(quick.size==0 || decision.command!=null){stop("Завершено");return}
-    quickOnly=true
+    if(quick.size==0 || (decision.command!=null && correctionStep==0)){stop("Завершено");return}
+    nextCommand=null;correctionStep=0;quickOnly=true
    }
    lastConfirmed=clock();waitStarted=clock()
    publish(state.copy(reason=intervalNote,remainingSeconds=c.intervalSeconds.coerceIn(1,3600)))
@@ -170,14 +170,14 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   if(inFlight==null && nextCommand=="Да, продолжай" && !c.autoConfirm){stop("Подтверждение отключено");return}
   val normalCommand=handoffCommand ?: when {
    correctionStep>0 && c.antiStuck -> {
-    val custom=if(correctionStep==1)c.first else c.second
-    val correction=custom.trim().ifBlank{requireNotNull(nextCommand)}
+    val custom=when(correctionStep){1->c.first;2->c.second;else->""}
+    val correction=listOf(requireNotNull(nextCommand),custom.trim()).filter{it.isNotBlank()}.joinToString("\n")
     c.command+"\n"+correction+"\nСохраняй исходную цель. Не обходи ограничения. Если нужно моё участие, остановись и сообщи об этом."
    }
    else -> nextCommand ?: c.command
   }
   if(inFlight==null){
-   val selected=if(handoffCommand==null && nextCommand==null)quick.claim() else null
+   val selected=if(handoffCommand==null && (nextCommand==null || correctionStep>0))quick.claim() else null
    quickFlight=selected!=null
    if(quickFlight){quickSavedAnchor=lastConfirmed;quickPausedAt=now}
    // Start the preparation timeout once per command, never on a WAIT poll.
