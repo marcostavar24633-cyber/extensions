@@ -91,6 +91,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   pendingReply=null;generation++;publish(state.copy(running=false,reason=reason,remainingSeconds=0))
  }
  private fun publish(next:State){state=next.copy(stalls=antiStuck.stalls,level=antiStuck.level,cycle=antiStuck.cycle,stallReason=antiStuck.reason);changed(state)}
+ private fun iterationLimitReached(c:Config)=!(c.antiStuck && c.infinity) && state.completed>=c.maxIterations
  private fun intervalSeconds(c:Config,now:Long):Int {
   val delay=if(cyclePause && correctionStep>0 && c.infinity && c.antiStuck)c.cycleSeconds else c.intervalSeconds
   return maxOf(if(activeCi(now))60 else 1,delay.coerceIn(1,3600))
@@ -109,7 +110,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    correctionStep=0
    intervalNote="Интервал"
   }
-  if(pendingReply==null && !quickOnly && state.completed<c.maxIterations && handoffCommand==null && inFlight==null && !quickResponse){
+  if(pendingReply==null && !quickOnly && !iterationLimitReached(c) && handoffCommand==null && inFlight==null && !quickResponse){
    when(val transition=adapter.rollover()){
     Rollover.None->{if(rolloverSince!=null){stop("Переход в новый чат не подтверждён");return}}
     Rollover.Waiting->{
@@ -145,7 +146,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   }
   lostSince=null
   if(!responseDue && quickOnly && quick.size==0){stop("Быстрые команды выполнены");return}
-  if(!responseDue && !quickOnly && (c.command.isBlank()||state.completed>=c.maxIterations)){
+  if(!responseDue && !quickOnly && (c.command.isBlank()||iterationLimitReached(c))){
    if(quick.size==0 || inFlight!=null || handoffCommand!=null || nextCommand!=null){stop("Лимит или пустая команда");return}
    quickOnly=true
   }
@@ -219,7 +220,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    correctionStep=decision.step
    intervalNote=decision.note.ifBlank{"Интервал"}
    if(decision.note.isNotBlank())publish(state.copy(reason=decision.note))
-   if(state.completed>=c.maxIterations){
+   if(iterationLimitReached(c)){
     if(quick.size==0 || (decision.command!=null && correctionStep==0)){stop("Завершено");return}
     nextCommand=null;correctionStep=0;quickOnly=true
    }
