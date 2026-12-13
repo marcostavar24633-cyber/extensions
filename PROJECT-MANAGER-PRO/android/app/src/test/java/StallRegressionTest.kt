@@ -237,4 +237,13 @@ class StallRegressionTest {
    previous=next
   }
  }
+ @Test fun evictedTurnRequiresFreshStabilityAfterFocusGap(){
+  val gate=ResponseGate()
+  gate.begin("old",4)
+  assertNull(gate.observe("new",false,100,false,3,true))
+  gate.interruptObservation()
+  assertNull(gate.observe("new",false,10000,false,3,true))
+  assertNull(gate.observe("new",false,14999,false,3,true))
+  assertEquals("new",gate.observe("new",false,15000,false,3,true))
+ }
 }
