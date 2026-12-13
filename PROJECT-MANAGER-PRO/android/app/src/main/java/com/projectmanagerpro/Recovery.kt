@@ -13,18 +13,19 @@ internal object Recovery {
  private val scopes=listOf("граничные случаи","обработка ошибок","совместимость","доступность","сохранение данных","производительность","тестовое покрытие","устойчивость к прерываниям")
  private val methods=listOf("минимальный воспроизводимый пример","регрессионный тест","анализ истории изменений","статический анализ","сравнение с документацией","проверка инвариантов","изоляция зависимостей","проверка на тестовых данных","анализ потока данных","проверка контрактов API","проверка конфигурации","интеграционный тест","анализ журналов без секретов","проверка жизненного цикла","проверка миграции","модульный тест","проверка отказов","проверка конкурентных операций","проверка обратимости","анализ зависимостей","проверка локализации","проверка пограничных значений","проверка восстановления состояния","проверка ресурсных ограничений","проверка разрешений без их изменения")
  // Only trusted, locally generated approaches are inserted into a prompt.
- // Each level has its own cursor, retained across progress and chat rollover.
+ private val areas=listOf("основной сценарий","точки входа","интерфейсы между компонентами","настройки","нештатные сценарии")
+ // Traverse the product without repetition, even after progress or chat rollover.
  class Search {
-  private val used=IntArray(5)
-  fun clear()=used.fill(0)
+  private var used=0
+  fun clear(){used=0}
   fun guidance(level:Int):String {
-   val index=used[level-1]
+   val index=used++
    val pass=index/(scopes.size*methods.size)
-   val area=if(pass==0)"" else " Выбери другой, ещё не проверенный модуль №$pass."
-   used[level-1]++
+   val area=areas[pass%areas.size]
+   val batch=pass/areas.size+1
    val scope=scopes[index%scopes.size]
-   val method=methods[(index/scopes.size+index%scopes.size+level-1)%methods.size]
-   return "Новый подход $level.${index+1} — $scope, $method.$area Сверься со всеми предыдущими попытками сеанса. Исключи уже испробованные сочетания задачи и способа решения. Укажи выбранный подход в отчёте. Если безопасных вариантов не осталось, заверши ответ строкой ПРОГРЕСС НЕВОЗМОЖЕН."
+   val method=methods[(index/scopes.size+index%scopes.size)%methods.size]
+   return "Уровень $level, поиск №${index+1}. Пакет $batch, $area. Проверь направление «$scope». Метод — $method. Сверься со всеми предыдущими попытками сеанса. Исключи уже испробованные сочетания задачи и способа решения. Укажи выбранный подход в отчёте. Если безопасных вариантов не осталось, заверши ответ строкой ПРОГРЕСС НЕВОЗМОЖЕН."
   }
  }
 }

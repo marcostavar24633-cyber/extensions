@@ -36,6 +36,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  private var pendingReply:String?=null
  private var checking=false
  private var cyclePause=false
+ private var turnBase:VerifiedProgress.Snapshot?=null
  private var changedHead:String?=null
  internal fun observeGitHub(snapshot:VerifiedProgress.Snapshot?):Boolean {
   if(!state.running)return false
@@ -75,7 +76,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  }
  private fun begin(standalone:Boolean){
   pendingReply=null;checking=false;cyclePause=false
-  ciObservedAt=null;ciActive=false;observedHead=null;changedHead=null
+  turnBase=null;ciObservedAt=null;ciActive=false;observedHead=null;changedHead=null
   baselinePending=!standalone && settings().github && settings().antiStuck
   quickOnly=standalone
   inFlight=null;quickFlight=false;quickResponse=false;quickPausedAt=null;quickSavedAnchor=null
@@ -205,7 +206,11 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
     publish(state.copy(reason="Ответ на быструю команду получен"))
     later(0);return
    }
-   val verified=changedHead!=null && ciObservedAt?.let{now-it in 0L..90000L}==true
+   val base=turnBase
+   val head=observedHead
+   val verified=changedHead!=null && base?.tree!=null && head?.tree!=null &&
+    base.repository==head.repository && base.branch==head.branch && base.tree!=head.tree &&
+    ciObservedAt?.let{now-it in 0L..90000L}==true
    changedHead=null
    val decision=antiStuck.evaluate(response,c.repeatThreshold,c.autoConfirm,c.antiStuck,turn=state.completed,stallLimit=c.stallLimit,verifiedChange=verified,github=c.github,infinity=c.infinity)
    if(decision.stop!=null){stop(decision.stop);return}
@@ -239,7 +244,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   if(inFlight==null){
    val selected=if(handoffCommand==null && (nextCommand==null || correctionStep>0))quick.claim() else null
    quickFlight=selected!=null
-   if(!quickFlight)changedHead=null
+   if(!quickFlight){turnBase=observedHead;changedHead=null}
    if(quickFlight){quickSavedAnchor=lastConfirmed;quickPausedAt=now}
    // Start the preparation timeout once per command, never on a WAIT poll.
    waitStarted=now

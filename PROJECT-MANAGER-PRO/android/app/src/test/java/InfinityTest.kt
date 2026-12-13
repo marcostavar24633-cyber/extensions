@@ -4,6 +4,16 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class InfinityTest {
+ @Test fun noRepeatedSuggestionsInThousandTurns(){
+  val search=Recovery.Search()
+  val seen=mutableSetOf<String>()
+  repeat(1000){
+   val suggestion=search.guidance(it%5+1).substringAfter("Пакет 1, ")
+   assertTrue(seen.add(suggestion))
+  }
+  search.clear()
+  assertTrue(search.guidance(1).contains("поиск №1."))
+ }
  @Test fun ambiguousRepeatCountsOnce(){
   val e=AntiStuckEngine()
   e.evaluate("Одинаковый ответ",2,turn=1)
@@ -30,7 +40,7 @@ class InfinityTest {
   assertEquals(0,e.stalls)
   assertEquals("",e.reason)
   assertEquals(1,e.cycle)
-  for(text in listOf("Нужно ваше разрешение","Безопасных вариантов больше нет","Требуется доступ","ПРОГРЕСС НЕВОЗМОЖЕН","Удалить данные?"))
+  for(text in listOf("Нужно ваше разрешение","Безопасных вариантов больше нет","Требуется доступ","Предоставьте доступ","Жду вашего разрешения","Нет безопасных задач","ПРОГРЕСС НЕВОЗМОЖЕН","Удалить данные?"))
    assertNotNull(e.evaluate(text,3,github=true,infinity=true,verifiedChange=true).stop)
  }
  @Test fun cycleClockAndCustomCommands(){
@@ -56,5 +66,50 @@ class InfinityTest {
   assertEquals(61000L,sends[6].first-sends[5].first)
   assertEquals(2,state.cycle)
   assertEquals(1,state.level)
+ }
+
+ @Test fun noResultEvenWithUnrelatedWording(){
+  val e=AntiStuckEngine()
+  listOf("Изучаю структуру","Осталось разобраться с очередью","Перехожу к сборке").forEachIndexed{i,response->
+   assertEquals(i+1,e.evaluate(response,3,infinity=true).step)
+  }
+ }
+ @Test fun freshCheckWaitsAndRejectsRevertedTree(){
+  var now=0L
+  var state=SessionEngine.State()
+  val queue=java.util.ArrayDeque<Pair<Runnable,Long>>()
+  var finish:(()->Unit)?=null
+  var sends=0
+  val session=SessionEngine(object:SessionEngine.Adapter{
+   override fun refreshFiles(done:()->Unit){finish=done}
+   override fun attempt(command:String):SessionEngine.Result{
+    sends++
+    return SessionEngine.Result.CONFIRMED
+   }
+   override fun completedResponse()="Исправил сборку, тесты прошли"
+  },{SessionEngine.Config("Цель",1,github=true,infinity=true)},{state=it},{now},{r,d->queue.add(r to d)})
+  fun tick(){val(r,d)=queue.remove();now+=d;r.run()}
+  val a=VerifiedProgress.Snapshot("org/project","main","a".repeat(40),tree="b".repeat(40))
+  val b=a.copy(sha="c".repeat(40),tree="d".repeat(40),parents=setOf(a.sha))
+  val revert=a.copy(sha="e".repeat(40),parents=setOf(b.sha))
+  session.start()
+  tick()
+  assertEquals(0,sends)
+  session.observeGitHub(a)
+  tick();tick()
+  session.observeGitHub(b)
+  repeat(4){tick()}
+  assertEquals(1,sends)
+  session.observeGitHub(revert)
+  finish!!();tick()
+  assertEquals(1,state.stalls)
+  tick();tick()
+  session.observeGitHub(b.copy(parents=emptySet(),comparedBase=revert.sha))
+  finish!!();tick()
+  assertEquals(0,state.stalls)
+  tick();tick()
+  session.observeGitHub(null)
+  finish!!();tick()
+  assertEquals(1,state.stalls)
  }
 }

@@ -18,7 +18,7 @@ class AntiStuckEngine {
  fun reset(newSession:Boolean=true){if(newSession)search.clear();reason="";recentResults.clear();history.clear();stalls=0;lastTurn=0;confirmed=false}
 
  private val intervention=Regex("требуется (подтверждение пользователя|вмешательство пользователя|ваше подтверждение|доступ)|подтвердите|введите (код|пароль)|выберите вариант|предоставьте доступ|разрешите доступ|requires your confirmation|please confirm|permission required|enter (your |the )?(password|code)")
- private val taskBlock=Regex("требуется (вмешательство пользователя|доступ)|нужно (ваше участие|участие пользователя)|без вашего участия|предоставьте доступ|requires user intervention")
+ private val taskBlock=Regex("требуется (вмешательство пользователя|доступ)|нужно (ваше участие|участие пользователя)|без вашего участия|requires user intervention")
  private val protectedRequest=Regex("подтвердите|подтверждение|пароль|секрет|токен|введите код|разрешите|permission|password|confirm|secret|token")
  private val failure=Regex("""(?<![\p{L}\p{N}])(ошибка|failed|error)(?![\p{L}\p{N}])""")
  private fun sample(text:String):Sample {
@@ -40,8 +40,8 @@ class AntiStuckEngine {
   if(turn!=null)lastTurn=turn
   if(response.isNullOrBlank())return Decision(stop="Ответ недоступен для анализа")
   val text=response.lowercase().replace(Regex("""\s+""")," ").trim()
-  if(Regex("требуется доступ|дайте доступ|подтвердить действие|требуется согласие|нужн[оаы]? (ваше |ваши |ваш )?(разрешение|согласие|подтверждение|доступ)|требуется (ваше )?разрешение|без (вашего )?разрешения|запросить разрешение|need your (permission|approval)|approval required").containsMatchIn(text))return Decision(stop="Нужно разрешение пользователя")
-  if(Regex("безопасных (доступных )?(задач|вариантов|способов|действий) (больше )?(нет|не осталось)|все безопасные варианты исчерпаны|no safe (options|tasks) (left|remain)").containsMatchIn(text))return Decision(stop="Безопасные варианты исчерпаны")
+  if(Regex("предоставьте доступ|требуется доступ|дайте доступ|разрешите|нужно получить (ваше )?разрешение|нужен (ваш )?доступ|требуется (ваше )?одобрение|жду (вашего )?(подтверждения|разрешения)|необходимо (ваше )?(разрешение|подтверждение)|подтвердить действие|требуется согласие|нужн[оаы]? (ваше |ваши |ваш )?(разрешение|согласие|подтверждение|доступ)|требуется (ваше )?разрешение|без (вашего )?разрешения|запросить разрешение|need your (permission|approval)|approval required").containsMatchIn(text))return Decision(stop="Нужно разрешение пользователя")
+  if(Regex("не осталось безопасных|больше нет безопасных|нет безопасных (задач|вариантов|способов|действий)|безопасных (доступных )?(задач|вариантов|способов|действий) (больше )?(нет|не осталось)|все безопасные варианты исчерпаны|no safe (options|tasks) (left|remain)").containsMatchIn(text))return Decision(stop="Безопасные варианты исчерпаны")
   if(response.lineSequence().lastOrNull{it.isNotBlank()}?.trim()?.trimEnd('.','!')?.equals("ПРОГРЕСС НЕВОЗМОЖЕН",ignoreCase=true)==true)return Decision(stop="Антитупик · прогресс невозможен")
   if(autoConfirm && text in setOf("продолжить разработку?","продолжать работу?")){
    if(confirmed)return Decision(stop="Повторный запрос подтверждения: нужна проверка")
@@ -89,6 +89,7 @@ class AntiStuckEngine {
    repeats(1)->if(current.kind=="ошибка")"повтор ошибки" else "повтор ответа"
    repeats(2)->"цикл из двух ответов"
    (3..5).any{repeats(it)}->"цикл из нескольких ответов"
+   infinity->"нет нового результата"
    else->return Decision()
   }
   reason=cause
