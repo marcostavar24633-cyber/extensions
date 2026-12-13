@@ -8,7 +8,7 @@ class AntiStuckTest {
   check(engine.evaluate("ответ 1",5).step==1)
  }
  @Test fun escalation(){
-  check(engine.evaluate("Ошибка сети",2).command==null)
+  check(engine.evaluate("Ошибка сети",2).command.orEmpty().contains("конкретную незавершённую задачу"))
   for(i in 1..3)check(engine.evaluate("Ошибка сети",2).step==i)
   check(engine.evaluate("Ошибка сети",2).stop!=null)
  }
