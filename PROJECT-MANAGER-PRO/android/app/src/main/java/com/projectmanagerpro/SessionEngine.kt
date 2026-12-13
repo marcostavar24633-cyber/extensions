@@ -92,9 +92,9 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  }
  private fun publish(next:State){state=next.copy(stalls=antiStuck.stalls,level=antiStuck.level,cycle=antiStuck.cycle,stallReason=antiStuck.reason);changed(state)}
  private fun iterationLimitReached(c:Config)=!(c.antiStuck && c.infinity) && state.completed>=c.maxIterations
- private fun intervalSeconds(c:Config,now:Long):Int {
+ private fun intervalSeconds(c:Config):Int {
   val delay=if(cyclePause && correctionStep>0 && c.infinity && c.antiStuck)c.cycleSeconds else c.intervalSeconds
-  return maxOf(if(activeCi(now))60 else 1,delay.coerceIn(1,3600))
+  return delay.coerceIn(1,3600)
  }
  private fun step(){
   if(!state.running)return
@@ -156,7 +156,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    later(500);return
   }
   baselinePending=false
-  val interval=intervalSeconds(c,now)
+  val interval=intervalSeconds(c)
   if(!c.infinity && c.antiStuck && correctionStep>0 && antiStuck.stalls>=c.stallLimit && inFlight==null){
    stop("Антитупик · достигнут лимит");return
   }
@@ -179,7 +179,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
     later(0L);return
    }
   }
-  if(!responseDue && inFlight==null && remaining>0 && !(quick.size>0 && handoffCommand==null && (nextCommand==null || correctionStep>0))){publish(state.copy(remainingSeconds=((remaining+999)/1000).toInt(),reason=if(activeCi(now))"GitHub CI · ожидание · "+intervalNote else intervalNote));later(minOf(1000L,remaining));return}
+  if(!responseDue && inFlight==null && remaining>0 && !(quick.size>0 && handoffCommand==null && (nextCommand==null || correctionStep>0))){publish(state.copy(remainingSeconds=((remaining+999)/1000).toInt(),reason=if(activeCi(now))"GitHub CI · сборка активна · "+intervalNote else intervalNote));later(minOf(1000L,remaining));return}
   if(state.remainingSeconds!=0)publish(state.copy(remainingSeconds=0,reason=""))
   if(responseDue){
    if(checking){later(500);return}
@@ -225,7 +225,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
     nextCommand=null;correctionStep=0;quickOnly=true
    }
    lastConfirmed=clock();waitStarted=clock()
-   publish(state.copy(reason=intervalNote,remainingSeconds=intervalSeconds(c,clock())))
+   publish(state.copy(reason=intervalNote,remainingSeconds=intervalSeconds(c)))
    later(1000L);return
   }
   if(inFlight==null && nextCommand=="Да, продолжай" && !c.autoConfirm){stop("Подтверждение отключено");return}
