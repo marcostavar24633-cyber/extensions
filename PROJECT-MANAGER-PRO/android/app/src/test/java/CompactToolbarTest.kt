@@ -36,4 +36,47 @@ class CompactToolbarTest {
   assertNull(parseWebReply(turn+toolbar,command,false).answer)
   assertNull(parseWebReply(turn.dropLast(1)+toolbar,command,true).answer)
  }
+ @Test fun realme401GenerationThenIdleWithFooter(){
+  val gate=ResponseGate()
+  gate.begin(null,20)
+  val footer=WebPart("ChatGPT может допускать ошибки.")
+  val parts=turn+toolbar+footer
+  val old=parseWebReply(parts,command,true,false)
+  assertNull(old.answer)
+  assertTrue(old.reason.contains("после копирования есть текст"))
+  assertNull(gate.observe(null,true,5000,true,21))
+  val parsed=parseWebReply(parts,command,gate.newUserTurn(21),true)
+  assertEquals(reply,parsed.answer)
+  assertTrue(parsed.compact)
+  assertNull(gate.observe(parsed.answer,false,9000,parsed.compact,21))
+  assertNull(gate.observe(parsed.answer,false,11000,parsed.compact,21))
+  assertEquals(reply,gate.observe(parsed.answer,false,14000,parsed.compact,21))
+  assertNull(parseWebReply(parts,command,false,true).answer)
+  assertNull(parseWebReply(parts+WebPart("Остальная часть ответа"),command,true,true).answer)
+ }
+ @Test fun voiceModeAndNestedCopyRequireGeneration(){
+  val buttons=toolbar.toMutableList()
+  buttons[0]=buttons.first().copy(actionable=false,structuralRole="кнопка ответа")
+  buttons[4]=buttons[4].copy(text="Начать голосовой режим")
+  assertNull(parseWebReply(turn+buttons,command,true,false).answer)
+  assertEquals(reply,parseWebReply(turn+buttons,command,true,true).answer)
+  assertNull(parseWebReply(turn+buttons.take(1),command,true,true).answer)
+  assertNull(parseWebReply(turn+buttons+toolbar[4],command,true,true).answer)
+ }
+ @Test fun threeCharacterDraftBlocksNextSend(){
+  var now=0L
+  var state=SessionEngine.State()
+  val tasks=java.util.ArrayDeque<Pair<Runnable,Long>>()
+  var sends=0
+  val session=SessionEngine(object:SessionEngine.Adapter{
+   override fun attempt(command:String):SessionEngine.Result{sends++;return SessionEngine.Result.CONFIRMED}
+   override fun problem()=if(now>=31000)"Возможный черновик · символов 3" else null
+   override fun editing()=now in 26000L..28999L
+   override fun completedResponse():String?=null
+  },{SessionEngine.Config(command,5,10)},{state=it},{now},{r,d->tasks.add(r to d)})
+  session.start()
+  repeat(50){if(tasks.isNotEmpty()){val(r,d)=tasks.removeFirst();now+=d;r.run()}}
+  assertEquals(1,sends);assertEquals(1,state.completed);assertEquals(0,state.stalls)
+  assertFalse(state.running);assertTrue(state.reason.contains("черновик"))
+ }
 }

@@ -34,18 +34,36 @@ data class ReplyInspection(val answer:String?,val reason:String,val compact:Bool
 
 // Realme may expose the composer immediately after the final Copy control.
 // Only a fresh user turn with a clear composer can use this weaker toolbar.
-private fun compactEnd(body:List<WebPart>):Int {
+private val addFiles=setOf("добавить файлы и другое","add files and more","добавить файлы","add files")
+private val dictateLabels=setOf("диктовать","dictate")
+private val voiceLabels=setOf("начать голосовой режим","голосовой режим","start voice mode","use voice mode")
+private val footer=setOf("chatgpt может допускать ошибки","chatgpt can make mistakes",
+ "chatgpt может допускать ошибки. проверяйте важную информацию","chatgpt can make mistakes. check important info")
+private data class CompactCheck(val end:Int=-1,val issue:String="")
+private fun compactEnd(body:List<WebPart>,observedGeneration:Boolean):CompactCheck {
  val buttons=body.indices.filter{body[it].button}
- val index=buttons.singleOrNull{actionLabel(body[it].text) in copyLabels} ?: return -1
- if(index<1 || !body[index].actionable)return -1
+ val copies=buttons.filter{actionLabel(body[it].text) in copyLabels}
+ val index=copies.singleOrNull() ?: return CompactCheck(issue="копирование: "+copies.size)
+ if(index<1)return CompactCheck(issue="нет текста перед кнопкой")
+ if(!body[index].actionable && !(observedGeneration && body[index].structuralRole=="кнопка ответа"))
+  return CompactCheck(issue="копирование без действия")
  val tail=body.drop(index+1)
- if(tail.any{!it.button && normalized(it.text).isNotBlank()})return -1
  val labels=tail.filter{it.button}.map{actionLabel(it.text)}
- if(labels.firstOrNull() !in setOf("добавить файлы и другое","add files and more"))return -1
- val dictate=labels.indexOfFirst{it in setOf("диктовать","dictate")}
- if(dictate !in 1..2 || !sendName(labels.getOrNull(dictate+1).orEmpty()))return -1
- if(labels.count(::sendName)!=1)return -1
- return index
+ if(labels.firstOrNull() !in addFiles)return CompactCheck(issue="нет панели ввода")
+ val dictate=labels.indexOfFirst{it in dictateLabels}
+ if(dictate !in 1..2)return CompactCheck(issue="не найдена диктовка")
+ val last=labels.getOrNull(dictate+1).orEmpty()
+ val voice=observedGeneration && last in voiceLabels
+ if(!voice && !sendName(last))return CompactCheck(issue="нет кнопки отправки")
+ if(labels.count{sendName(it) || it in voiceLabels}!=1)return CompactCheck(issue="неоднозначная панель")
+ // Never truncate an answer at a Copy button inside code. Permit only
+ // known UI metadata after observing generation and a return to idle.
+ for(part in tail){
+  if(part.button || normalized(part.text).isBlank())continue
+  if(!observedGeneration || part.actionable || part.heading || actionLabel(part.text) !in footer)
+   return CompactCheck(issue="после копирования есть текст")
+ }
+ return CompactCheck(index)
 }
 // Merge only adjacent role aliases. A separated heading may mark a different turn.
 private fun compactRoles(raw:List<WebPart>):List<WebPart> {
@@ -92,7 +110,7 @@ private fun matchesPrompt(parts:List<String>,expected:String):Boolean {
   parts[1].length<expected.length
 }
 
-fun parseWebReply(parts:List<WebPart>,command:String,freshAndClear:Boolean=false):ReplyInspection {
+fun parseWebReply(parts:List<WebPart>,command:String,freshAndClear:Boolean=false,observedGeneration:Boolean=false):ReplyInspection {
  val compact=compactRoles(parts)
  if(command.isBlank())return ReplyInspection(null,"нет отправленной команды")
  val lastUser=compact.indexOfLast{it.role() in userHeadings}
@@ -155,8 +173,9 @@ fun parseWebReply(parts:List<WebPart>,command:String,freshAndClear:Boolean=false
   actionLabel(body[i-1].text) in copyLabels &&
   body.drop(i+1).none{it.role() in botHeadings || it.role() in userHeadings}}?.minus(1) ?: -1
  val standard=if(direct>=0)direct else if(copy>=0)copy else shared
- val end=if(standard<0 && freshAndClear)compactEnd(body) else standard
- if(end<1)return ReplyInspection(null,"не найдены действия завершённого ответа")
+ val check=if(standard<0 && freshAndClear)compactEnd(body,observedGeneration) else CompactCheck(standard)
+ val end=check.end
+ if(end<1)return ReplyInspection(null,"не найдены действия завершённого ответа"+if(check.issue.isEmpty())"" else " · "+check.issue)
  val answer=body.take(end).filterNot{it.button}.joinToString("\n"){it.text}.takeIf{it.isNotBlank()}
  return ReplyInspection(answer,if(answer==null)"пустой ответ" else "ответ найден",compact=standard<0 && answer!=null)
 }

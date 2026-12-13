@@ -18,6 +18,7 @@ class ResponseGate {
  private var baseline:Int?=null
  fun interruptObservation(){sample=null}
  fun begin(previous:String?,turns:Int?=null){before=previous;baseline=turns;sample=null}
+ fun turnDiagnostic(turns:Int?)=(baseline?.toString() ?: "—")+" → "+(turns ?: "—")
  fun newUserTurn(turns:Int?)=baseline?.let{turns==it+1} ?: false
  fun eligible(answer:String?,turns:Int?):Boolean {
   if(answer.isNullOrBlank())return false

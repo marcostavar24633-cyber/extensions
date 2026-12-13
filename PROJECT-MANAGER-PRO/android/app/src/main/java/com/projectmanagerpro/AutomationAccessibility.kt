@@ -124,6 +124,7 @@ class AutomationAccessibility : AccessibilityService() {
  private val gate=ResponseGate()
  fun interruptObservation()=gate.interruptObservation()
  private val fastReply=FastReply()
+ private var observedGeneration=false
  private var compactReply=false
  private var webTurns:Int?=null
  fun clearSession(){
@@ -204,7 +205,7 @@ class AutomationAccessibility : AccessibilityService() {
  }
  fun completedResponse(strict:Boolean):String? {
   val state=inspectChat()
-  if(state.generating)recordReplySnapshot("Этап: генерация ответа")
+  if(state.generating){observedGeneration=true;recordReplySnapshot("Этап: генерация ответа")}
   val candidate=if(state.ready)answer(state.inputClear) else null
   val eligible=gate.eligible(candidate,webTurns)
   val following=!eligible && (state.ready || state.generating) && followResponse()
@@ -270,7 +271,7 @@ class AutomationAccessibility : AccessibilityService() {
     return SessionEngine.Result.WAIT
    }
    progress=when(receipt(if(manual)0L else age(),snapshot.commandPresent,snapshot.generating)){
-    Receipt.CONFIRMED->{resetPending();return SessionEngine.Result.CONFIRMED}
+    Receipt.CONFIRMED->{observedGeneration=snapshot.generating;resetPending();return SessionEngine.Result.CONFIRMED}
     Receipt.TIMEOUT_TEXT->return fail("${actionStatus()} · текст остался в поле. Проверьте историю. Повтор отменён")
     Receipt.TIMEOUT_RESPONSE->return fail("${actionStatus()} · ответ не подтверждён за 20 с. Проверьте историю. Повтор отменён")
     Receipt.WAIT_TEXT->"${actionStatus()} · текст ещё в поле"
@@ -293,6 +294,7 @@ class AutomationAccessibility : AccessibilityService() {
   val expected=staged
   if(expected==null){
    recordReplySnapshot("Этап: подготовка отправки · длина команды "+command.length)
+   observedGeneration=false
    sentCommand=command;acceptedAnswer=null;acceptedTurns=null
    gate.begin(answer(),webTurns)
    promptEvidence="";completionEvidence=""
@@ -506,9 +508,10 @@ class AutomationAccessibility : AccessibilityService() {
      val rect=android.graphics.Rect();n.getBoundsInScreen(rect)
      val parent=n.parent
      structure.add("#"+parts.size+" class="+n.className+" parent="+parent?.className+" siblings="+parent?.childCount+" visible="+n.isVisibleToUser+" bounds="+rect.toShortString()+" length="+content.length+" heading="+heading+" button="+button+" click="+actionable)
-     parts.add(WebPart(content.toString(),heading,button,actionable,
+     parts.add(WebPart(content.toString(),heading,button,actionable || iconAction,
       when{
-       id in setOf("copy-turn-action-button","edit-turn-action-button")->"управление"
+       id=="copy-turn-action-button"->"кнопка ответа"
+       id=="edit-turn-action-button"->"управление"
        n.parent?.canClick()==true->"дочерний узел действия"
        n.parent?.childCount==1->"единственный дочерний"
        n.parent!=null->"соседний текст"
@@ -525,11 +528,13 @@ class AutomationAccessibility : AccessibilityService() {
   if(web){
    webTurns=userTurns(parts)
    val fresh=gate.newUserTurn(webTurns)
-   val parsed=parseWebReply(parts,sentCommand.orEmpty(),clearComposer && fresh)
+   val parsed=parseWebReply(parts,sentCommand.orEmpty(),clearComposer && fresh,observedGeneration)
    compactReply=parsed.compact
    // Never combine old prompt text with controls from a later poll.
    promptEvidence="";completionEvidence=""
-   replyDiagnostic=parsed.reason+" · элементов управления: "+parts.count{it.button}
+   replyDiagnostic=parsed.reason+" · ход "+gate.turnDiagnostic(webTurns)+
+    " · поле "+(if(clearComposer)"пустое" else "не подтверждено")+" · генерация "+(if(observedGeneration)"была" else "не замечена")+
+    " · элементов управления: "+parts.count{it.button}
    if(parsed.answer==null){
     val last=parts.indexOfLast{it.heading && it.text.trim().trimEnd(':').lowercase(java.util.Locale.ROOT) in setOf("you said","вы сказали","вы написали","вы")}
     if(capturePromptEvidence && fresh && last>=0 && parsed.reason.startsWith("команда не совпадает")){
