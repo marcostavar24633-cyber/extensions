@@ -200,6 +200,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    Result.BLOCKED->{stop("Требуется вмешательство");return}
    Result.UNCERTAIN->{stop(adapter.progress() ?: "Отправка не подтверждена");return}
   }
-  if(state.running)later(1000L)
+  // Poll only the pending send faster; response observation and safety gates are unchanged.
+  if(state.running)later(if(result==Result.WAIT)250L else 1000L)
  }
 }
