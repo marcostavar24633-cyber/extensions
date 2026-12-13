@@ -143,7 +143,7 @@ class StallRegressionTest {
   gate.begin("Предыдущий ответ",4)
   assertFalse(gate.eligible("Новый ответ",4))
   assertFalse(gate.eligible("Предыдущий ответ",4,true))
-  assertFalse(gate.eligible("Новый ответ",3,true))
+  assertFalse(gate.eligible("Новый ответ",2,true))
   assertNull(gate.observe("Новый ответ",false,0,false,4,true))
   assertNull(gate.observe("Новый ответ",false,4999,false,4,true))
   assertEquals("Новый ответ",gate.observe("Новый ответ",false,5000,false,4,true))
@@ -209,5 +209,18 @@ class StallRegressionTest {
    assertNull(d.command)
   }
   assertNotNull(e.evaluate("Предоставьте доступ",3,enabled=false).stop)
+ }
+ @Test fun realmeEvictedTurnFourToThreeRequiresDistinctStableReply(){
+  val gate=ResponseGate()
+  gate.begin("old",4)
+  assertFalse(gate.eligible("new",3,false))
+  assertFalse(gate.eligible("old",3,true))
+  assertFalse(gate.eligible("new",2,true))
+  assertFalse(gate.eligible("new",6,true))
+  assertNull(gate.observe("new",false,100,false,3,true))
+  assertNull(gate.observe("new",false,5099,false,3,true))
+  assertEquals("new",gate.observe("new",false,5100,false,3,true))
+  gate.begin(null,4)
+  assertFalse(gate.eligible("new",3,true))
  }
 }
