@@ -203,6 +203,7 @@ class AutomationAccessibility : AccessibilityService() {
  }
  fun completedResponse(strict:Boolean):String? {
   val state=inspectChat()
+  if(state.generating)recordReplySnapshot("Этап: генерация ответа")
   val candidate=if(state.ready)answer() else null
   val eligible=gate.eligible(candidate,webTurns)
   val following=!eligible && (state.ready || state.generating) && followResponse()
@@ -289,9 +290,11 @@ class AutomationAccessibility : AccessibilityService() {
   }
   val expected=staged
   if(expected==null){
+   recordReplySnapshot("Этап: подготовка отправки · длина команды "+command.length)
    sentCommand=command;acceptedAnswer=null;acceptedTurns=null
    gate.begin(answer(),webTurns)
    fastReply.begin(webTurns)
+   recordReplySnapshot("Этап: до ввода · сообщений "+webTurns)
    val controls=current.filter{it.sendControl()}
    val control=controls.singleOrNull()
    val disabled=control!=null && control.refresh() && control.sendControl() && !control.isEnabled
