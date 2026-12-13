@@ -8,6 +8,7 @@
 <application android:icon="@drawable/ic_launcher" android:roundIcon="@drawable/ic_launcher" android:label="Project Manager Pro" android:theme="@android:style/Theme.Material.NoActionBar">
 <receiver android:name=".PanelStartup" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter></receiver>
 <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/></provider>
+<activity android:name=".GitHubSettingsActivity" android:exported="false"/>
 <activity android:name=".UpdateActivity" android:exported="false"/>
 <activity android:name=".MainActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
 <service android:name=".OverlayService" android:exported="false" android:foregroundServiceType="specialUse"><property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User initiated floating automation control"/></service>
