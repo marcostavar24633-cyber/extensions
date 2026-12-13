@@ -6,6 +6,7 @@ import org.json.JSONObject
 
 /** Blocking reader: invoke only on a background thread. Never logs credentials or responses. */
 internal class GitHubProgressReader {
+ private var previous:VerifiedProgress.Snapshot?=null
  fun read(repository:String,branch:String,token:String?=null):VerifiedProgress.Snapshot? {
   if(!validTarget(repository,branch))return null
   return try {
@@ -18,9 +19,17 @@ internal class GitHubProgressReader {
    val parents=head.optJSONArray("parents")
    val ancestors=(0 until (parents?.length() ?: 0)).mapNotNull{parents?.optJSONObject(it)?.optString("sha")}.toSet()
    if(!Regex("[a-fA-F0-9]{40}").matches(sha))return null
+   val old=previous
+   val base=if(old!=null && old.repository==repository && old.branch==branch &&
+     old.sha!=sha && old.sha !in ancestors && old.tree!=tree){
+    // Several commits may have arrived between samples. Require a fast-forward.
+    val comparison=runCatching{get("/repos/$repository/compare/${old.sha}...$sha?per_page=1",token)}.getOrNull()
+    old.sha.takeIf{comparison?.optString("status")=="ahead" &&
+      comparison.optJSONObject("merge_base_commit")?.optString("sha")==old.sha}
+   }else null
    val runs=runCatching{get("/repos/$repository/actions/runs?branch=$encoded&head_sha=$sha&per_page=1",token)}.getOrNull()
    val run=runs?.optJSONArray("workflow_runs")?.optJSONObject(0)?.takeIf{it.optString("head_sha")==sha && it.optString("head_branch")==branch}
-   VerifiedProgress.Snapshot(repository,branch,sha,run?.optLong("id")?.takeIf{it>0},run?.optString("conclusion")?.takeIf{it.isNotBlank() && it!="null"},run?.optString("status")?.takeIf{it.isNotBlank() && it!="null"},tree,ancestors)
+   VerifiedProgress.Snapshot(repository,branch,sha,run?.optLong("id")?.takeIf{it>0},run?.optString("conclusion")?.takeIf{it.isNotBlank() && it!="null"},run?.optString("status")?.takeIf{it.isNotBlank() && it!="null"},tree,ancestors,base).also{previous=it}
   }catch(_:Exception){null}
  }
  private fun get(path:String,token:String?):JSONObject? {

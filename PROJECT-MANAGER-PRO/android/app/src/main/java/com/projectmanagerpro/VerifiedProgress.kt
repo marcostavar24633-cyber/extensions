@@ -2,7 +2,7 @@ package com.projectmanagerpro
 
 /** Observations must originate from an authorized repository reader, never chat text. */
 internal class VerifiedProgress {
- data class Snapshot(val repository:String,val branch:String,val sha:String,val runId:Long?=null,val conclusion:String?=null,val status:String?=null,val tree:String?=null,val parents:Set<String> = emptySet())
+ data class Snapshot(val repository:String,val branch:String,val sha:String,val runId:Long?=null,val conclusion:String?=null,val status:String?=null,val tree:String?=null,val parents:Set<String> = emptySet(),val comparedBase:String?=null)
  enum class Result { BASELINE, UNCHANGED, REVISION_CHANGED, CI_CHANGED, UNAVAILABLE }
  private var previous:Snapshot?=null
  /** Match a reported hash against the independently observed branch head only. */
@@ -29,5 +29,5 @@ internal fun changedFiles(old:VerifiedProgress.Snapshot?,next:VerifiedProgress.S
  if(old==null || next==null || old.repository!=next.repository || old.branch!=next.branch)return false
  val hash=Regex("[0-9a-f]{40}")
  return listOf(old.sha,next.sha,old.tree,next.tree).all{it!=null && hash.matches(it)} &&
-  old.sha!=next.sha && old.sha in next.parents && old.tree!=next.tree
+  old.sha!=next.sha && (old.sha in next.parents || old.sha==next.comparedBase) && old.tree!=next.tree
 }

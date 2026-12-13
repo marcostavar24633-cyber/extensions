@@ -21,12 +21,21 @@ internal class GitHubMonitor(
   if(closed || active)return
   active=true;generation++;progress.reset();pollNow()
  }
- fun stop(){active=false;generation++;handler.removeCallbacks(poll);progress.reset()}
+ private var refresh: (() -> Unit)?=null
+ fun refreshAfterReply(done:()->Unit){
+  if(!active){done();return}
+  refresh=done
+  handler.removeCallbacks(poll)
+  pollNow()
+ }
+ fun stop(){refresh=null;active=false;generation++;handler.removeCallbacks(poll);progress.reset()}
  fun close(){stop();closed=true;worker.shutdownNow()}
  private fun pollNow(){
   if(!active || closed || busy)return
   busy=true
   val ticket=generation
+  val done=refresh
+  refresh=null
   worker.execute{
    val snapshot=runCatching{read()}.getOrNull()
    handler.post{
@@ -35,6 +44,8 @@ internal class GitHubMonitor(
      if(ticket==generation){
       val result=progress.observe(snapshot)
       report(result,snapshot)
+      done?.invoke()
+      if(refresh!=null){pollNow();return@post}
       if(active && !closed && ticket==generation)handler.postDelayed(poll,when {
        result==VerifiedProgress.Result.UNAVAILABLE->120000L
        snapshot?.status in setOf("queued","in_progress","waiting","pending")->30000L

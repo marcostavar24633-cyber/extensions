@@ -69,7 +69,8 @@ class OverlayService : Service() {
   githubMonitor?.close()
   val githubPrefs=projects.settings("github_monitor")
   val githubCredentials=GitHubCredentialStore(applicationContext)
-  githubMonitor=GitHubMonitor({GitHubProgressReader().read(githubPrefs.getString("repository","").orEmpty(),githubPrefs.getString("branch","").orEmpty(),githubCredentials.read())}){result,snapshot->
+  val progressReader=GitHubProgressReader()
+  githubMonitor=GitHubMonitor({progressReader.read(githubPrefs.getString("repository","").orEmpty(),githubPrefs.getString("branch","").orEmpty(),githubCredentials.read())}){result,snapshot->
    val changedFiles=engine?.observeGitHub(snapshot)==true
    githubStatus.text="GitHub · "+when(result){
     VerifiedProgress.Result.BASELINE->"исходное состояние получено"
@@ -349,6 +350,7 @@ class OverlayService : Service() {
   session.addView(modes)
   summary.text="Отправка · "+mode()
   engine=SessionEngine(object:SessionEngine.Adapter {
+   override fun refreshFiles(done:()->Unit){githubMonitor?.refreshAfterReply(done) ?: done()}
    override fun editing()=editing
    override fun recoverableIntervalProblem(reason:String)=reason=="Ответ временно недоступен"
    override fun intervalProblem():String? {
@@ -385,7 +387,10 @@ class OverlayService : Service() {
     }
     return result
    }
-  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),sessionLimit,prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false),prefs.getString("first","").orEmpty(),prefs.getString("second","").orEmpty(),prefs.getInt("sendPollMs",1000),prefs.getInt("quickPollMs",1000),prefs.getInt("stallLimit",5)) }, { state ->
+  }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),sessionLimit,prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false),prefs.getString("first","").orEmpty(),prefs.getString("second","").orEmpty(),prefs.getInt("sendPollMs",1000),prefs.getInt("quickPollMs",1000),prefs.getInt("stallLimit",5),
+    infinity=prefs.getBoolean("infinity",false),cycleSeconds=prefs.getInt("cycleSeconds",60),
+    github=githubPrefs.getBoolean("enabled",false),
+    commands=Recovery.keys.map{prefs.getString("recovery_$it","").orEmpty()}) }, { state ->
    val now=android.os.SystemClock.elapsedRealtime()
    if(!running && state.running){
     AutomationAccessibility.instance?.clearDiagnosticHistory()
@@ -407,7 +412,7 @@ class OverlayService : Service() {
    if(preview.text.toString()!=latest)preview.text=latest
    val changed=running!=state.running
    running=state.running;completed=state.completed
-   stallLine.text="Тупик ${state.stalls}/${prefs.getInt("stallLimit",5)}"
+   stallLine.text="Тупик ${state.level}/5 · цикл ${state.cycle} · ${state.stallReason}"
    stallLine.visibility=if(state.stalls>0)View.VISIBLE else View.GONE
    automationRunning=running
    if(changed){
@@ -546,10 +551,22 @@ class OverlayService : Service() {
    })
   }
   quickEditor.addView(resetQuick)
-  val first=EditText(this).apply{hint="Тупик 2 · дополнение к диагностике";setText(prefs.getString("first",""))}
-  val second=EditText(this).apply{hint="Тупик 3 · независимая задача";setText(prefs.getString("second",""))}
+  val cycleDelay=EditText(this).apply{
+   inputType=android.text.InputType.TYPE_CLASS_NUMBER
+   setText(prefs.getInt("cycleSeconds",60).toString())
+  }
+  val recoveryFields=Recovery.keys.mapIndexed{i,key->
+   EditText(this).apply{
+    hint=Recovery.commands[i]
+    setText(prefs.getString("recovery_$key",Recovery.commands[i]))
+   }
+  }
+  val legacyFields=listOf("first","second").filter{!prefs.getString(it,"").isNullOrBlank()}.associateWith{key->
+   EditText(this).apply{hint="Прежнее дополнение";setText(prefs.getString(key,""))}
+  }
+  val inputs=listOf(command,interval,limit,cycleDelay)+recoveryFields+legacyFields.values
   var limitEdited=false
-  for(field in listOf(command,interval,limit,first,second))field.setOnTouchListener{_,event->
+  for(field in inputs)field.setOnTouchListener{_,event->
    if(event.actionMasked==MotionEvent.ACTION_DOWN){
     if(field===limit)limitEdited=true
     focusPanel(true);field.requestFocus()
@@ -560,11 +577,15 @@ class OverlayService : Service() {
   fun save():Boolean {
    val seconds=interval.text.toString().toIntOrNull()
    val count=limit.text.toString().toIntOrNull()
-   if(seconds==null || seconds !in 1..3600 || count==null || count !in 1..1000 || command.text.isBlank()){
+   val delay=cycleDelay.text.toString().toIntOrNull()
+   if(delay==null || delay !in 1..3600 || seconds==null || seconds !in 1..3600 || count==null || count !in 1..1000 || command.text.isBlank()){
     Toast.makeText(this,"Проверьте команду, интервал и лимит",Toast.LENGTH_SHORT).show();return false
    }
    if(limitEdited){sessionLimit=(if(running)completed else 0)+count;limitEdited=false}
-   prefs.edit().putString("command",command.text.toString()).putInt("interval",seconds).putInt("maxIterations",count).putString("first",first.text.toString()).putString("second",second.text.toString()).apply()
+   prefs.edit().putString("command",command.text.toString()).putInt("interval",seconds).putInt("maxIterations",count).putInt("cycleSeconds",delay).also{edit->
+    recoveryFields.forEachIndexed{i,field->edit.putString("recovery_"+Recovery.keys[i],field.text.toString())}
+    legacyFields.forEach{(key,field)->edit.putString(key,field.text.toString())}
+   }.apply()
    focusPanel(false)
    return true
   }
@@ -573,7 +594,7 @@ class OverlayService : Service() {
   root.viewTreeObserver.addOnWindowFocusChangeListener{hasFocus->
    if(!hasFocus && editing){root.post{if(editing && !root.hasWindowFocus() && root.isAttachedToWindow)save()}}
   }
-  for(field in listOf(command,interval,limit,first,second))field.setOnEditorActionListener{_,action,event->
+  for(field in inputs)field.setOnEditorActionListener{_,action,event->
    if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){save();true}else false
   }
   var updateRequested=false
@@ -695,9 +716,23 @@ class OverlayService : Service() {
   })})
   rules.addView(Switch(this).apply{text="Автоподтверждение продолжения";isChecked=prefs.getBoolean("autoConfirm",false);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoConfirm",checked).apply()}})
   root.addView(scroll,LinearLayout.LayoutParams(dp(280), (resources.displayMetrics.heightPixels*0.43f).toInt()))
-  corrections.addView(TextView(this).apply{text="Дополнение к основной команде. Оставьте пустым для автоматического выбора."})
-  corrections.addView(first)
-  corrections.addView(second)
+  rules.addView(Switch(this).apply{
+   text="AntiStuck Infinity · повторять циклы без лимита тупиков"
+   isChecked=prefs.getBoolean("infinity",false)
+   setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("infinity",checked).apply()}
+  })
+  rules.addView(TextView(this).apply{text="Пауза между циклами, с (1–3600)"})
+  rules.addView(cycleDelay)
+  rules.addView(Button(this).apply{text="Применить";setOnClickListener{save()}})
+  corrections.addView(TextView(this).apply{text="Очистите поле для стандартной команды."})
+  recoveryFields.forEachIndexed{i,field->
+   corrections.addView(TextView(this).apply{text="Уровень ${i+1}"})
+   corrections.addView(field)
+   legacyFields[Recovery.keys[i]]?.let{
+    corrections.addView(TextView(this).apply{text="Сохранённое дополнение"})
+    corrections.addView(it)
+   }
+  }
   corrections.addView(Button(this).apply{text="Применить";setOnClickListener{save()}})
   history.addView(decisions)
   val autoCollapse=Switch(this).apply{text="Сворачивать при запуске";isChecked=global.getBoolean("autoCollapse",true);setOnCheckedChangeListener{_,checked->global.edit().putBoolean("autoCollapse",checked).apply()}}

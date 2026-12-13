@@ -9,16 +9,16 @@ class AntiStuckTest {
  }
  @Test fun escalation(){
   check(engine.evaluate("Ошибка сети",2).command.orEmpty().contains("конкретную незавершённую задачу"))
-  for(i in 1..3)check(engine.evaluate("Ошибка сети",2).step==i)
+  for(i in 1..3)check(engine.evaluate("Ошибка сети",2).step==i+1)
   check(engine.evaluate("Ошибка сети",2).stop!=null)
  }
  @Test fun progress(){
   engine.evaluate("Сейчас проверю сборку",2)
-  check(engine.evaluate("Попробую ещё раз",2).step==1)
-  check(engine.evaluate("Не исправил сборку",2).step==2)
+  check(engine.evaluate("Попробую ещё раз",2).step==2)
+  check(engine.evaluate("Не исправил сборку",2).step==3)
   check(engine.evaluate("Исправил сборку, тесты прошли",2).note.isNotBlank())
   engine.evaluate("Без изменений",2)
-  check(engine.evaluate("Нет прогресса",2).step==1)
+  check(engine.evaluate("Нет прогресса",2).step==2)
  }
  @Test fun codeAndConsent(){
   check(engine.evaluate("Код `value?.trim() ?: empty`",2).stop==null)
