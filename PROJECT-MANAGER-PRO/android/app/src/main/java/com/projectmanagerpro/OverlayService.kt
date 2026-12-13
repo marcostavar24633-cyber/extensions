@@ -174,6 +174,25 @@ class OverlayService : Service() {
     Toast.makeText(this@OverlayService,"Диагностика скопирована без текста переписки",Toast.LENGTH_SHORT).show()
    }
   })
+  details.addView(Switch(this).apply{
+   text="Записывать текст проблемных узлов (до выключения)"
+   isChecked=AutomationAccessibility.instance?.capturePromptEvidence==true
+   setOnCheckedChangeListener{_,enabled->
+    AutomationAccessibility.instance?.capturePromptEvidence=enabled
+    if(enabled)Toast.makeText(this@OverlayService,"Текст хранится в памяти. Проверьте его перед передачей.",Toast.LENGTH_LONG).show()
+   }
+  })
+  details.addView(Button(this).apply{
+   text="Скопировать текст проблемных узлов"
+   setOnClickListener{
+    val evidence=AutomationAccessibility.instance?.diagnosticEvidence().orEmpty()
+    if(evidence.isBlank())Toast.makeText(this@OverlayService,"Нет записанных узлов",Toast.LENGTH_SHORT).show()
+    else {
+     getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AutoClick Pro private evidence",evidence))
+     Toast.makeText(this@OverlayService,"Текст скопирован. Проверьте перед отправкой.",Toast.LENGTH_LONG).show()
+    }
+   }
+  })
   var sessionLimit=prefs.getInt("maxIterations",100)
   val decisions=TextView(this).apply{text="Решений пока нет"}
   val events=mutableListOf<String>()
