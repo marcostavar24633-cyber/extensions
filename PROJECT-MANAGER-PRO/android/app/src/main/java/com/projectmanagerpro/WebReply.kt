@@ -12,6 +12,7 @@ private val feedback=setOf("good response","bad response","хороший отв
 private fun normalized(value:String)=java.text.Normalizer.normalize(value,java.text.Normalizer.Form.NFC).replace(Regex("[\\p{Cf}]"),"").replace(Regex("[\\s\\p{Z}]+")," ").trim()
 private fun WebPart.role()=if(heading)normalized(text).trimEnd(':',' ').lowercase(java.util.Locale.ROOT) else ""
 private val copyLabels=setOf("copy","copy response","copy answer","копировать","копировать ответ","скопировать ответ","скопировать")
+private val shareLabels=setOf("share","поделиться","share response","поделиться ответом")
 private val readLabels=setOf("read aloud","прочитать вслух","читать вслух","озвучить","чтение вслух","прочесть вслух")
 
 private fun actionLabel(value:String)=normalized(value).lowercase(java.util.Locale.ROOT)
@@ -25,7 +26,7 @@ fun isPromptControl(names:List<String>,actionable:Boolean,id:String?):Boolean {
  if(id in setOf("copy-turn-action-button","edit-turn-action-button"))return true
  return actionable && names.any{actionLabel(it) in promptActions || actionLabel(it) in copyLabels}
 }
-fun isReplyAction(value:String)=actionLabel(value) in feedback || actionLabel(value) in copyLabels || actionLabel(value) in readLabels
+fun isReplyAction(value:String)=actionLabel(value) in feedback || actionLabel(value) in copyLabels || actionLabel(value) in readLabels || actionLabel(value) in shareLabels
 
 fun webReply(parts:List<WebPart>,command:String):String? = parseWebReply(parts,command).answer
 
@@ -123,7 +124,12 @@ fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
  // preceding a response-level read-aloud action, never an isolated copy.
  val read=body.indexOfLast{it.button && actionLabel(it.text) in readLabels}
  val copy=if(read>0)body.take(read).indexOfLast{it.button && actionLabel(it.text) in copyLabels} else -1
- val end=if(direct>=0)direct else copy
+ // Compact Chrome response toolbar: adjacent actionable Copy + Share.
+ val shared=body.indices.lastOrNull{i->i>0 && body[i].button && body[i].actionable &&
+  actionLabel(body[i].text) in shareLabels && body[i-1].button && body[i-1].actionable &&
+  actionLabel(body[i-1].text) in copyLabels &&
+  body.drop(i+1).none{it.role() in botHeadings || it.role() in userHeadings}}?.minus(1) ?: -1
+ val end=if(direct>=0)direct else if(copy>=0)copy else shared
  if(end<1)return ReplyInspection(null,"не найдены действия завершённого ответа")
  val answer=body.take(end).filterNot{it.button}.joinToString("\n"){it.text}.takeIf{it.isNotBlank()}
  return ReplyInspection(answer,if(answer==null)"пустой ответ" else "ответ найден")
