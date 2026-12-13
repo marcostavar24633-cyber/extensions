@@ -154,4 +154,20 @@ class QuickSessionTest {
   engine.start();tick(0)
   check(!state.running && attempts==4 && tasks.isEmpty() && state.completed==0)
  }
+ @Test fun independentSendPolling(){
+  for(quick in listOf(false,true)){
+   val tasks=java.util.ArrayDeque<Pair<Runnable,Long>>()
+   var attempts=0
+   val engine=SessionEngine(object:SessionEngine.Adapter{
+    override fun attempt(command:String)=if(++attempts==1)SessionEngine.Result.WAIT else SessionEngine.Result.CONFIRMED
+    override fun completedResponse():String?=null
+   },{SessionEngine.Config("Продолжай",10,sendPollMs=750,quickPollMs=1500)},{},{0L},{task,delay->tasks.add(task to delay)})
+   if(quick)check(engine.enqueueQuick("Статус")) else engine.start()
+   tasks.remove().first.run()
+   val pending=tasks.remove()
+   check(pending.second==if(quick)1500L else 750L)
+   pending.first.run()
+   check(tasks.remove().second==1000L && attempts==2)
+  }
+ }
 }
