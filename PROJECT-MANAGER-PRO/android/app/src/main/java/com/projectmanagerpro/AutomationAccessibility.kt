@@ -143,8 +143,6 @@ class AutomationAccessibility : AccessibilityService() {
   val buttons=mutableListOf<Node>()
   val scrolls=mutableListOf<Node>()
   val webScrolls=mutableListOf<Node>()
-  val labels=setOf("scroll to bottom","scroll to latest","jump to bottom","scroll down","scroll to end","scroll to latest message","перейти в конец","прокрутить вниз","в конец диалога","к последнему сообщению","прокрутить до конца","перейти к последнему сообщению","прокрутить в конец","прокрутка вниз","scroll to bottom of conversation","jump to latest message","перейти к концу диалога")
-  val arrowIds=setOf("scroll-to-bottom","scroll-to-bottom-button","scroll-to-latest","jump-to-bottom","conversation-scroll-to-bottom")
   var count=0
   while(queue.isNotEmpty() && count++<5000){
    val n=queue.removeFirst()
@@ -155,7 +153,7 @@ class AutomationAccessibility : AccessibilityService() {
    if(n.isVisibleToUser){
     val names=listOf(n.contentDescription,n.text).mapNotNull{it?.toString()?.trim()?.lowercase(java.util.Locale.ROOT)?.trimEnd('.', '…')}
     val id=n.viewIdResourceName?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT)
-    if(names.any{it in labels} || id in arrowIds){
+    if(ScrollControl.matches(names,id)){
      var control:Node?=n
      repeat(4){if(control?.isClickable==false)control=control?.parent}
      control?.takeIf{it.isClickable && it.isEnabled && it.isVisibleToUser && it.windowId==root.windowId}?.let{if(it !in buttons)buttons.add(it)}

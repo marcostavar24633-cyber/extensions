@@ -43,6 +43,28 @@ class BrowserSubmissionTest {
   }
  }
 
+ @Test fun scrollToLatest(){
+  val instrumentation=InstrumentationRegistry.getInstrumentation()
+  instrumentation.runOnMainSync{WebView(instrumentation.targetContext.applicationContext).destroy()}
+  ActivityScenario.launch(MainActivity::class.java).use{scenario->
+   scenario.onActivity{activity->
+    val page=WebView(activity)
+    activity.setContentView(page)
+    page.settings.blockNetworkLoads=true
+    page.settings.javaScriptEnabled=true
+    page.loadDataWithBaseURL(null,"""
+     <meta name="viewport" content="width=device-width, initial-scale=1">
+     <button onclick="window.scrollTo(0,document.body.scrollHeight)">Scroll to bottom</button>
+     <button>Send message</button>
+     <div style="height:500vh"></div><button>Latest reply</button>
+    ""","text/html","UTF-8",null)
+   }
+   val arrow=awaitNode("scroll arrow"){n->n.isVisibleToUser && n.isClickable &&
+    ScrollControl.matches(listOfNotNull(n.contentDescription?.toString(),n.text?.toString()),null)}
+   check(arrow.performAction(Node.ACTION_CLICK))
+   awaitNode("visible reply after scroll"){it.isVisibleToUser && it.isClickable && it.label().contains("latest reply",true)}
+  }
+ }
  @Test fun delayedWebSend()=exercise(false)
  @Test fun keepComposerFocused()=exercise(true)
 

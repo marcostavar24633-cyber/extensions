@@ -8,3 +8,9 @@ Android anti-stuck rules
 - Analyze completed replies locally. Keep a bounded, session-only history and exclude chat content and custom commands from diagnostics.
 - Test distinct errors, alternating cycles, progress after intervention, safe confirmation and live changes. Apply corrections only to the next command and keep the original goal intact.
 - A reported result is a heuristic. Never treat it as independent verification or as authorization for protected actions.
+
+Realme P3 Ultra / Android 15
+- Compare complete prompt copies after Unicode normalization. Never accept a substring, an unrelated suffix or an isolated Copy button as delivery evidence.
+- For identical successive Chrome replies require a new user turn and stable completion. Never infer a successful send from a scroll action.
+- Test queued commands with a pending main reply, a user question, duplicate requests and a partially elapsed timer. Snapshot labels and payloads at enqueue time. Keep both out of diagnostics.
+- The emulator checks local WebView and settings fixtures. Report physical PWA behavior separately.

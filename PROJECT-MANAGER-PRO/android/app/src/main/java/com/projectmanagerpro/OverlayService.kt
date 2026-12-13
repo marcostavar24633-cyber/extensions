@@ -67,14 +67,15 @@ class OverlayService : Service() {
    queueLine.text="Очередь · "+labels.joinToString(" → ")
    queueLine.visibility=if(labels.isEmpty())View.GONE else View.VISIBLE
   }
-  val quickBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;visibility=if(prefs.getBoolean("quickVisible",true))View.VISIBLE else View.GONE}
+  val shortcuts=QuickSettings(prefs)
+  val quickBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;visibility=if(shortcuts.visible)View.VISIBLE else View.GONE}
   val quickButtons=QuickCommands.presets.mapIndexed{index,label->
    Button(this).apply{
-    text=prefs.getString("quickLabel$index",label);isAllCaps=false;textSize=10f;minWidth=0;minimumWidth=0;minHeight=dp(32)
+    text=shortcuts.read(index).label;isAllCaps=false;textSize=10f;minWidth=0;minimumWidth=0;minHeight=dp(32)
     setPadding(dp(3),0,dp(3),0);setTextColor(-1);background=surface(0xff334155.toInt(),8)
     isEnabled=false
     setOnClickListener{
-     val value=prefs.getString("quickCommand$index",label) ?: label
+     val value=shortcuts.read(index).payload
      val accepted=engine?.enqueueQuick(value,text.toString())==true
      showQueue()
      Toast.makeText(this@OverlayService,if(accepted)"В очереди: "+text else "Команда уже в очереди или сессия остановлена",Toast.LENGTH_SHORT).show()
@@ -92,16 +93,15 @@ class OverlayService : Service() {
   val summary=TextView(this)
   details.addView(summary)
   details.addView(android.widget.Switch(this).apply{
-   text="Быстрые команды на плашке";setTextColor(-1);isChecked=prefs.getBoolean("quickVisible",true)
-   setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("quickVisible",checked).apply();quickBar.visibility=if(checked)View.VISIBLE else View.GONE}
+   text="Быстрые команды на плашке";setTextColor(-1);isChecked=shortcuts.visible
+   setOnCheckedChangeListener{_,checked->shortcuts.visible=checked;quickBar.visibility=if(checked)View.VISIBLE else View.GONE}
   })
   val quickResetFields=mutableListOf<Pair<EditText,EditText>>()
   details.addView(Button(this).apply{
    text="Сбросить быстрые команды"
    setOnClickListener{
-    val edit=prefs.edit()
-    QuickCommands.presets.forEachIndexed{index,label->edit.remove("quickLabel$index").remove("quickCommand$index");quickButtons[index].text=label;quickResetFields.getOrNull(index)?.let{(name,payload)->name.setText(label);payload.setText(label)}}
-    edit.apply()
+    shortcuts.restore()
+    QuickCommands.presets.forEachIndexed{index,label->quickButtons[index].text=label;quickResetFields.getOrNull(index)?.let{(name,payload)->name.setText(label);payload.setText(label)}}
    }
   })
   val command=EditText(this).apply { setText(prefs.getString("command","Продолжай разработку")); hint="Команда" }
@@ -307,8 +307,8 @@ class OverlayService : Service() {
   details.addView(Button(this).apply{text="Редактировать быстрые команды";setOnClickListener{editorOpen=!editorOpen;quickEditor.visibility=if(editorOpen)View.VISIBLE else View.GONE;if(!editorOpen)focusPanel(false)}})
   details.addView(quickEditor)
   QuickCommands.presets.forEachIndexed{index,label->
-   val name=EditText(this).apply{hint="Название кнопки";setText(prefs.getString("quickLabel$index",label));isSingleLine=true}
-   val payload=EditText(this).apply{hint="Отправляемая команда";setText(prefs.getString("quickCommand$index",label))}
+   val name=EditText(this).apply{hint="Название кнопки";setText(shortcuts.read(index).label);isSingleLine=true}
+   val payload=EditText(this).apply{hint="Отправляемая команда";setText(shortcuts.read(index).payload)}
    quickResetFields.add(name to payload)
    for(field in listOf(name,payload)){
     field.setOnTouchListener{_,event->
@@ -321,8 +321,8 @@ class OverlayService : Service() {
     text="Сохранить кнопку "+(index+1)
     setOnClickListener{
      val n=name.text.toString().trim();val v=payload.text.toString().trim()
-     if(QuickCommands.entry(n,v)==null){Toast.makeText(this@OverlayService,"Проверьте название и команду",Toast.LENGTH_SHORT).show()}
-     else{prefs.edit().putString("quickLabel$index",n).putString("quickCommand$index",v).apply();quickButtons[index].text=n;focusPanel(false)}
+     if(!shortcuts.save(index,n,v)){Toast.makeText(this@OverlayService,"Проверьте название и команду",Toast.LENGTH_SHORT).show()}
+     else{quickButtons[index].text=n;focusPanel(false)}
     }
    })
   }
