@@ -66,7 +66,11 @@ private fun matchesPrompt(parts:List<String>,expected:String):Boolean {
   }
   return offset==0 && seen
  }
- return copies(parts) || copies(parts.filterIndexed{i,v->i==0 || parts[i-1]!=v})
+ if(copies(parts) || copies(parts.filterIndexed{i,v->i==0 || parts[i-1]!=v}))return true
+ // Require a complete exact copy and an otherwise identical duplicate.
+ return parts.size==2 && parts.first()==expected &&
+  parts[1].replace(" ","")==expected.replace(" ","") &&
+  parts[1].length<expected.length
 }
 
 fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
