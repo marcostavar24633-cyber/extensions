@@ -160,4 +160,15 @@ class InfinityTest {
   e.evaluate("Готово",3,turn=3,github=true,infinity=true,verifiedChange=true)
   assertEquals(listOf("unverified","verified"),e.recoveryAttempts().map{it.outcome})
  }
+ @Test fun repeatedSearchWarnsOnlyForUnverifiedOutcome(){
+  for(verified in listOf(false,true)){
+   val search=Recovery.Search()
+   search.guidance(1)
+   search.recordOutcome(verified)
+   repeat(1999){search.guidance(1)}
+   val repeated=search.guidance(1)
+   assertEquals(!verified,repeated.contains("Комбинация уже не дала подтверждённого результата"))
+   if(!verified)assertTrue(repeated.contains("(поиск №1)"))
+  }
+ }
 }
