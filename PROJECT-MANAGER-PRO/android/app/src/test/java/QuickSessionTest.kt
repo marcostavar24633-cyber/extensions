@@ -74,4 +74,44 @@ class QuickSessionTest {
   tick()
   check(!state.running && sent.size==5 && state.completed==1 && state.reason==issue)
  }
+ @Test fun hourLongIntervalDoesNotExpirePreparation(){
+  var now=0L
+  var state=SessionEngine.State()
+  val tasks=java.util.ArrayDeque<Runnable>()
+  var attempts=0
+  val engine=SessionEngine(object:SessionEngine.Adapter{
+   override fun attempt(command:String)=if(++attempts==1)SessionEngine.Result.CONFIRMED else SessionEngine.Result.WAIT
+   override fun completedResponse()="Готово"
+  },{SessionEngine.Config("Продолжай",3600,2,false)},{state=it},{now},{task,_->tasks.add(task)})
+  fun tick(t:Long){now=t;tasks.remove().run()}
+  engine.start();tick(0);tick(1000);tick(3600999)
+  check(attempts==1 && state.remainingSeconds==1)
+  tick(3601000)
+  check(state.running && attempts==2 && state.completed==1)
+  tick(4501001)
+  check(!state.running && state.completed==1 && state.reason=="Истекло время ожидания")
+ }
+ @Test fun unavailableReplyAndQueuedCommandsPreserveElapsedTime(){
+  var now=0L
+  var missing=false
+  var seconds=20
+  var state=SessionEngine.State()
+  val tasks=java.util.ArrayDeque<Runnable>()
+  val sent=mutableListOf<String>()
+  val engine=SessionEngine(object:SessionEngine.Adapter{
+   override fun attempt(command:String):SessionEngine.Result{sent.add(command);return SessionEngine.Result.CONFIRMED}
+   override fun completedResponse()="Готово"
+   override fun intervalProblem()=if(missing)"missing" else null
+   override fun recoverableIntervalProblem(reason:String)=reason=="missing"
+  },{SessionEngine.Config("Основная",seconds,2,false)},{state=it},{now},{task,_->tasks.add(task)})
+  fun tick(t:Long){now=t;tasks.remove().run()}
+  engine.start();tick(0);tick(1000)
+  missing=true;tick(6000)
+  check(engine.enqueueQuick("Статус"));check(engine.enqueueQuick("Прогресс"))
+  seconds=12;tick(9000);check(sent.size==1)
+  missing=false;tick(11000);tick(11000);tick(13000);tick(13000);tick(15000);tick(15000)
+  check(sent==listOf("Основная","Статус","Прогресс"))
+  check(state.completed==1 && state.remainingSeconds==7)
+  tick(22000);check(state.completed==2 && sent.last()=="Основная")
+ }
 }

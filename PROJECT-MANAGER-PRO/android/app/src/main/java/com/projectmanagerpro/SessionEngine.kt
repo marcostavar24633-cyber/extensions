@@ -117,11 +117,13 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
     publish(state.copy(reason=issue+" · ожидание восстановления",remainingSeconds=0))
     later(1000L);return
    }
-   if(intervalLostSince!=null){
+   val unavailableSince=intervalLostSince
+   if(unavailableSince!=null){
     intervalLostSince=null
-    lastConfirmed=now
-    publish(state.copy(reason="Ответ восстановлен · интервал",remainingSeconds=c.intervalSeconds.coerceIn(1,3600)))
-    later(1000L);return
+    // Pause only the unavailable portion. Recompute using live settings.
+    lastConfirmed=lastConfirmed?.plus(now-unavailableSince)
+    publish(state.copy(reason="Ответ восстановлен · интервал"))
+    later(0L);return
    }
   }
   if(!responseDue && inFlight==null && remaining>0 && !(quick.size>0 && handoffCommand==null && nextCommand==null)){publish(state.copy(remainingSeconds=((remaining+999)/1000).toInt(),reason=intervalNote));later(minOf(1000L,remaining));return}
@@ -165,7 +167,14 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    }
    else -> nextCommand ?: c.command
   }
-  if(inFlight==null){val selected=if(handoffCommand==null && nextCommand==null)quick.claim() else null;quickFlight=selected!=null;if(quickFlight){quickSavedAnchor=lastConfirmed;quickPausedAt=now;waitStarted=now};inFlight=selected ?: normalCommand}
+  if(inFlight==null){
+   val selected=if(handoffCommand==null && nextCommand==null)quick.claim() else null
+   quickFlight=selected!=null
+   if(quickFlight){quickSavedAnchor=lastConfirmed;quickPausedAt=now}
+   // Start the preparation timeout once per command, never on a WAIT poll.
+   waitStarted=now
+   inFlight=selected ?: normalCommand
+  }
   if(quickOnly && !quickFlight){stop("Основной цикл остановлен");return}
   val command=requireNotNull(inFlight)
   lastConfirmed=null
