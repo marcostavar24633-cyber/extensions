@@ -43,15 +43,17 @@ class OverlayService : Service() {
   return START_STICKY
  }
  private fun dp(value:Int)= (value*resources.displayMetrics.density+0.5f).toInt()
+ private fun buttonSurface(color:Int,radius:Int=10)=android.graphics.drawable.RippleDrawable(
+  android.content.res.ColorStateList.valueOf(0x55ffffff),surface(color,radius),surface(-1,radius))
  private fun surface(color:Int,radius:Int=16)=android.graphics.drawable.GradientDrawable().apply{setColor(color);cornerRadius=dp(radius).toFloat()}
  private fun showPanel() {
   wm = getSystemService(WINDOW_SERVICE) as WindowManager
-  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background=surface(0xff172033.toInt(),20); setPadding(dp(8),dp(8),dp(8),dp(8)); elevation=dp(8).toFloat() }
+  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background=surface(0xff172033.toInt(),20); setPadding(dp(5),dp(5),dp(5),dp(5)); elevation=dp(8).toFloat() }
   val params = WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=prefs.getInt("x",0); y=prefs.getInt("y",100) }
   val bar = LinearLayout(this)
   val handle = TextView(this).apply { text="⋮⋮"; setTextColor(0xff94a3b8.toInt()); textSize=24f; setPadding(12,8,12,8) }
-  val status = Button(this).apply { text="ПУСК"; background=surface(0xffb91c1c.toInt(),14); setTextColor(-1); isAllCaps=false; minHeight=dp(32);  }
-  val expand = Button(this).apply { text="▼"; background=surface(0xff334155.toInt(),14); setTextColor(-1); minHeight=dp(32) }
+  val status = Button(this).apply { text="ПУСК"; background=buttonSurface(0xffb91c1c.toInt(),10); setTextColor(-1); isAllCaps=false; minHeight=dp(36); minimumHeight=dp(36); minWidth=0; minimumWidth=0; setPadding(dp(12),0,dp(12),0); stateListAnimator=null }
+  val expand = Button(this).apply { text="▼"; background=buttonSurface(0xff334155.toInt(),14); setTextColor(-1); minHeight=dp(36); minimumHeight=dp(36); minWidth=0; minimumWidth=0; setPadding(dp(10),0,dp(10),0); stateListAnimator=null }
   val diagnostic = TextView(this).apply { text="Проверка службы" }
   val permission = Button(this).apply { text="Настроить всё · разрешения"
    setOnClickListener {
@@ -84,7 +86,7 @@ class OverlayService : Service() {
   val quickButtons=QuickCommands.presets.indices.map{index->
    Button(this).apply{
     text=shortcuts.read(index).label;isAllCaps=false;textSize=10f;minWidth=0;minimumWidth=0;minHeight=dp(32)
-    setPadding(dp(3),0,dp(3),0);setTextColor(-1);background=surface(0xff334155.toInt(),8)
+    setPadding(dp(3),0,dp(3),0);setTextColor(-1);background=buttonSurface(0xff334155.toInt(),8)
     setOnClickListener{
      val service=AutomationAccessibility.instance
      val issue=when{
@@ -104,7 +106,7 @@ class OverlayService : Service() {
      showQueue()
      Toast.makeText(this@OverlayService,if(accepted)"В очереди: "+text else "Команда уже добавлена или очередь заполнена",Toast.LENGTH_SHORT).show()
     }
-    quickBar.addView(this,LinearLayout.LayoutParams(0,dp(36),1f))
+    quickBar.addView(this,LinearLayout.LayoutParams(0,dp(36),1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))})
    }
   }
   root.addView(quickBar,LinearLayout.LayoutParams(dp(280),-2))
@@ -322,7 +324,7 @@ class OverlayService : Service() {
    if(!running)runCatching{AutomationAccessibility.instance?.clearSession()}.onFailure{trace.record(now,"Ошибка очистки сессии: "+it.javaClass.simpleName)}
    val mainActive=engine?.mainRunning()==true
    status.text=if(mainActive) "СТОП" else if(running) "ОЧЕРЕДЬ" else "ПУСК"
-   status.background=surface(if(mainActive) 0xff15803d.toInt() else 0xffb91c1c.toInt(),14)
+   status.background=buttonSurface(if(mainActive) 0xff15803d.toInt() else 0xffb91c1c.toInt(),14)
    summary.text=mode()+" · Подтверждено: "+state.completed+" "+state.reason+if(state.remainingSeconds>0) " · "+state.remainingSeconds+" с" else ""
    if(running)diagnostic.text="Окно · "+(service?.bound ?: "—")
    if(!running && root.isAttachedToWindow)diagnostic.text=runCatching{service?.report()}.getOrNull() ?: "Служба отключена"
@@ -535,7 +537,7 @@ class OverlayService : Service() {
     details.getChildAt(i).visibility=if(group==index)View.VISIBLE else View.GONE
    }
    quickEditor.visibility=if(index==0 && editorOpen)View.VISIBLE else View.GONE
-   for(i in 0 until tabs.childCount)tabs.getChildAt(i).background=surface(if(i==index)0xff0369a1.toInt() else 0xff334155.toInt(),8)
+   for(i in 0 until tabs.childCount)tabs.getChildAt(i).background=buttonSurface(if(i==index)0xff0369a1.toInt() else 0xff334155.toInt(),8)
    scroll.scrollTo(0,0)
   }
   listOf("Управление","ИИ","Вид").forEachIndexed{i,title->
@@ -561,7 +563,7 @@ class OverlayService : Service() {
    }
   }
   fun style(view:View){
-   if(view is TextView){view.setTextColor(0xffe2e8f0.toInt());if(view is EditText){view.setHintTextColor(0xff94a3b8.toInt());view.background=surface(0xff263449.toInt(),10);view.setPadding(dp(12),dp(8),dp(12),dp(8))}else if(view is Button && view !is Switch && view !is RadioButton && view!==status && view!==expand){view.isAllCaps=false;view.background=surface(0xff334155.toInt(),10);view.minHeight=dp(36);view.minWidth=0;view.textSize=13f;view.setPadding(dp(6),dp(4),dp(6),dp(4))}}
+   if(view is TextView){view.setTextColor(0xffe2e8f0.toInt());if(view is EditText){view.setHintTextColor(0xff94a3b8.toInt());view.background=surface(0xff263449.toInt(),10);view.setPadding(dp(12),dp(8),dp(12),dp(8))}else if(view is Button && view !is Switch && view !is RadioButton && view!==status && view!==expand){view.isAllCaps=false;view.background=buttonSurface(0xff334155.toInt(),10);view.minHeight=dp(36);view.minimumHeight=dp(36);view.minWidth=0;view.minimumWidth=0;view.textSize=12f;view.setPadding(dp(6),dp(3),dp(6),dp(3));view.stateListAnimator=null}}
    if(view is ViewGroup)for(i in 0 until view.childCount)style(view.getChildAt(i))
   }
   style(details);tab(0)
