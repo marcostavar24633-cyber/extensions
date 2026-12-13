@@ -292,6 +292,28 @@ class OverlayService : Service() {
    params.flags=if(on) WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
    wm.updateViewLayout(root,params)
   }
+  val quickEditor=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE}
+  details.addView(Button(this).apply{text="Редактировать быстрые команды";setOnClickListener{quickEditor.visibility=if(quickEditor.visibility==View.VISIBLE)View.GONE else View.VISIBLE}})
+  details.addView(quickEditor)
+  QuickCommands.presets.forEachIndexed{index,label->
+   val name=EditText(this).apply{hint="Название кнопки";setText(prefs.getString("quickLabel$index",label));isSingleLine=true}
+   val payload=EditText(this).apply{hint="Отправляемая команда";setText(prefs.getString("quickCommand$index",label))}
+   for(field in listOf(name,payload)){
+    field.setOnTouchListener{_,event->
+     if(event.actionMasked==MotionEvent.ACTION_DOWN){focusPanel(true);field.requestFocus();field.post{getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(field,0)}}
+     false
+    }
+   }
+   quickEditor.addView(name);quickEditor.addView(payload)
+   quickEditor.addView(Button(this).apply{
+    text="Сохранить кнопку "+(index+1)
+    setOnClickListener{
+     val n=name.text.toString().trim();val v=payload.text.toString().trim()
+     if(n.isEmpty()||n.length>24||v.isEmpty()||v.length>16000){Toast.makeText(this@OverlayService,"Проверьте название и команду",Toast.LENGTH_SHORT).show()}
+     else{prefs.edit().putString("quickLabel$index",n).putString("quickCommand$index",v).apply();quickButtons[index].text=n;focusPanel(false)}
+    }
+   })
+  }
   val first=EditText(this).apply{hint="Шаг 1 · проверить прогресс";setText(prefs.getString("first",""))}
   val second=EditText(this).apply{hint="Шаг 2 · сменить подход";setText(prefs.getString("second",""))}
   var limitEdited=false
