@@ -16,6 +16,8 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  private var inFlight:String?=null
  private var quickFlight=false
  private var quickResponse=false
+ private var quickPausedAt:Long?=null
+ private var quickSavedAnchor:Long?=null
  fun enqueueQuick(command:String):Boolean=state.running && state.completed<settings().maxIterations && quick.enqueue(command)
  private val antiStuck=AntiStuckEngine()
  private var intervalNote="Интервал"
@@ -39,7 +41,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   if(state.running)return
   val c=settings()
   if(c.command.isBlank()){publish(State(reason="Пустая команда"));return}
-  quick.clear();inFlight=null;quickFlight=false;quickResponse=false
+  quick.clear();inFlight=null;quickFlight=false;quickResponse=false;quickPausedAt=null;quickSavedAnchor=null
   lostSince=null;intervalLostSince=null;rolloverSince=null;handoffCommand=null
   antiStuck.reset();correctionStep=0;responseDue=false;nextCommand=null
   lastConfirmed=null
@@ -47,7 +49,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   publish(State(running=true));later(0)
  }
  fun stop(reason:String="Остановлено") {
-  quick.clear();inFlight=null;quickFlight=false;quickResponse=false
+  quick.clear();inFlight=null;quickFlight=false;quickResponse=false;quickPausedAt=null;quickSavedAnchor=null
   generation++;publish(state.copy(running=false,reason=reason,remainingSeconds=0))
  }
  private fun publish(next:State){state=next;changed(next)}
@@ -110,13 +112,18 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
     later(1000L);return
    }
   }
-  if(!responseDue && remaining>0){publish(state.copy(remainingSeconds=((remaining+999)/1000).toInt(),reason=intervalNote));later(minOf(1000L,remaining));return}
+  if(!responseDue && inFlight==null && remaining>0 && !(quick.size>0 && handoffCommand==null && nextCommand==null)){publish(state.copy(remainingSeconds=((remaining+999)/1000).toInt(),reason=intervalNote));later(minOf(1000L,remaining));return}
   if(state.remainingSeconds!=0)publish(state.copy(remainingSeconds=0,reason=""))
   if(responseDue){
    val response=adapter.completedResponse()
    if(response==null){if(now-waitStarted>900000L){stop("Ответ не подтверждён");return};publish(state.copy(reason=adapter.progress() ?: "Ожидание подтверждения ответа"));later(1000L);return}
    responseDue=false
-   if(quickResponse){quickResponse=false;lastConfirmed=clock();waitStarted=clock();later(0);return}
+   if(quickResponse){
+    quickResponse=false;quick.confirmed()
+    val finished=clock()
+    lastConfirmed=quickSavedAnchor?.let{it+(finished-(quickPausedAt ?: finished))} ?: finished
+    quickSavedAnchor=null;quickPausedAt=null;waitStarted=finished;later(0);return
+   }
    val decision=antiStuck.evaluate(response,c.repeatThreshold,c.autoConfirm,c.antiStuck)
    if(decision.stop!=null){stop(decision.stop);return}
    nextCommand=decision.command
@@ -137,12 +144,12 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    }
    else -> nextCommand ?: c.command
   }
-  if(inFlight==null){val selected=if(handoffCommand==null && nextCommand==null)quick.claim() else null;quickFlight=selected!=null;inFlight=selected ?: normalCommand}
+  if(inFlight==null){val selected=if(handoffCommand==null && nextCommand==null)quick.claim() else null;quickFlight=selected!=null;if(quickFlight){quickSavedAnchor=lastConfirmed;quickPausedAt=now;waitStarted=now};inFlight=selected ?: normalCommand}
   val command=requireNotNull(inFlight)
   lastConfirmed=null
   val result=try{adapter.attempt(command)}catch(e:Exception){Result.UNCERTAIN}
   when(result){
-   Result.CONFIRMED->{inFlight=null;quickResponse=quickFlight;if(quickFlight){quick.confirmed()}else{handoffCommand=null;nextCommand=null;correctionStep=0};quickFlight=false;responseDue=true;waitStarted=clock();lastConfirmed=null;publish(state.copy(completed=state.completed+if(quickResponse)0 else 1,reason=if(quickResponse)"Быстрая команда отправлена" else ""))}
+   Result.CONFIRMED->{inFlight=null;quickResponse=quickFlight;if(!quickFlight){handoffCommand=null;nextCommand=null;correctionStep=0};quickFlight=false;responseDue=true;waitStarted=clock();lastConfirmed=null;publish(state.copy(completed=state.completed+if(quickResponse)0 else 1,reason=if(quickResponse)"Быстрая команда отправлена" else ""))}
    Result.WAIT->{adapter.progress()?.let{publish(state.copy(reason=it))};if(clock()-waitStarted>900000L){stop("Истекло время ожидания");return}}
    Result.BLOCKED->{stop("Требуется вмешательство");return}
    Result.UNCERTAIN->{stop(adapter.progress() ?: "Отправка не подтверждена");return}
