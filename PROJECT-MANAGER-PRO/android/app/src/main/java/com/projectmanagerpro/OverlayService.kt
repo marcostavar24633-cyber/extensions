@@ -91,7 +91,7 @@ class OverlayService : Service() {
   val quickBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;visibility=if(shortcuts.visible)View.VISIBLE else View.GONE}
   val quickButtons=QuickCommands.presets.indices.map{index->
    Button(this).apply{
-    text=shortcuts.read(index).label;isAllCaps=false;textSize=10f;maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;stateListAnimator=null;minWidth=0;minimumWidth=0;minHeight=dp(32)
+    text=shortcuts.read(index).label;contentDescription=text;isAllCaps=false;textSize=10f;maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;stateListAnimator=null;minWidth=0;minimumWidth=0;minHeight=dp(32)
     setPadding(dp(3),0,dp(3),0);setTextColor(ProTheme.text);background=buttonSurface(ProTheme.raised,8)
     setOnClickListener{
      val service=AutomationAccessibility.instance
@@ -158,7 +158,7 @@ class OverlayService : Service() {
    text="Сбросить быстрые команды"
    setOnClickListener{
     shortcuts.restore()
-    QuickCommands.presets.forEachIndexed{index,label->quickButtons[index].text=label;quickResetFields.getOrNull(index)?.let{(name,payload)->name.setText(label);payload.setText(label)}}
+    QuickCommands.presets.forEachIndexed{index,label->quickButtons[index].text=label;quickButtons[index].contentDescription=label;quickResetFields.getOrNull(index)?.let{(name,payload)->name.setText(label);payload.setText(label)}}
    }
   }
   val command=EditText(this).apply { setText(prefs.getString("command","Продолжай разработку")); hint="Команда" }
@@ -465,7 +465,7 @@ class OverlayService : Service() {
     setOnClickListener{
      val n=name.text.toString().trim();val v=payload.text.toString().trim()
      if(!shortcuts.save(index,n,v)){Toast.makeText(this@OverlayService,"Проверьте название и команду",Toast.LENGTH_SHORT).show()}
-     else{quickButtons[index].text=n;focusPanel(false)}
+     else{quickButtons[index].text=n;quickButtons[index].contentDescription=n;focusPanel(false)}
     }
    })
   }
