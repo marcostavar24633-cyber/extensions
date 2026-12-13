@@ -98,4 +98,17 @@ class ChromePromptRegressionTest {
   assertEquals("Готово",inspect("Продолжайразработку",false).answer)
   assertNull(inspect("Продолжайразработкx",false).answer)
  }
+ @Test fun processingDurationAfterPromptControls(){
+  val command="Продолжай разработку"
+  val prefix=listOf(WebPart("Вы сказали",true),WebPart(command))
+  val controls=listOf(WebPart("Копировать сообщение",button=true),WebPart("Редактировать сообщение",button=true))
+  val end=listOf(WebPart("ChatGPT сказал",true),WebPart("Готово"),WebPart("Хороший ответ",button=true))
+  for(label in listOf("Обработка заняла 9 с","Обработка заняла 20 с","Обработка заняла 20 сек.")){
+   assertEquals("Готово",webReply(prefix+controls+WebPart(label)+end,command))
+   assertNull(webReply(prefix+WebPart(label)+controls+end,command))
+   assertNull(webReply(prefix+controls+WebPart(label)+end.dropLast(1),command))
+  }
+  assertNull(webReply(prefix+controls+WebPart("Посторонний текст")+end,command))
+  assertNull(webReply(prefix+controls+WebPart("Обработка заняла 20 с")+end,"Статус"))
+ }
 }
