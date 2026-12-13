@@ -34,7 +34,9 @@ class FocusTest {
   check(calls==2 && state.completed==1)
  }
  @Test fun timeout(){
-  engine.start();lost=true;tick(0);tick(4000)
+  engine.start();lost=true;tick(0);tick(59999)
+  check(state.running && calls==0)
+  tick(60000)
   check(!state.running && calls==0 && queue.isEmpty())
  }
  @Test fun anotherApp(){
