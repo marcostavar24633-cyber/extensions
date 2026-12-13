@@ -81,7 +81,9 @@ fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
  val turn=compact.drop(lastUser+1)
  val bot=turn.indexOfFirst{it.role() in botHeadings}
  if(bot<1 || turn.drop(bot+1).any{it.role() in botHeadings})return ReplyInspection(null,"неоднозначный заголовок ответа")
- val promptNodes=turn.take(bot).filterNot{it.button}.filter{normalized(it.text).isNotBlank()}
+ val promptRegion=turn.take(bot)
+ val boundary=promptRegion.indexOfFirst{it.button && actionLabel(it.text) in promptActions}
+ val promptNodes=promptRegion.filterNot{it.button}.filter{normalized(it.text).isNotBlank()}
  val promptParts=promptNodes.map{normalized(it.text)}
  val expected=normalized(command)
  // Chrome can expose duplicate text nodes and invisible formatting marks.
@@ -108,7 +110,7 @@ fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
    else -> "различий по позициям "+other.indices.count{other[it]!=expected[it]}
   }
   return ReplyInspection(null,"команда не совпадает · частей: "+promptParts.size+" · длина: "+prompt.length+"/"+expected.length+
-   " · точных: "+promptParts.count{it==expected}+" · "+shape+" · узел "+(index+1)+"/"+(promptParts.getOrNull(index)?.length ?: 0)+" · "+category+" · роль "+(extra?.structuralRole?.ifBlank{"неизвестна"} ?: "нет"))
+   " · точных: "+promptParts.count{it==expected}+" · "+shape+" · узел "+(index+1)+"/"+(promptParts.getOrNull(index)?.length ?: 0)+" · "+category+" · граница управления "+boundary+" · роль "+(extra?.structuralRole?.ifBlank{"неизвестна"} ?: "нет"))
  }
  val body=turn.drop(bot+1)
  val direct=body.indexOfFirst{it.button && actionLabel(it.text) in feedback}
