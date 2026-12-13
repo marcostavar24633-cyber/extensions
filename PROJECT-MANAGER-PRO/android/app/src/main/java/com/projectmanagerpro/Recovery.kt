@@ -13,6 +13,7 @@ internal object Recovery {
  private val scopes=listOf("граничные случаи","обработка ошибок","совместимость","доступность","сохранение данных","производительность","тестовое покрытие","устойчивость к прерываниям")
  private val methods=listOf("минимальный воспроизводимый пример","регрессионный тест","анализ истории изменений","статический анализ","сравнение с документацией","проверка инвариантов","изоляция зависимостей","проверка на тестовых данных","анализ потока данных","проверка контрактов API","проверка конфигурации","интеграционный тест","анализ журналов без секретов","проверка жизненного цикла","проверка миграции","модульный тест","проверка отказов","проверка конкурентных операций","проверка обратимости","анализ зависимостей","проверка локализации","проверка пограничных значений","проверка восстановления состояния","проверка ресурсных ограничений","проверка разрешений без их изменения")
  // Only trusted, locally generated approaches are inserted into a prompt.
+ private val extraAreas=listOf("наблюдаемость","восстановление после отказа","границы модулей","автоматизация проверок","сборка и доставка")
  private val areas=listOf("основной сценарий","точки входа","интерфейсы между компонентами","настройки","нештатные сценарии")
  // Traverse the product without repetition, even after progress or chat rollover.
  class Search {
@@ -28,8 +29,9 @@ internal object Recovery {
   fun guidance(level:Int):String {
    val index=used++
    val pass=index/(scopes.size*methods.size)
-   val area=areas[(pass%areas.size).toInt()]
    val batch=pass/areas.size+1
+   val areaIndex=(pass%areas.size).toInt()
+   val area=if(batch%2L==0L)extraAreas[areaIndex] else areas[areaIndex]
    val scope=scopes[(index%scopes.size).toInt()]
    val method=methods[((index/scopes.size+index%scopes.size)%methods.size).toInt()]
    val previousFailure=attempts.lastOrNull{it.area==area && it.scope==scope && it.method==method && it.outcome=="unverified"}
