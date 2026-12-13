@@ -30,9 +30,8 @@ class OverlayService : Service() {
   if(intent?.action=="TILE_START" || intent?.action=="TILE_STOP"){
    val desired=intent.action=="TILE_START"
    if(panelAvailable && running!=desired)tileToggle?.invoke()
-   if(!panelAvailable)stopSelf(startId)
-   refreshTile()
-   return START_NOT_STICKY
+   if(panelAvailable){refreshTile();return START_STICKY}
+   // Recreate a missing panel without replaying a tile start request.
   }
   val manager = getSystemService(NotificationManager::class.java)
   manager.createNotificationChannel(NotificationChannel("overlay", "Плавающая панель", NotificationManager.IMPORTANCE_LOW))
@@ -40,7 +39,8 @@ class OverlayService : Service() {
   startForeground(1, Notification.Builder(this,"overlay").setSmallIcon(android.R.drawable.ic_media_pause).setContentTitle("Project Manager Pro").setContentText("Плавающая панель активна").addAction(Notification.Action.Builder(null,"Закрыть",stop).build()).build())
   if (!Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
   if (panel == null) showPanel()
-  return START_NOT_STICKY
+  // Restore only the panel after process reclamation, never resume sending.
+  return START_STICKY
  }
  private fun dp(value:Int)= (value*resources.displayMetrics.density+0.5f).toInt()
  private fun surface(color:Int,radius:Int=16)=android.graphics.drawable.GradientDrawable().apply{setColor(color);cornerRadius=dp(radius).toFloat()}
@@ -208,7 +208,7 @@ class OverlayService : Service() {
     if(restorePanel && root.isAttachedToWindow && scroll.visibility!=View.VISIBLE)expand.performClick()
     restorePanel=false
    }
-   if(!running)AutomationAccessibility.instance?.clearSession()
+   if(!running)runCatching{AutomationAccessibility.instance?.clearSession()}.onFailure{trace.record(now,"Ошибка очистки сессии: "+it.javaClass.simpleName)}
    status.text=if(running) "СТОП" else "ПУСК"
    status.background=surface(if(running) 0xff15803d.toInt() else 0xffb91c1c.toInt(),14)
    summary.text=mode()+" · Подтверждено: "+state.completed+" "+state.reason+if(state.remainingSeconds>0) " · "+state.remainingSeconds+" с" else ""
