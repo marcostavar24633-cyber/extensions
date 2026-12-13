@@ -130,12 +130,42 @@ class AutomationAccessibility : AccessibilityService() {
   val current=answer()
   return when { current==null -> "Ответ временно недоступен"; current==accepted -> null; else -> "Последний ответ изменился. Проверьте чат" }
  }
+ private var lastFollowScroll=-3000L
+ private fun followResponse():Boolean {
+  val now=android.os.SystemClock.elapsedRealtime()
+  if(now-lastFollowScroll<2500)return false
+  val root=targetRoot() ?: return false
+  if(root.packageName?.toString()!="com.android.chrome")return false
+  val queue=java.util.ArrayDeque<Node>();queue.add(root)
+  val buttons=mutableListOf<Node>()
+  val scrolls=mutableListOf<Node>()
+  val labels=setOf("scroll to bottom","scroll to latest","jump to bottom","перейти в конец","прокрутить вниз","в конец диалога","к последнему сообщению")
+  var count=0
+  while(queue.isNotEmpty() && count++<1500){
+   val n=queue.removeFirst()
+   if(n.isEditable || n.isPassword)continue
+   if(n.isVisibleToUser){
+    val label=(n.contentDescription ?: n.text)?.toString()?.trim()?.lowercase(java.util.Locale.ROOT)
+    if(n.isClickable && label in labels)buttons.add(n)
+    if(n.isScrollable && n.className?.toString()=="android.webkit.WebView" &&
+      n.actionList.any{it.id==android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD})scrolls.add(n)
+   }
+   for(i in 0 until n.childCount)n.getChild(i)?.let{queue.add(it)}
+  }
+  if(queue.isNotEmpty())return false
+  lastFollowScroll=now
+  if(buttons.size==1)return buttons.single().performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+  if(buttons.isNotEmpty() || scrolls.size!=1)return false
+  return scrolls.single().performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+ }
  fun completedResponse(strict:Boolean):String? {
   val state=inspectChat()
   val candidate=if(state.ready)answer() else null
+  val following=candidate==null && (state.ready || state.generating) && followResponse()
   progress=when {
+   following->"Прокручиваем к последнему ответу"
    state.generating->"Ответ генерируется"
-   candidate==null->"Не виден полный ответ. Покажите конец диалога"
+   candidate==null->"Ожидаем видимый конец ответа"
    else->"Проверяем стабильность ответа"
   }
   return gate.observe(candidate,!state.ready,android.os.SystemClock.elapsedRealtime(),strict)?.also{acceptedAnswer=it}
