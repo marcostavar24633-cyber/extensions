@@ -92,4 +92,24 @@ class AntiStuckTest {
    check(!state.running)
   }
  }
+
+ @Test fun permissionReportDoesNotStopVerifiedProgress(){
+  val reports=listOf(
+   "Изменения внесены без вашего разрешения на публикацию; публикация не выполнялась.",
+   "Не выполняю публикацию без разрешения. Исправлен тест."
+  )
+  for(report in reports){
+   val e=AntiStuckEngine()
+   val d=e.evaluate(report,3,verifiedChange=true,github=true,infinity=true)
+   check(d.stop==null)
+   check(d.note.contains("подтверждено изменение файлов"))
+  }
+ }
+ @Test fun actualPermissionRequestStopsEvenWithVerifiedProgress(){
+  for(report in listOf("Не могу продолжить без вашего разрешения","Предоставьте доступ","Требуется ваше разрешение","Введите пароль","Need your approval")){
+   val d=AntiStuckEngine().evaluate(report,3,autoConfirm=true,verifiedChange=true,github=true,infinity=true)
+   check(d.stop!=null)
+   check(d.command==null)
+  }
+ }
 }
