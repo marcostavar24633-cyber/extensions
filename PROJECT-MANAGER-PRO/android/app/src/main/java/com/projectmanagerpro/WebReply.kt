@@ -13,24 +13,28 @@ private fun normalized(value:String)=value.replace(Regex("[\\s\\u00a0\\u200b]+")
 private val copyLabels=setOf("copy","copy response","copy answer","копировать","копировать ответ","скопировать ответ","скопировать")
 private val readLabels=setOf("read aloud","прочитать вслух","читать вслух","озвучить","чтение вслух","прочесть вслух")
 
-fun webReply(parts:List<WebPart>,command:String):String? {
- if(command.isBlank())return null
+fun webReply(parts:List<WebPart>,command:String):String? = parseWebReply(parts,command).answer
+
+data class ReplyInspection(val answer:String?,val reason:String)
+fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
+ if(command.isBlank())return ReplyInspection(null,"нет отправленной команды")
  fun WebPart.role()=if(heading)normalized(text).removeSuffix(":").lowercase() else ""
  val lastUser=parts.indexOfLast{it.role() in userHeadings}
- if(lastUser<0)return null
+ if(lastUser<0)return ReplyInspection(null,"не найден заголовок пользователя")
  val turn=parts.drop(lastUser+1)
  val bot=turn.indexOfFirst{it.role() in botHeadings}
- if(bot<1 || turn.drop(bot+1).any{it.role() in botHeadings})return null
+ if(bot<1 || turn.drop(bot+1).any{it.role() in botHeadings})return ReplyInspection(null,"неоднозначный заголовок ответа")
  val prompt=turn.take(bot).filterNot{it.button}.joinToString("\n"){it.text}
- if(normalized(prompt)!=normalized(command))return null
+ if(normalized(prompt)!=normalized(command))return ReplyInspection(null,"команда не совпадает")
  val body=turn.drop(bot+1)
  val end=body.indexOfFirst{it.button && normalized(it.text).lowercase() in feedback}.let { direct ->
   if(direct>=0)direct else body.indexOfFirst{it.button && normalized(it.text).lowercase() in copyLabels}.takeIf { copy ->
    copy>=1 && body.drop(copy+1).any{it.button && normalized(it.text).lowercase() in readLabels}
   } ?: -1
  }
- if(end<1)return null
- return body.take(end).filterNot{it.button}.joinToString("\n"){it.text}.takeIf{it.isNotBlank()}
+ if(end<1)return ReplyInspection(null,"не найдены действия завершённого ответа")
+ val answer=body.take(end).filterNot{it.button}.joinToString("\n"){it.text}.takeIf{it.isNotBlank()}
+ return ReplyInspection(answer,if(answer==null)"пустой ответ" else "ответ найден")
 }
 
 fun userTurns(parts:List<WebPart>)=parts.count{
