@@ -57,4 +57,11 @@ class AntiStuckTest {
    check(e.evaluate("ответ ${period-1}",3).note.contains("цикл"))
   }
  }
+ @Test fun repositoryAccessClaimRequiresProbe(){
+  val e=AntiStuckEngine()
+  val d=e.evaluate("Нет доступа к репозиторию",3)
+  check(d.command?.contains("фактическим вызовом")==true)
+  check(d.step>0)
+  check(e.stalls==1)
+ }
 }
