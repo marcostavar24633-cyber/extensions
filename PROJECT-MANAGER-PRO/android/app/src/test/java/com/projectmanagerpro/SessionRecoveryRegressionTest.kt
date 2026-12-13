@@ -34,4 +34,24 @@ class SessionRecoveryRegressionTest {
   repeat(20){if(tasks.isNotEmpty())tick()}
   assertEquals(2,sent);assertEquals(2,state.completed);assertFalse(state.running)
  }
+ @Test fun overlayAfterFirstSendPausesUntilChatReturns(){
+  var now=0L
+  var overlay=false
+  var sent=0
+  val tasks=java.util.ArrayDeque<Pair<Runnable,Long>>()
+  var state=SessionEngine.State()
+  val engine=SessionEngine(object:SessionEngine.Adapter{
+   override fun problem()=if(overlay)"overlay" else null
+   override fun transientFocus()=overlay
+   override fun attempt(command:String):SessionEngine.Result{sent++;return SessionEngine.Result.CONFIRMED}
+   override fun completedResponse()="Response "+sent
+  },{SessionEngine.Config("Continue",1,2,false)},{state=it},{now},{r,d->tasks.add(r to d)})
+  fun tick(){val(r,d)=tasks.removeFirst();now+=d;r.run()}
+  engine.start();tick();overlay=true
+  repeat(20){tick()}
+  assertTrue(state.running);assertEquals(1,state.completed);assertEquals(1,sent)
+  overlay=false
+  repeat(20){if(tasks.isNotEmpty())tick()}
+  assertEquals(2,sent);assertEquals(2,state.completed);assertFalse(state.running)
+ }
 }

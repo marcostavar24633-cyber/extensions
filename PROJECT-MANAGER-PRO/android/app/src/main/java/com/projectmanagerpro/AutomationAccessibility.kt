@@ -74,7 +74,15 @@ class AutomationAccessibility : AccessibilityService() {
    val otherApp=windows.any{it.type==Win.TYPE_APPLICATION && (it.isActive || it.isFocused) && it.id!=bound?.id}
    return ChatState(false,"Ждём возврата фокуса в выбранное окно",!otherApp && bound!=null)
   }
-  if(root.key()!=bound)return ChatState(false,"Вернитесь в выбранное окно или привяжите его")
+  if(root.key()!=bound){
+   val snapshot=windows
+   val overlay=snapshot.singleOrNull{it.id==root.windowId}
+   val app=snapshot.singleOrNull{it.type==Win.TYPE_APPLICATION && (it.isActive || it.isFocused)}
+   if(bound!=null && app?.id==bound?.id && app?.root?.key()==bound &&
+     (overlay?.type==Win.TYPE_SYSTEM || overlay?.type==Win.TYPE_ACCESSIBILITY_OVERLAY))
+    return ChatState(false,"Системная панель поверх чата · ждём возврата фокуса",transientFocus=true)
+   return ChatState(false,"Вернитесь в выбранное окно или привяжите его")
+  }
   if(!trusted(root))return ChatState(false,"Адрес не подтверждён. Откройте chatgpt.com в Chrome с видимой строкой адреса")
   val tree=nodes(root)
   if(tree.isEmpty())return ChatState(false,"Дерево окна неполное или слишком большое",transientFocus=true)

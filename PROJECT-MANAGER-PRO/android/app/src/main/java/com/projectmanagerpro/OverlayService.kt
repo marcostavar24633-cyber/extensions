@@ -62,10 +62,12 @@ class OverlayService : Service() {
   val inspect = Button(this).apply { text="Проверить ChatGPT"; setOnClickListener { diagnostic.text=AutomationAccessibility.instance?.inspectChat()?.reason ?: "Служба не подключена" } }
   handle.contentDescription="Переместить плашку"; handle.visibility=View.VISIBLE; bar.addView(handle); bar.addView(status); bar.addView(expand); root.addView(bar)
   val queueLine=TextView(this).apply{visibility=View.GONE;textSize=12f;setTextColor(-1);maxLines=3}
+  var completed=0
+  var stopNotice=""
   fun showQueue(){
    val labels=engine?.quickLabels().orEmpty()
-   queueLine.text="Очередь · "+labels.joinToString(" → ")
-   queueLine.visibility=if(labels.isEmpty())View.GONE else View.VISIBLE
+   queueLine.text=if(labels.isEmpty())stopNotice else "Очередь · "+labels.joinToString(" → ")
+   queueLine.visibility=if(queueLine.text.isEmpty())View.GONE else View.VISIBLE
   }
   var editing=false
   val shortcuts=QuickSettings(prefs)
@@ -84,6 +86,7 @@ class OverlayService : Service() {
       else->null
      }
      if(issue!=null){
+      if(!running){stopNotice="Подтверждено: $completed · $issue";showQueue()}
       Toast.makeText(this@OverlayService,issue,Toast.LENGTH_LONG).show()
       return@setOnClickListener
      }
@@ -162,7 +165,6 @@ class OverlayService : Service() {
     }
    }
   })
-  var completed=0
   var sessionLimit=prefs.getInt("maxIterations",100)
   val decisions=TextView(this).apply{text="Решений пока нет"}
   val events=mutableListOf<String>()
@@ -247,6 +249,9 @@ class OverlayService : Service() {
    running=state.running;completed=state.completed
    automationRunning=running
    if(changed)refreshTile()
+   stopNotice=if(!running && state.reason.isNotBlank() &&
+    state.reason !in setOf("Остановлено","Завершено","Быстрые команды выполнены","Проверка обновления","Открыты настройки"))
+    "Подтверждено: $completed · "+state.reason else ""
    showQueue()
    target.isEnabled=!running
    manualSend.isEnabled=!running;automatic.isEnabled=!running;shortcut.isEnabled=!running
