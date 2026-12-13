@@ -192,6 +192,8 @@ class AutomationAccessibility : AccessibilityService() {
   return moved
  }
  private var visionPending=false
+ private var visionEpoch=0L
+ private var visionTime=0L
  private var visionCandidate:android.graphics.Point?=null
  private var visionTarget:Target?=null
  @android.annotation.TargetApi(30)
@@ -199,6 +201,7 @@ class AutomationAccessibility : AccessibilityService() {
   if(visionPending || editor.isEmpty)return false
   // Local screenshot analysis only; never persist or transmit the bitmap.
   val target=root.key()
+  val epoch=visionEpoch
   val density=resources.displayMetrics.density
   val area=android.graphics.Rect();root.getBoundsInScreen(area)
   val cx=area.centerX()
@@ -216,12 +219,25 @@ class AutomationAccessibility : AccessibilityService() {
        if(crop.left<0 || crop.top<0 || crop.right>bitmap.width || crop.bottom>bitmap.height)return
        val point=ScrollArrowVision.find(crop.width(),crop.height(),density){x,y->bitmap.getPixel(crop.left+x,crop.top+y)}
        scrollDiagnostic=if(point==null)"Визуально: стрелка не подтверждена" else "Визуально: найден кандидат стрелки"
-       if(targetRoot()?.key()!=target || point==null){visionCandidate=null;visionTarget=null;return}
+       if(epoch!=visionEpoch || targetRoot()?.key()!=target || point==null){visionCandidate=null;visionTarget=null;return}
        val absolute=android.graphics.Point(crop.left+point.x,crop.top+point.y)
        val previous=visionCandidate
-       val stable=visionTarget==target && previous!=null && kotlin.math.abs(previous.x-absolute.x)<=density*2 && kotlin.math.abs(previous.y-absolute.y)<=density*2
-       visionCandidate=absolute;visionTarget=target
-       if(stable)scrollDiagnostic="Визуально: кандидат подтверждён двумя снимками"
+       val now=android.os.SystemClock.elapsedRealtime()
+       val stable=now-visionTime in 0..6000 && visionTarget==target && previous!=null && kotlin.math.abs(previous.x-absolute.x)<=density*2 && kotlin.math.abs(previous.y-absolute.y)<=density*2
+       visionCandidate=absolute;visionTarget=target;visionTime=now
+       if(stable && OverlayService.automationRunning && pendingWindow==null && staged==null){
+        val current=targetRoot() ?: return
+        val ws=windows
+        val layer=ws.firstOrNull{it.id==current.windowId}?.layer ?: return
+        if(ws.any{it.id!=current.windowId && it.layer>layer && android.graphics.Rect().also{r->it.getBoundsInScreen(r)}.contains(absolute.x,absolute.y)})return
+        val path=android.graphics.Path().apply{moveTo(absolute.x.toFloat(),absolute.y.toFloat())}
+        val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,65)).build()
+        visionCandidate=null;visionTarget=null
+        if(dispatchGesture(gesture,object:GestureResultCallback(){
+         override fun onCompleted(gestureDescription:GestureDescription){refreshAfterAction=true}
+         override fun onCancelled(gestureDescription:GestureDescription){scrollDiagnostic="Визуальное касание отменено"}
+        },null))scrollDiagnostic="Визуально: касание стрелки запрошено"
+       }
       }finally{bitmap.recycle()}
      }finally{result.hardwareBuffer.close();visionPending=false}
     }
@@ -285,7 +301,7 @@ class AutomationAccessibility : AccessibilityService() {
   progress=reason
   return SessionEngine.Result.UNCERTAIN
  }
- fun resetPending(){visionCandidate=null;visionTarget=null;lastSemanticArrow=null;gestureToken++;cancelled=false;preparedBounds=null;route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
+ fun resetPending(){visionEpoch++;visionCandidate=null;visionTarget=null;lastSemanticArrow=null;gestureToken++;cancelled=false;preparedBounds=null;route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
  internal fun attempt(command:String,manualSend:Boolean=false,shortcut:Boolean=false,panel:TapBounds?=null):SessionEngine.Result {
   progress=null
   pendingWindow?.let { window ->
