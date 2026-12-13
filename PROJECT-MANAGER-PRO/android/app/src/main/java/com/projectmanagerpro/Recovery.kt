@@ -32,9 +32,11 @@ internal object Recovery {
    val batch=pass/areas.size+1
    val scope=scopes[(index%scopes.size).toInt()]
    val method=methods[((index/scopes.size+index%scopes.size)%methods.size).toInt()]
+   val previousFailure=attempts.lastOrNull{it.area==area && it.scope==scope && it.method==method && it.outcome=="unverified"}
+   val retryHint=if(previousFailure!=null) " Комбинация уже не дала подтверждённого результата (поиск №${previousFailure.number}). Выбери другую конкретную задачу или иной способ реализации в этом направлении." else ""
    if(attempts.size>=1000)attempts.removeFirst()
    attempts.addLast(Attempt(index+1,level,area,scope,method,"suggested"))
-   return "Уровень $level, поиск №${index+1}. Пакет $batch, $area. Проверь направление «$scope». Метод — $method. Сверься со всеми предыдущими попытками сеанса. Исключи уже испробованные сочетания задачи и способа решения. Укажи выбранный подход в отчёте. Если безопасных вариантов не осталось, заверши ответ строкой ПРОГРЕСС НЕВОЗМОЖЕН."
+   return "Уровень $level, поиск №${index+1}. Пакет $batch, $area. Проверь направление «$scope». Метод — $method. Сверься со всеми предыдущими попытками сеанса. Исключи уже испробованные сочетания задачи и способа решения. Укажи выбранный подход в отчёте. Если безопасных вариантов не осталось, заверши ответ строкой ПРОГРЕСС НЕВОЗМОЖЕН.$retryHint"
   }
  }
 }
