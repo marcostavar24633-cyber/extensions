@@ -7,7 +7,7 @@ import android.os.Looper
 class SessionEngine(private val adapter: Adapter, private val settings: () -> Config, private val changed: (State) -> Unit,
  private val clock:()->Long={android.os.SystemClock.elapsedRealtime()},
  private val schedule:(Runnable,Long)->Unit={r,d->Handler(Looper.getMainLooper()).postDelayed(r,d)}) {
- data class Config(val command:String,val intervalSeconds:Int,val maxIterations:Int=1000,val antiStuck:Boolean=true,val repeatThreshold:Int=3,val autoConfirm:Boolean=false,val first:String="",val second:String="",val sendPollMs:Int=1000,val quickPollMs:Int=1000)
+ data class Config(val command:String,val intervalSeconds:Int,val maxIterations:Int=1000,val antiStuck:Boolean=true,val repeatThreshold:Int=3,val autoConfirm:Boolean=false,val first:String="",val second:String="",val sendPollMs:Int=1000,val quickPollMs:Int=1000,val stallLimit:Int=5)
  data class State(val running:Boolean=false,val completed:Int=0,val reason:String="",val remainingSeconds:Int=0,val stalls:Int=0)
  enum class Result { CONFIRMED, WAIT, BLOCKED, UNCERTAIN }
  sealed interface Rollover { data object None:Rollover; data object Waiting:Rollover; data class Ready(val handoff:String):Rollover; data class Blocked(val reason:String):Rollover }
@@ -157,7 +157,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
     publish(state.copy(reason="Ответ на быструю команду получен"))
     later(0);return
    }
-   val decision=antiStuck.evaluate(response,c.repeatThreshold,c.autoConfirm,c.antiStuck,turn=state.completed)
+   val decision=antiStuck.evaluate(response,c.repeatThreshold,c.autoConfirm,c.antiStuck,turn=state.completed,stallLimit=c.stallLimit)
    if(decision.stop!=null){stop(decision.stop);return}
    nextCommand=decision.command
    correctionStep=decision.step
