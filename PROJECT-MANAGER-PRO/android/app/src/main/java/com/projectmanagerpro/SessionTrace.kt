@@ -26,7 +26,7 @@ class SessionTrace(private val version:String="—") {
  fun record(now:Long,status:String){
   if(sessionId.isEmpty() || status.isBlank() || last==status)return
   last=status
-  if(lines.size>=24)lines.removeFirst()
+  if(lines.size>=200)lines.removeFirst()
   lines.addLast("${(now-start)/1000} с · $status")
  }
  fun report()=lines.joinToString("\n")
