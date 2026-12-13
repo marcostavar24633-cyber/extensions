@@ -64,4 +64,11 @@ class AntiStuckTest {
   check(d.step>0)
   check(e.stalls==1)
  }
+ @Test fun completedWorkWithFuturePlan(){
+  val e=AntiStuckEngine()
+  e.evaluate("Нет изменений",3)
+  val d=e.evaluate("Исправил обработку очереди. Коммит: abc1234. Далее проверю сборку.",3)
+  check(e.stalls==0)
+  check(d.command==null)
+ }
 }
