@@ -41,7 +41,7 @@ class AutomationAccessibility : AccessibilityService() {
  fun report():String {
   val current=foreground()
   val list=windows.take(8).joinToString{"#${it.id}/${it.type}"+(if(it.isActive)" A" else "")+(if(it.isFocused)" F" else "")}
-  return "Выбрано: ${bound ?: "—"}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason
+  return "Выбрано: ${bound ?: "—"}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+scrollDiagnostic
  }
  override fun onInterrupt() {}
  override fun onDestroy(){if(instance===this)instance=null;super.onDestroy()}
@@ -131,6 +131,7 @@ class AutomationAccessibility : AccessibilityService() {
   return when { current==null -> "Ответ временно недоступен"; current==accepted -> null; else -> "Последний ответ изменился. Проверьте чат" }
  }
  private var lastFollowScroll=-3000L
+ private var scrollDiagnostic="Прокрутка ещё не проверена"
  private fun followResponse(allowScroll:Boolean):Boolean {
   val now=android.os.SystemClock.elapsedRealtime()
   if(now-lastFollowScroll<2500)return false
@@ -159,17 +160,21 @@ class AutomationAccessibility : AccessibilityService() {
    }
    for(i in 0 until n.childCount)n.getChild(i)?.let{queue.add(it)}
   }
-  if(queue.isNotEmpty())return false
+  if(queue.isNotEmpty()){scrollDiagnostic="Прокрутка: дерево слишком большое";return false}
   lastFollowScroll=now
+  scrollDiagnostic="Прокрутка: стрелок ${buttons.size}, областей ${scrolls.size}, WebView ${webScrolls.size}"
   if(buttons.size==1){
    val button=buttons.single()
    if(targetRoot()?.key()!=root.key() || !button.refresh() || !button.isEnabled)return false
-   if(button.performAction(Node.ACTION_CLICK))return true
+   if(button.performAction(Node.ACTION_CLICK)){scrollDiagnostic+=" · нажатие принято";return true}
+   scrollDiagnostic+=" · нажатие отклонено"
   }
   if(!allowScroll || buttons.size>1)return false
   val scroller=webScrolls.singleOrNull() ?: scrolls.singleOrNull() ?: return false
   if(targetRoot()?.key()!=root.key() || !scroller.refresh())return false
-  return scroller.performAction(Node.AccessibilityAction.ACTION_SCROLL_DOWN.id) || scroller.performAction(Node.ACTION_SCROLL_FORWARD)
+  val moved=scroller.performAction(Node.AccessibilityAction.ACTION_SCROLL_DOWN.id) || scroller.performAction(Node.ACTION_SCROLL_FORWARD)
+  scrollDiagnostic+=if(moved)" · прокрутка принята" else " · прокрутка отклонена"
+  return moved
  }
  fun completedResponse(strict:Boolean):String? {
   val state=inspectChat()
@@ -178,7 +183,7 @@ class AutomationAccessibility : AccessibilityService() {
   progress=when {
    following->"Прокручиваем к последнему ответу"
    state.generating->"Ответ генерируется"
-   candidate==null->"Ожидаем видимый конец ответа"
+   candidate==null->"Ожидаем конец ответа · "+scrollDiagnostic
    else->"Проверяем стабильность ответа"
   }
   return gate.observe(if(following)null else candidate,!state.ready || following,android.os.SystemClock.elapsedRealtime(),strict)?.also{acceptedAnswer=it}
