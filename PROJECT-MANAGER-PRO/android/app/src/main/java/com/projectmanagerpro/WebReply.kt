@@ -9,7 +9,7 @@ private val feedback=setOf("good response","bad response","хороший отв
  "like response","dislike response","понравился ответ","не понравился ответ",
  "good answer","bad answer","thumbs up","thumbs down","нравится","не нравится",
  "ответ понравился","ответ не понравился","хороший ответ chatgpt","плохой ответ chatgpt","good response button","bad response button","like","dislike","оценить положительно","оценить отрицательно","хороший ответ, кнопка","плохой ответ, кнопка")
-private fun normalized(value:String)=value.replace(Regex("[\\s\\u00a0\\u200b]+")," ").trim()
+private fun normalized(value:String)=value.replace(Regex("[\\u200b\\u200e\\u200f\\ufeff]"),"").replace(Regex("[\\s\\u00a0]+")," ").trim()
 private fun WebPart.role()=if(heading)normalized(text).trimEnd(':',' ').lowercase(java.util.Locale.ROOT) else ""
 private val copyLabels=setOf("copy","copy response","copy answer","копировать","копировать ответ","скопировать ответ","скопировать")
 private val readLabels=setOf("read aloud","прочитать вслух","читать вслух","озвучить","чтение вслух","прочесть вслух")
@@ -28,8 +28,13 @@ fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
  val turn=parts.drop(lastUser+1)
  val bot=turn.indexOfFirst{it.role() in botHeadings}
  if(bot<1 || turn.drop(bot+1).any{it.role() in botHeadings})return ReplyInspection(null,"неоднозначный заголовок ответа")
- val prompt=turn.take(bot).filterNot{it.button}.joinToString("\n"){it.text}
- if(normalized(prompt)!=normalized(command))return ReplyInspection(null,"команда не совпадает")
+ val promptParts=turn.take(bot).filterNot{it.button}.map{normalized(it.text)}.filter{it.isNotBlank()}
+ val expected=normalized(command)
+ // Chrome can expose duplicate text nodes and invisible formatting marks.
+ // Accept only exact command text, never an arbitrary substring.
+ val prompt=promptParts.joinToString(" ")
+ val duplicated=promptParts.size>1 && promptParts.all{it==expected}
+ if(prompt!=expected && !duplicated)return ReplyInspection(null,"команда не совпадает · частей: "+promptParts.size+" · длина: "+prompt.length+"/"+expected.length)
  val body=turn.drop(bot+1)
  val direct=body.indexOfFirst{it.button && actionLabel(it.text) in feedback}
  // A code block may expose its own Copy button. Prefer the last copy
