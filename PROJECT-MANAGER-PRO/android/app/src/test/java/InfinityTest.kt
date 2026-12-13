@@ -146,4 +146,15 @@ class InfinityTest {
   assertEquals(1005L,attempts.last().number)
   assertTrue(attempts.all{it.outcome=="unverified"})
  }
+ @Test fun duplicateTurnCannotOverwriteRecoveryOutcome(){
+  val e=AntiStuckEngine()
+  e.evaluate("Нет изменений",3,turn=1,github=true,infinity=true)
+  e.evaluate("Нет изменений",3,turn=2,github=true,infinity=true)
+  val before=e.recoveryAttempts()
+  e.evaluate("Готово",3,turn=2,github=true,infinity=true,verifiedChange=true)
+  e.evaluate("Готово",3,turn=1,github=true,infinity=true,verifiedChange=true)
+  assertEquals(before,e.recoveryAttempts())
+  e.evaluate("Готово",3,turn=3,github=true,infinity=true,verifiedChange=true)
+  assertEquals(listOf("unverified","verified"),e.recoveryAttempts().map{it.outcome})
+ }
 }
