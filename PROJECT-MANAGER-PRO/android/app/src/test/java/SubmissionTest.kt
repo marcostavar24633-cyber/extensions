@@ -26,10 +26,10 @@ class SubmissionTest {
  @Test fun traceIsBoundedAndReset(){
   val trace=SessionTrace()
   trace.begin(5000,"Авто")
-  repeat(30){trace.record(6000,"Этап $it")}
-  trace.record(7000,"Этап 29")
-  check(trace.report().lines().size==24)
-  check(trace.report().endsWith("1 с · Этап 29"))
+  repeat(230){trace.record(6000,"Этап $it")}
+  trace.record(7000,"Этап 229")
+  check(trace.report().lines().size==200)
+  check(trace.report().endsWith("1 с · Этап 229"))
   trace.begin(9000,"Вручную")
   check(trace.report()=="0 с · Старт · Вручную")
  }
