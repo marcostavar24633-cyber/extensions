@@ -165,6 +165,15 @@ class OverlayService : Service() {
     }
    }
   })
+  details.addView(Button(this).apply{
+   text="Скопировать расширенную диагностику"
+   setOnClickListener{
+    val structure=runCatching{AutomationAccessibility.instance?.report()}.getOrNull().orEmpty()
+    val report=trace.report()+"\n\n"+structure
+    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AutoClick Pro diagnostics",report))
+    Toast.makeText(this@OverlayService,"Диагностика скопирована без текста переписки",Toast.LENGTH_SHORT).show()
+   }
+  })
   var sessionLimit=prefs.getInt("maxIterations",100)
   val decisions=TextView(this).apply{text="Решений пока нет"}
   val events=mutableListOf<String>()
