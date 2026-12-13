@@ -155,4 +155,16 @@ class StallRegressionTest {
   assertNull(gate.observe("Новый ответ",true,5000,false,4,true))
   assertNull(gate.observe("Новый ответ",false,6000,false,4,true))
  }
+ @Test fun gateDiagnosticsExplainRealmeSameCountWithoutLeakingText(){
+  val gate=ResponseGate()
+  gate.begin(null,3)
+  assertTrue(gate.diagnostic("PRIVATE_NEW",3,true,0).contains("нет исходного ответа"))
+  gate.begin("PRIVATE_OLD",3)
+  assertTrue(gate.diagnostic("PRIVATE_OLD",3,true,0).contains("ответ совпадает"))
+  assertNull(gate.observe("PRIVATE_NEW",false,100,false,3,true))
+  val report=gate.diagnostic("PRIVATE_NEW",3,true,4100)
+  assertTrue(report.contains("стабильность 4000 мс"))
+  assertFalse(report.contains("PRIVATE"))
+  assertEquals("PRIVATE_NEW",gate.observe("PRIVATE_NEW",false,5100,false,3,true))
+ }
 }
