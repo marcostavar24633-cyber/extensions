@@ -466,13 +466,21 @@ class AutomationAccessibility : AccessibilityService() {
    val id=n.viewIdResourceName?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
    if(n.isEditable || n.isPassword)continue
    if(web){
-    val names=listOfNotNull(n.contentDescription?.toString(),n.text?.toString())
+    val names=listOfNotNull(n.contentDescription?.toString(),n.text?.toString(),
+     if(android.os.Build.VERSION.SDK_INT>=28)n.tooltipText?.toString() else null,
+     n.actionList.firstOrNull{it.id==Node.ACTION_CLICK}?.label?.toString())
+    val actionable=n.canClick()
+    // Chrome sometimes exposes the accessible label only on the sole
+    // unclickable icon child of an otherwise unnamed clickable control.
+    val iconAction=!actionable && n.childCount==0 && isPromptControl(names,true,null) &&
+     n.parent?.let{it.windowId==root.windowId && it.childCount==1 && it.canClick() &&
+      !it.isEditable && it.label().isBlank()}==true
     val button=n.className?.toString() in setOf("android.widget.Button","android.widget.ImageButton") ||
-     isPromptControl(names,n.canClick(),id) || (n.canClick() && names.any(::isReplyAction))
+     isPromptControl(names,actionable || iconAction,id) || (actionable && names.any(::isReplyAction))
     val heading=(android.os.Build.VERSION.SDK_INT>=28 && n.isHeading) || n.className?.toString()=="android.widget.Heading"
     val content=if(button || heading)n.contentDescription?.takeIf{it.isNotBlank()} ?: n.text else n.text
     if(content!=null && content.isNotBlank() && (heading || button || n.childCount==0))
-     parts.add(WebPart(content.toString(),heading,button))
+     parts.add(WebPart(content.toString(),heading,button,actionable))
     if(button)continue
    }
    if(n.isVisibleToUser&&id in setOf("assistant_message","assistant_response","assistant_message_text")){

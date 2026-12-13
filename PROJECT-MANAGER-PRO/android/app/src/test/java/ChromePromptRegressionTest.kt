@@ -78,4 +78,23 @@ class ChromePromptRegressionTest {
   assertNull(gate.observe("Ready",false,5000,true,9))
   assertEquals("Ready",gate.observe("Ready",false,10000,true,9))
  }
+ @Test fun realmeFortyOverTwenty(){
+  val command="Продолжай разработку"
+  fun inspect(label:String,click:Boolean):ReplyInspection{
+   check(label.length==19)
+   val extra=WebPart(label,button=isPromptControl(listOf(label),click,null),actionable=click)
+   return parseWebReply(listOf(WebPart("Вы сказали",true),WebPart(command),extra,
+    WebPart("ChatGPT сказал",true),WebPart("Готово"),WebPart("Хороший ответ",button=true)),command)
+  }
+  for(label in listOf("Редактировать текст","Скопировать, кнопка","Изменить сообщение.")){
+   assertEquals("Готово",inspect(label,true).answer)
+   assertNull(inspect(label,false).answer)
+  }
+  val unknown=inspect("x".repeat(19),true)
+  assertNull(unknown.answer)
+  assertTrue(unknown.reason.contains("40/20"))
+  assertTrue(unknown.reason.contains("2/19 · действие"))
+  assertFalse(unknown.reason.contains("xxx"))
+  assertNull(inspect("Продолжайразработку",false).answer)
+ }
 }
