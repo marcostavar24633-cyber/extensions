@@ -25,15 +25,29 @@ internal object Recovery {
    val last=attempts.removeLastOrNull() ?: return
    attempts.addLast(last.copy(outcome=if(verified)"verified" else "unverified"))
   }
-  fun clear(){used=0L;attempts.clear()}
+  private val capacity=(areas.size+extraAreas.size)*scopes.size*methods.size
+  private var order=(0 until capacity).toList()
+  fun clear(){used=0L;attempts.clear();order=(0 until capacity).toList()}
   fun guidance(level:Int):String {
    val index=used++
-   val pass=index/(scopes.size*methods.size)
-   val batch=pass/areas.size+1
+   val position=(index%capacity).toInt()
+   if(position==0 && index>0){
+    val failed=attempts.filter{it.outcome=="unverified"}.map{Triple(it.area,it.scope,it.method)}.toSet()
+    order=(0 until capacity).sortedBy{candidate->
+     val pass=candidate/(scopes.size*methods.size)
+     val area=(areas+extraAreas)[pass]
+     val scope=scopes[candidate%scopes.size]
+     val method=methods[(candidate/scopes.size+candidate%scopes.size)%methods.size]
+     if(Triple(area,scope,method) in failed)1 else 0
+    }
+   }
+   val candidate=order[position]
+   val pass=candidate/(scopes.size*methods.size)
+   val batch=index/(areas.size*scopes.size*methods.size)+1
    val areaIndex=(pass%areas.size).toInt()
-   val area=if(batch%2L==0L)extraAreas[areaIndex] else areas[areaIndex]
-   val scope=scopes[(index%scopes.size).toInt()]
-   val method=methods[((index/scopes.size+index%scopes.size)%methods.size).toInt()]
+   val area=if(pass>=areas.size)extraAreas[areaIndex] else areas[areaIndex]
+   val scope=scopes[candidate%scopes.size]
+   val method=methods[(candidate/scopes.size+candidate%scopes.size)%methods.size]
    val previousFailure=attempts.lastOrNull{it.area==area && it.scope==scope && it.method==method && it.outcome!="suggested"}?.takeIf{it.outcome=="unverified"}
    val retryHint=if(previousFailure!=null) " Комбинация уже не дала подтверждённого результата (поиск №${previousFailure.number}). Выбери другую конкретную задачу или иной способ реализации в этом направлении." else ""
    if(attempts.size>=(areas.size+extraAreas.size)*scopes.size*methods.size)attempts.removeFirst()
