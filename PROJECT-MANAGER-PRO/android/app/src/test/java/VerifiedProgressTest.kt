@@ -15,4 +15,11 @@ class VerifiedProgressTest {
   assertEquals(VerifiedProgress.Result.REVISION_CHANGED,p.observe(a.copy(sha="b".repeat(40))))
   assertEquals(VerifiedProgress.Result.BASELINE,p.observe(a.copy(branch="other")))
  }
+ @Test fun workflowLifecycle(){
+  val p=VerifiedProgress()
+  val a=VerifiedProgress.Snapshot("owner/repo","main","a".repeat(40),1,null,"queued")
+  assertEquals(VerifiedProgress.Result.BASELINE,p.observe(a))
+  assertEquals(VerifiedProgress.Result.CI_CHANGED,p.observe(a.copy(status="in_progress")))
+  assertEquals(VerifiedProgress.Result.CI_CHANGED,p.observe(a.copy(status="completed",conclusion="success")))
+ }
 }
