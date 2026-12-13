@@ -15,7 +15,7 @@ internal class GitHubProgressReader {
    if(!Regex("[a-fA-F0-9]{40}").matches(sha))return null
    val runs=get("/repos/$repository/actions/runs?head_sha=$sha&per_page=1",token) ?: return null
    val run=(runs.optJSONArray("workflow_runs") ?: return null).optJSONObject(0)
-   VerifiedProgress.Snapshot(repository,branch,sha,run?.optLong("id"),run?.optString("conclusion")?.takeIf{it.isNotBlank() && it!="null"})
+   VerifiedProgress.Snapshot(repository,branch,sha,run?.optLong("id"),run?.optString("conclusion")?.takeIf{it.isNotBlank() && it!="null"},run?.optString("status")?.takeIf{it.isNotBlank() && it!="null"})
   }catch(_:Exception){null}
  }
  private fun get(path:String,token:String?):JSONObject? {
