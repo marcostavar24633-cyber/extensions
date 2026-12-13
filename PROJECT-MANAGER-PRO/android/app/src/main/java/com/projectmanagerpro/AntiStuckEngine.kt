@@ -13,6 +13,7 @@ class AntiStuckEngine {
  var reason=""
   private set
  private val search=Recovery.Search()
+ internal fun recoveryAttempts()=search.recentAttempts()
  val level get()=if(stalls==0)0 else (stalls-1)%5+1
  val cycle get()=(stalls-1).coerceAtLeast(0)/5+1
  fun reset(newSession:Boolean=true){if(newSession)search.clear();reason="";recentResults.clear();history.clear();stalls=0;lastTurn=0;confirmed=false}
@@ -57,6 +58,7 @@ class AntiStuckEngine {
   confirmed=false
   if(!enabled){reset(false);return Decision()}
   val current=sample(text.takeLast(32000))
+  if(github && search.recentAttempts().lastOrNull()?.outcome=="suggested")search.recordOutcome(verifiedChange && !blocked)
   if(verifiedChange && !blocked){
    history.clear();history.add(current);stalls=0;reason=""
    return Decision(note="GitHub · подтверждено изменение файлов")
