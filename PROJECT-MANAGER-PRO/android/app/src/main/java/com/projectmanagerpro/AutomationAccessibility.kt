@@ -41,7 +41,7 @@ class AutomationAccessibility : AccessibilityService() {
  fun report():String {
   val current=foreground()
   val list=windows.take(8).joinToString{"#${it.id}/${it.type}"+(if(it.isActive)" A" else "")+(if(it.isFocused)" F" else "")}
-  return "Выбрано: ${bound ?: "—"}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+scrollDiagnostic+"\n"+replyStructure
+  return "Выбрано: ${bound ?: "—"}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+scrollDiagnostic+"\n"+replyHistory.joinToString("\n---\n")
  }
  override fun onInterrupt() {}
  override fun onDestroy(){if(instance===this)instance=null;super.onDestroy()}
@@ -451,6 +451,15 @@ class AutomationAccessibility : AccessibilityService() {
  }
  private var replyDiagnostic="Ответ ещё не проверен"
  private var replyStructure=""
+ private val replyHistory=ArrayDeque<String>()
+ private var lastReplySnapshot=""
+ fun clearDiagnosticHistory(){replyHistory.clear();lastReplySnapshot="";replyStructure="";promptEvidence=""}
+ private fun recordReplySnapshot(value:String){
+  if(value==lastReplySnapshot)return
+  lastReplySnapshot=value
+  if(replyHistory.size>=8)replyHistory.removeFirst()
+  replyHistory.addLast(android.os.SystemClock.elapsedRealtime().toString()+" ms · "+value)
+ }
  private var promptEvidence=""
  var capturePromptEvidence=false
   set(value){field=value;if(!value)promptEvidence=""}
@@ -517,6 +526,7 @@ class AutomationAccessibility : AccessibilityService() {
     }
     replyStructure="Версия "+runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull()+" · сообщений "+webTurns+"\n"+replyDiagnostic+"\n"+structure.drop(last.coerceAtLeast(0)).take(40).joinToString("\n")
    }
+   recordReplySnapshot(if(parsed.answer==null)replyStructure else "Ответ найден · сообщений "+webTurns+" · элементов управления "+parts.count{it.button})
    return parsed.answer
   }
   return answers.lastOrNull()
