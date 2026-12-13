@@ -10,6 +10,7 @@ private val feedback=setOf("good response","bad response","хороший отв
  "good answer","bad answer","thumbs up","thumbs down","нравится","не нравится",
  "ответ понравился","ответ не понравился","хороший ответ chatgpt","плохой ответ chatgpt")
 private fun normalized(value:String)=value.replace(Regex("[\\s\\u00a0\\u200b]+")," ").trim()
+private fun WebPart.role()=if(heading)normalized(text).trimEnd(':',' ').lowercase(java.util.Locale.ROOT) else ""
 private val copyLabels=setOf("copy","copy response","copy answer","копировать","копировать ответ","скопировать ответ","скопировать")
 private val readLabels=setOf("read aloud","прочитать вслух","читать вслух","озвучить","чтение вслух","прочесть вслух")
 
@@ -18,7 +19,6 @@ fun webReply(parts:List<WebPart>,command:String):String? = parseWebReply(parts,c
 data class ReplyInspection(val answer:String?,val reason:String)
 fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
  if(command.isBlank())return ReplyInspection(null,"нет отправленной команды")
- fun WebPart.role()=if(heading)normalized(text).removeSuffix(":").lowercase() else ""
  val lastUser=parts.indexOfLast{it.role() in userHeadings}
  if(lastUser<0)return ReplyInspection(null,"не найден заголовок пользователя")
  val turn=parts.drop(lastUser+1)
@@ -38,7 +38,7 @@ fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
 }
 
 fun userTurns(parts:List<WebPart>)=parts.count{
- it.heading && it.text.trim().removeSuffix(":").lowercase() in userHeadings
+ it.role() in userHeadings
 }
 
 // A short reply can finish between two polls. Require exactly one additional
