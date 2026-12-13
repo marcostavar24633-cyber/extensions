@@ -148,6 +148,7 @@ class OverlayService : Service() {
   summary.text="Отправка · "+mode()
   engine=SessionEngine(object:SessionEngine.Adapter {
    override fun editing()=editing
+   override fun recoverableIntervalProblem(reason:String)=reason=="Ответ временно недоступен"
    override fun intervalProblem():String? {
     val service=AutomationAccessibility.instance ?: return "Служба отключена"
     return service.intervalProblem()
