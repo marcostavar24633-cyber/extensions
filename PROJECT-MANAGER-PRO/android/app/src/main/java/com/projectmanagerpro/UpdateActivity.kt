@@ -120,15 +120,14 @@ class UpdateActivity:Activity(){
   super.onCreate(savedInstanceState)
   val pad=(24*resources.displayMetrics.density).toInt()
   val installed=packageManager.getPackageInfo(packageName,0).versionName
-  val title=TextView(this).apply{text="Обновление AutoClick Pro";textSize=23f;setTextColor(-1)}
-  val version=TextView(this).apply{text="Установлено · $installed";textSize=15f;setTextColor(0xffcbd5e1.toInt())}
-  val status=TextView(this).apply{textSize=18f;setTextColor(-1);setPadding(0,pad,0,pad)}
+  val version=TextView(this).apply{text="Установлено · $installed";textSize=15f;setTextColor(ProTheme.muted)}
+  val status=TextView(this).apply{textSize=17f;setTextColor(ProTheme.text);setPadding(0,pad,0,pad)}
   val action=Button(this).apply{
    isAllCaps=false
-   backgroundTintList=android.content.res.ColorStateList.valueOf(0xff136ca1.toInt())
-   setTextColor(-1)
+   ProTheme.button(this,true)
   }
   val releases=Button(this).apply{
+   ProTheme.button(this)
    text="Открыть выпуски на GitHub";isAllCaps=false
    setOnClickListener{
     try{startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(latestPage)))}
@@ -137,8 +136,9 @@ class UpdateActivity:Activity(){
   }
   setContentView(LinearLayout(this).apply{
    orientation=LinearLayout.VERTICAL;gravity=android.view.Gravity.CENTER_VERTICAL
-   setBackgroundColor(0xff101827.toInt());setPadding(pad,pad,pad,pad)
-   for(view in listOf(title,version,status,action,releases))addView(view,-1,-2)
+   setBackgroundColor(ProTheme.bg);setPadding(pad,pad,pad,pad)
+   ProTheme.header(this,"Обновление AutoClick Pro")
+   addView(version,-1,-2);addView(status,-1,-2);addView(action);addView(releases)
   })
   val flow=InstallFlow(savedInstanceState?.getBoolean("permissionPending")==true)
   installer=flow

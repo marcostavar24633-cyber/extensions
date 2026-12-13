@@ -35,16 +35,16 @@ class MainActivity:Activity(){
   val column=LinearLayout(this).apply{
    orientation=LinearLayout.VERTICAL
    setPadding(dp(20),dp(28),dp(20),dp(30))
-   setBackgroundColor(0xff111a2b.toInt())
+   setBackgroundColor(ProTheme.bg)
   }
   fun label(value:String,size:Float=15f)=TextView(this).apply{
-   text=value;textSize=size;setTextColor(0xffe2e8f0.toInt())
+   text=value;textSize=size;setTextColor(if(size>=17f)ProTheme.text else ProTheme.muted)
    setPadding(0,dp(8),0,dp(8));column.addView(this)
   }
   fun button(value:String,action:()->Unit)=Button(this).apply{
-   text=value;isAllCaps=false;setOnClickListener{action()};column.addView(this)
+   text=value;isAllCaps=false;setOnClickListener{action()};ProTheme.button(this);column.addView(this)
   }
-  label("Project Manager Pro",24f)
+  ProTheme.header(column,"AutoClick Pro")
   status=label("",17f)
   label("Панель отображается поверх чата. Служба специальных возможностей читает интерфейс и вводит команды после нажатия «ПУСК». Разрешения подтверждаете вы. После каждого шага вернитесь назад.")
   primary=button("Настроить всё"){
@@ -56,13 +56,13 @@ class MainActivity:Activity(){
     SetupStep.READY->openPanel()
    }
   }
-  primary.setBackgroundColor(0xff0369a1.toInt())
-  primary.setTextColor(-1)
+  ProTheme.button(primary,true)
   infoHint=label("Если Android блокирует включение службы, откройте сведения о приложении → ⋮. Проверьте пункт «Разрешить ограниченные настройки». Подтверждайте только для доверенного APK. Если меню отсутствует, вернитесь к разрешениям.")
   infoButton=button("Открыть сведения о приложении · ⋮"){appInfo(step()!=SetupStep.READY)}
   button("Поверх других приложений"){overlayMenu()}
   button("Специальные возможности"){accessMenu()}
   column.addView(Switch(this).apply{
+   ProTheme.tint(this)
    text="Показывать панель после перезагрузки и обновления"
    setPadding(0,dp(14),0,dp(14))
    isChecked=prefs.getBoolean("restorePanel",false)
@@ -72,7 +72,7 @@ class MainActivity:Activity(){
   label("Работа в фоне",19f)
   health=label("")
   button("Экономия заряда"){launchMenu(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))}
-  setContentView(ScrollView(this).apply{addView(column)})
+  setContentView(ScrollView(this).apply{setBackgroundColor(ProTheme.bg);addView(column)})
  }
  private fun step()=setupStep(Settings.canDrawOverlays(this),accessEnabled(),AutomationAccessibility.instance!=null)
  private fun launchMenu(vararg choices:Intent){

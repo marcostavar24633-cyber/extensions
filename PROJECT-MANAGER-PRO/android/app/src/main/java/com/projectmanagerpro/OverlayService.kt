@@ -43,17 +43,16 @@ class OverlayService : Service() {
   return START_STICKY
  }
  private fun dp(value:Int)= (value*resources.displayMetrics.density+0.5f).toInt()
- private fun buttonSurface(color:Int,radius:Int=10)=android.graphics.drawable.RippleDrawable(
-  android.content.res.ColorStateList.valueOf(0x55ffffff),surface(color,radius),surface(-1,radius))
- private fun surface(color:Int,radius:Int=16)=android.graphics.drawable.GradientDrawable().apply{setColor(color);cornerRadius=dp(radius).toFloat()}
+ private fun buttonSurface(color:Int,radius:Int=10)=ProTheme.ripple(color,dp(radius))
+ private fun surface(color:Int,radius:Int=16)=ProTheme.box(color,dp(radius),ProTheme.line)
  private fun showPanel() {
   wm = getSystemService(WINDOW_SERVICE) as WindowManager
-  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background=surface(0xff172033.toInt(),20); setPadding(dp(5),dp(5),dp(5),dp(5)); elevation=dp(8).toFloat() }
+  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background=surface(ProTheme.panel,20); setPadding(dp(5),dp(5),dp(5),dp(5)); elevation=dp(8).toFloat() }
   val params = WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=prefs.getInt("x",0); y=prefs.getInt("y",100) }
   val bar = LinearLayout(this)
-  val handle = TextView(this).apply { text="⋮⋮"; setTextColor(0xff94a3b8.toInt()); textSize=24f; setPadding(12,8,12,8) }
-  val status = Button(this).apply { text="ПУСК"; background=buttonSurface(0xffb91c1c.toInt(),10); setTextColor(-1); isAllCaps=false; minHeight=dp(36); minimumHeight=dp(36); minWidth=0; minimumWidth=0; setPadding(dp(12),0,dp(12),0); stateListAnimator=null }
-  val expand = Button(this).apply { text="▼"; background=buttonSurface(0xff334155.toInt(),14); setTextColor(-1); minHeight=dp(36); minimumHeight=dp(36); minWidth=0; minimumWidth=0; setPadding(dp(10),0,dp(10),0); stateListAnimator=null }
+  val handle=TextView(this).also(ProTheme::mark)
+  val status = Button(this).apply { text="ПУСК"; background=buttonSurface(ProTheme.red,10); setTextColor(ProTheme.ink);typeface=android.graphics.Typeface.DEFAULT_BOLD; isAllCaps=false; minHeight=dp(36); minimumHeight=dp(36); minWidth=0; minimumWidth=0; setPadding(dp(12),0,dp(12),0); stateListAnimator=null }
+  val expand = Button(this).apply { text="▼"; background=buttonSurface(ProTheme.raised,14); setTextColor(-1); minHeight=dp(36); minimumHeight=dp(36); minWidth=0; minimumWidth=0; setPadding(dp(10),0,dp(10),0); stateListAnimator=null }
   val diagnostic = TextView(this).apply { text="Проверка службы" }
   val permission = Button(this).apply { text="Настроить всё · разрешения"
    setOnClickListener {
@@ -62,18 +61,22 @@ class OverlayService : Service() {
     stopSelf()
    } }
   val inspect = Button(this).apply { text="Проверить ChatGPT"; setOnClickListener { diagnostic.text=AutomationAccessibility.instance?.inspectChat()?.reason ?: "Служба не подключена" } }
-  handle.contentDescription="Переместить плашку"; handle.visibility=View.VISIBLE; bar.addView(handle); bar.addView(status); bar.addView(expand); root.addView(bar)
+  handle.contentDescription="Переместить плашку"; handle.visibility=View.VISIBLE; bar.gravity=Gravity.CENTER_VERTICAL
+  bar.addView(handle,dp(36),dp(36))
+  bar.addView(status,LinearLayout.LayoutParams(-2,-2).apply{setMargins(dp(5),0,dp(5),0)})
+  bar.addView(expand)
+  root.addView(bar)
   val installedVersion=runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull()?.takeIf{it.isNotBlank()} ?: "неизвестна"
-  root.addView(TextView(this).apply{
+  bar.addView(TextView(this).apply{
    text="v"+installedVersion
    contentDescription="Установленная версия "+installedVersion
    textSize=10f
    gravity=Gravity.END
-   setTextColor(0xffcbd5e1.toInt())
+   setTextColor(ProTheme.muted)
    setPadding(dp(4),0,dp(4),dp(2))
-  },LinearLayout.LayoutParams(-1,-2))
+  },LinearLayout.LayoutParams(-2,-2))
   val stallLine=TextView(this).apply{
-   visibility=View.GONE;textSize=14f;setTextColor(0xffffcc80.toInt())
+   visibility=View.GONE;textSize=14f;setTextColor(ProTheme.amber)
   }
   val queueLine=TextView(this).apply{visibility=View.GONE;textSize=12f;setTextColor(-1);maxLines=3}
   var completed=0
@@ -89,7 +92,7 @@ class OverlayService : Service() {
   val quickButtons=QuickCommands.presets.indices.map{index->
    Button(this).apply{
     text=shortcuts.read(index).label;isAllCaps=false;textSize=10f;maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;stateListAnimator=null;minWidth=0;minimumWidth=0;minHeight=dp(32)
-    setPadding(dp(3),0,dp(3),0);setTextColor(-1);background=buttonSurface(0xff334155.toInt(),8)
+    setPadding(dp(3),0,dp(3),0);setTextColor(ProTheme.text);background=buttonSurface(ProTheme.raised,8)
     setOnClickListener{
      val service=AutomationAccessibility.instance
      val issue=when{
@@ -142,8 +145,8 @@ class OverlayService : Service() {
   val command=EditText(this).apply { setText(prefs.getString("command","Продолжай разработку")); hint="Команда" }
   val interval=EditText(this).apply { inputType=2; setText(prefs.getInt("interval",10).toString()); hint="Интервал, сек." }
   fun darkAdapter(items:List<String>)=object:ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,items){
-   override fun getView(position:Int,convertView:View?,parent:ViewGroup):View=super.getView(position,convertView,parent).also{(it as? TextView)?.setTextColor(0xffe2e8f0.toInt())}
-   override fun getDropDownView(position:Int,convertView:View?,parent:ViewGroup):View=super.getDropDownView(position,convertView,parent).also{it.setBackgroundColor(0xff263449.toInt());(it as? TextView)?.setTextColor(-1)}
+   override fun getView(position:Int,convertView:View?,parent:ViewGroup):View=super.getView(position,convertView,parent).also{(it as? TextView)?.setTextColor(ProTheme.text)}
+   override fun getDropDownView(position:Int,convertView:View?,parent:ViewGroup):View=super.getDropDownView(position,convertView,parent).also{it.setBackgroundColor(ProTheme.raised);(it as? TextView)?.setTextColor(-1)}
   }
   val target=Button(this)
   var candidate:Target?=null
@@ -338,7 +341,7 @@ class OverlayService : Service() {
    // Keep the drawable alive between polls so an active ripple is not interrupted.
    if(status.text.toString()!=nextStatus){
     status.text=nextStatus
-    status.background=buttonSurface(if(mainActive) 0xff15803d.toInt() else 0xffb91c1c.toInt(),10)
+    status.background=buttonSurface(if(mainActive) ProTheme.green else ProTheme.red,10)
    }
    summary.text=mode()+" · Подтверждено: "+state.completed+" "+state.reason+if(state.remainingSeconds>0) " · "+state.remainingSeconds+" с" else ""
    if(running)diagnostic.text="Окно · "+(service?.bound ?: "—")
@@ -505,7 +508,7 @@ class OverlayService : Service() {
   fun applySize(percent:Int){
    status.textSize=14f*percent/100f
    expand.textSize=14f*percent/100f
-   handle.textSize=24f*percent/100f
+   handle.textSize=13f*percent/100f
   }
   applySize(size.progress+70)
   details.addView(TextView(this).apply{text="Размер элементов"});details.addView(size)
@@ -552,11 +555,16 @@ class OverlayService : Service() {
     details.getChildAt(i).visibility=if(group==index)View.VISIBLE else View.GONE
    }
    quickEditor.visibility=if(index==0 && editorOpen)View.VISIBLE else View.GONE
-   for(i in 0 until tabs.childCount)tabs.getChildAt(i).background=buttonSurface(if(i==index)0xff0369a1.toInt() else 0xff334155.toInt(),8)
+   for(i in 0 until tabs.childCount){
+    val item=tabs.getChildAt(i) as Button
+    item.isSelected=i==index
+    item.background=buttonSurface(if(item.isSelected)ProTheme.accent else ProTheme.raised,8)
+    item.setTextColor(if(item.isSelected)ProTheme.ink else ProTheme.muted)
+   }
    scroll.scrollTo(0,0)
   }
   listOf("Управление","ИИ","Вид").forEachIndexed{i,title->
-   tabs.addView(Button(this).apply{text=title;textSize=12f;setOnClickListener{if(!editing || save())tab(i)}},LinearLayout.LayoutParams(0,dp(38),if(i==0)2f else 1f))
+   tabs.addView(Button(this).apply{text=title;textSize=12f;setOnClickListener{if(!editing || save())tab(i)}},LinearLayout.LayoutParams(0,dp(38),if(i==0)2f else 1f).apply{setMargins(dp(2),dp(3),dp(2),dp(3))})
   }
   expand.setOnClickListener {
    val opening=scroll.visibility!=View.VISIBLE
@@ -578,7 +586,35 @@ class OverlayService : Service() {
    }
   }
   fun style(view:View){
-   if(view is TextView){view.setTextColor(0xffe2e8f0.toInt());if(view is EditText){view.setHintTextColor(0xff94a3b8.toInt());view.background=surface(0xff263449.toInt(),10);view.setPadding(dp(12),dp(8),dp(12),dp(8))}else if(view is Button && view !is Switch && view !is RadioButton && view!==status && view!==expand){view.isAllCaps=false;view.background=buttonSurface(0xff334155.toInt(),10);view.minHeight=dp(36);view.minimumHeight=dp(36);view.minWidth=0;view.minimumWidth=0;view.textSize=12f;view.setPadding(dp(6),dp(3),dp(6),dp(3));view.stateListAnimator=null}}
+   when(view){
+    is EditText->{
+     view.setTextColor(ProTheme.text);view.setHintTextColor(ProTheme.muted)
+     view.background=surface(ProTheme.bg,10);view.setPadding(dp(12),dp(8),dp(12),dp(8))
+    }
+    is CompoundButton->ProTheme.tint(view)
+    is Button->{
+     view.isAllCaps=false;view.backgroundTintList=null;view.background=buttonSurface(ProTheme.raised,10)
+     view.minHeight=dp(36);view.minimumHeight=dp(36);view.minWidth=0;view.minimumWidth=0
+     view.textSize=12f;view.setPadding(dp(6),dp(3),dp(6),dp(3));view.stateListAnimator=null
+     view.typeface=android.graphics.Typeface.create("sans-serif-medium",0)
+     view.setTextColor(if(view===update)ProTheme.accent else ProTheme.text)
+    }
+    is TextView->{
+     view.setTextColor(if(view===summary)ProTheme.text else ProTheme.muted)
+     view.setPadding(dp(5),dp(5),dp(5),dp(5))
+     if(view===summary){
+      view.background=surface(ProTheme.bg,10)
+      view.textSize=13f;view.setPadding(dp(9),dp(8),dp(9),dp(8))
+     }
+    }
+    is SeekBar->{
+     val tint=android.content.res.ColorStateList.valueOf(ProTheme.accent)
+     view.progressTintList=tint;view.thumbTintList=tint
+    }
+   }
+   if(view.parent===details && (view is Button || view is EditText)){
+    (view.layoutParams as LinearLayout.LayoutParams).apply{topMargin=dp(2);bottomMargin=dp(2)}
+   }
    if(view is ViewGroup)for(i in 0 until view.childCount)style(view.getChildAt(i))
   }
   style(details);tab(0)
