@@ -152,6 +152,7 @@ class OverlayService : Service() {
     }
    }
   })
+  details.addView(TextView(this).apply{text="Версия "+runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull().orEmpty()})
   details.addView(permission); details.addView(inspect); details.addView(diagnostic)
   val trace=SessionTrace()
   details.addView(Button(this).apply{
