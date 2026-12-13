@@ -139,14 +139,18 @@ class AutomationAccessibility : AccessibilityService() {
   val queue=java.util.ArrayDeque<Node>();queue.add(root)
   val buttons=mutableListOf<Node>()
   val scrolls=mutableListOf<Node>()
-  val labels=setOf("scroll to bottom","scroll to latest","jump to bottom","перейти в конец","прокрутить вниз","в конец диалога","к последнему сообщению")
+  val labels=setOf("scroll to bottom","scroll to latest","jump to bottom","scroll down","scroll to end","scroll to latest message","перейти в конец","прокрутить вниз","в конец диалога","к последнему сообщению","прокрутить до конца","перейти к последнему сообщению","прокрутить в конец","прокрутка вниз","вниз")
   var count=0
   while(queue.isNotEmpty() && count++<1500){
    val n=queue.removeFirst()
    if(n.isEditable || n.isPassword)continue
    if(n.isVisibleToUser){
-    val label=(n.contentDescription ?: n.text)?.toString()?.trim()?.lowercase(java.util.Locale.ROOT)
-    if(n.isClickable && label in labels)buttons.add(n)
+    val names=listOf(n.contentDescription,n.text).mapNotNull{it?.toString()?.trim()?.lowercase(java.util.Locale.ROOT)?.trimEnd(\u0027.\u0027,\u0027…\u0027)}
+    if(names.any{it in labels}){
+     var control:Node?=n
+     repeat(4){if(control?.isClickable==false)control=control?.parent}
+     control?.takeIf{it.isClickable && it.isEnabled && it.isVisibleToUser && it.windowId==root.windowId}?.let{if(it !in buttons)buttons.add(it)}
+    }
     if(n.isScrollable && n.className?.toString()=="android.webkit.WebView" &&
       n.actionList.any{it.id==android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD})scrolls.add(n)
    }
@@ -154,21 +158,25 @@ class AutomationAccessibility : AccessibilityService() {
   }
   if(queue.isNotEmpty())return false
   lastFollowScroll=now
-  if(buttons.size==1)return buttons.single().performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+  if(buttons.size==1){
+   val button=buttons.single()
+   if(targetRoot()?.key()!=root.key() || !button.refresh() || !button.isEnabled)return false
+   return button.performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK)
+  }
   if(buttons.isNotEmpty() || scrolls.size!=1)return false
   return scrolls.single().performAction(android.view.accessibility.AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
  }
  fun completedResponse(strict:Boolean):String? {
   val state=inspectChat()
   val candidate=if(state.ready)answer() else null
-  val following=candidate==null && (state.ready || state.generating) && followResponse()
+  val following=(state.ready || state.generating) && followResponse()
   progress=when {
    following->"Прокручиваем к последнему ответу"
    state.generating->"Ответ генерируется"
    candidate==null->"Ожидаем видимый конец ответа"
    else->"Проверяем стабильность ответа"
   }
-  return gate.observe(candidate,!state.ready,android.os.SystemClock.elapsedRealtime(),strict)?.also{acceptedAnswer=it}
+  return gate.observe(if(following)null else candidate,!state.ready || following,android.os.SystemClock.elapsedRealtime(),strict)?.also{acceptedAnswer=it}
  }
  val preparingSend get()=staged!=null
  val awaitingDelivery get()=pendingWindow!=null
