@@ -513,7 +513,7 @@ class AutomationAccessibility : AccessibilityService() {
   progress="Одно касание · ждём подтверждение"
   return SessionEngine.Result.WAIT
  }
- private private var replyDiagnostic="Ответ ещё не проверен"
+ private var replyDiagnostic="Ответ ещё не проверен"
  fun answer():String? {
   replyDiagnostic="Дерево ответа недоступно"
   webTurns=null
