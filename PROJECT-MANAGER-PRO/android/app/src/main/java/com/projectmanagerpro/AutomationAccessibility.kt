@@ -456,7 +456,7 @@ class AutomationAccessibility : AccessibilityService() {
  private var replyStructure=""
  private val replyHistory=ArrayDeque<String>()
  private var lastReplySnapshot=""
- fun clearDiagnosticHistory(){replyHistory.clear();lastReplySnapshot="";replyStructure="";promptEvidence=""}
+ fun clearDiagnosticHistory(){replyHistory.clear();lastReplySnapshot="";replyStructure="";promptEvidence="";completionEvidence=""}
  private fun recordReplySnapshot(value:String){
   if(value==lastReplySnapshot)return
   lastReplySnapshot=value
@@ -464,9 +464,10 @@ class AutomationAccessibility : AccessibilityService() {
   replyHistory.addLast(android.os.SystemClock.elapsedRealtime().toString()+" ms · "+value)
  }
  private var promptEvidence=""
+ private var completionEvidence=""
  var capturePromptEvidence=false
-  set(value){field=value;if(!value)promptEvidence=""}
- fun diagnosticEvidence()=if(capturePromptEvidence)promptEvidence else ""
+  set(value){field=value;if(!value){promptEvidence="";completionEvidence=""}}
+ fun diagnosticEvidence()=if(capturePromptEvidence)listOf(completionEvidence,promptEvidence).filter{it.isNotBlank()}.joinToString("\n---\n") else ""
  fun answer():String? {
   replyDiagnostic="Дерево ответа недоступно"
   webTurns=null
@@ -528,7 +529,7 @@ class AutomationAccessibility : AccessibilityService() {
      promptEvidence=candidates.take(8).mapIndexed{i,part->"Узел "+(i+1)+": "+part.text.take(256)}.joinToString("\n")
     }
     if(capturePromptEvidence && last>=0 && parsed.reason.startsWith("не найдены действия завершённого ответа")){
-     promptEvidence=parts.drop(last+1).dropWhile{!it.heading}.filter{it.button}
+     completionEvidence=parts.drop(last+1).dropWhile{!it.heading}.filter{it.button}
       .take(16).mapIndexed{i,part->"Кнопка "+(i+1)+": "+part.text.take(120)}.joinToString("\n")
     }
     replyStructure="Версия "+runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull()+" · сообщений "+webTurns+"\n"+replyDiagnostic+"\n"+structure.drop(last.coerceAtLeast(0)).take(40).joinToString("\n")
