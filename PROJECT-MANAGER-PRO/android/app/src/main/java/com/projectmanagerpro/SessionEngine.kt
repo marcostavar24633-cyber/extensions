@@ -96,7 +96,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   if(!responseDue && (c.command.isBlank()||state.completed>=c.maxIterations)){stop("Лимит или пустая команда");return}
   val now=clock()
   val remaining=lastConfirmed?.let{(it+c.intervalSeconds.coerceIn(1,3600)*1000L-now).coerceAtLeast(0L)} ?: 0L
-  if(!responseDue && lastConfirmed!=null){
+  if(!responseDue && inFlight==null && lastConfirmed!=null){
    val issue=adapter.intervalProblem()
    if(issue!=null){
     if(!adapter.recoverableIntervalProblem(issue)){stop(issue);return}
@@ -116,7 +116,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   if(state.remainingSeconds!=0)publish(state.copy(remainingSeconds=0,reason=""))
   if(responseDue){
    val response=adapter.completedResponse()
-   if(response==null){if(now-waitStarted>900000L){stop("Ответ не подтверждён");return};publish(state.copy(reason=adapter.progress() ?: "Ожидание подтверждения ответа"));later(1000L);return}
+   if(response==null){if(now-waitStarted>900000L){stop("Ответ не подтверждён");return};publish(state.copy(reason=(adapter.progress() ?: "Ожидание подтверждения ответа")+(if(quick.size>0)" · быстрых в очереди: "+quick.size else "")));later(1000L);return}
    responseDue=false
    if(quickResponse){
     quickResponse=false;quick.confirmed()
