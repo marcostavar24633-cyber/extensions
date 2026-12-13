@@ -28,7 +28,7 @@ class StallRegressionTest {
   assertEquals(0,e.stalls)
  }
  @Test fun avoidFalseSignals(){
-  for(s in listOf("Если нет изменений, проверь ветку","Проверил фразу «новых коммитов нет»","Тесты прошли. На Realme ещё не проверено","Исправил сборку, но тесты не выполнены","Ошибок нет","Пример: `нет изменений`")){
+  for(s in listOf("Если нет изменений, проверь ветку","Проверил фразу «новых коммитов нет»","Тесты прошли. На Realme ещё не проверено","Ошибок нет","Пример: `нет изменений`")){
    val e=AntiStuckEngine();e.evaluate(s,3);assertEquals(s,0,e.stalls)
   }
  }
@@ -51,7 +51,7 @@ class StallRegressionTest {
    assertEquals(i+1,state.completed);assertEquals(i+1,state.stalls)
    if(i<4){repeat(2){tick()};assertEquals(i+1,sent.size);tick()}
   }
-  assertEquals(5,sent.size);assertEquals(sent[0],sent[1])
+  assertEquals(5,sent.size);assertTrue(sent[1].contains("конкретную незавершённую задачу"))
   assertTrue(sent[2].contains("диагностику"))
   assertTrue(sent[3].contains("независимую"))
   assertTrue(sent[4].contains("инструменты разработки"))
@@ -257,5 +257,21 @@ class StallRegressionTest {
   }
   val engine=AntiStuckEngine()
   check(engine.evaluate("Введите пароль",3,stallLimit=20).stop!=null)
+ }
+ @Test fun negativeReportCannotResetStalls(){
+  val e=AntiStuckEngine()
+  e.evaluate("Нет изменений",3)
+  e.evaluate("Исправил сборку, но тесты не выполнены",3)
+  assertEquals(2,e.stalls)
+  e.evaluate("Коммит abcdef123",3)
+  assertEquals(0,e.stalls)
+ }
+ @Test fun extendedEscalationAndExplicitStop(){
+  val e=AntiStuckEngine()
+  val decisions=(1..9).map{e.evaluate("Новых коммитов нет",3,turn=it,stallLimit=10)}
+  assertTrue(decisions[4].command.orEmpty().contains("независимую"))
+  assertTrue(decisions[5].command.orEmpty().contains("другой разрешённый"))
+  assertTrue(decisions[8].command.orEmpty().contains("ПРОГРЕСС НЕВОЗМОЖЕН"))
+  assertNotNull(e.evaluate("Нет доступа к репозиторию.\nПРОГРЕСС НЕВОЗМОЖЕН",3,turn=10,stallLimit=20).stop)
  }
 }
