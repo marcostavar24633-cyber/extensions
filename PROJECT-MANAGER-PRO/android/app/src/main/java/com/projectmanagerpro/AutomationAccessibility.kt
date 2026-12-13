@@ -275,7 +275,7 @@ class AutomationAccessibility : AccessibilityService() {
   progress=when {
    following->"Прокручиваем к последнему ответу"
    state.generating->"Ответ генерируется"
-   candidate==null->"Ожидаем конец ответа · "+scrollDiagnostic
+   candidate==null->"Ожидаем конец ответа · "+replyDiagnostic+" · "+scrollDiagnostic
    else->"Проверяем стабильность ответа"
   }
   return gate.observe(candidate,!state.ready,android.os.SystemClock.elapsedRealtime(),strict)?.also{acceptedAnswer=it}
@@ -513,7 +513,9 @@ class AutomationAccessibility : AccessibilityService() {
   progress="Одно касание · ждём подтверждение"
   return SessionEngine.Result.WAIT
  }
- private fun answer():String? {
+ private private var replyDiagnostic="Ответ ещё не проверен"
+ fun answer():String? {
+  replyDiagnostic="Дерево ответа недоступно"
   webTurns=null
   val root=targetRoot() ?: return null
   if(!trusted(root)||inspectChat().reason=="Ответ генерируется")return null
@@ -541,7 +543,9 @@ class AutomationAccessibility : AccessibilityService() {
   if(q.isNotEmpty())return null
   if(web){
    webTurns=userTurns(parts)
-   return webReply(parts,sentCommand ?: return null)
+   val parsed=parseWebReply(parts,sentCommand.orEmpty())
+   replyDiagnostic=parsed.reason
+   return parsed.answer
   }
   return answers.lastOrNull()
  }
