@@ -6,7 +6,12 @@ data class WebPart(val text:String,val heading:Boolean=false,val button:Boolean=
 private val userHeadings=setOf("you said","вы сказали","вы написали","вы")
 private val botHeadings=setOf("chatgpt said","chatgpt ответил","chatgpt сказал","chatgpt")
 private val feedback=setOf("good response","bad response","хороший ответ","плохой ответ",
- "like response","dislike response","понравился ответ","не понравился ответ")
+ "like response","dislike response","понравился ответ","не понравился ответ",
+ "good answer","bad answer","thumbs up","thumbs down","нравится","не нравится",
+ "ответ понравился","ответ не понравился","хороший ответ chatgpt","плохой ответ chatgpt")
+private fun normalized(value:String)=value.replace(Regex("[\\s\\u00a0\\u200b]+")," ").trim()
+private val copyLabels=setOf("copy","copy response","copy answer","копировать","копировать ответ","скопировать ответ")
+private val readLabels=setOf("read aloud","прочитать вслух","читать вслух","озвучить")
 
 fun webReply(parts:List<WebPart>,command:String):String? {
  if(command.isBlank())return null
@@ -17,9 +22,13 @@ fun webReply(parts:List<WebPart>,command:String):String? {
  val bot=turn.indexOfFirst{it.role() in botHeadings}
  if(bot<1 || turn.drop(bot+1).any{it.role() in botHeadings})return null
  val prompt=turn.take(bot).filterNot{it.button}.joinToString("\n"){it.text}
- if(prompt!=command)return null
+ if(normalized(prompt)!=normalized(command))return null
  val body=turn.drop(bot+1)
- val end=body.indexOfFirst{it.button && it.text.trim().lowercase() in feedback}
+ val end=body.indexOfFirst{it.button && normalized(it.text).lowercase() in feedback}.let { direct ->
+  if(direct>=0)direct else body.indexOfFirst{it.button && normalized(it.text).lowercase() in copyLabels}.takeIf { copy ->
+   copy>=1 && body.drop(copy+1).any{it.button && normalized(it.text).lowercase() in readLabels}
+  } ?: -1
+ }
  if(end<1)return null
  return body.take(end).filterNot{it.button}.joinToString("\n"){it.text}.takeIf{it.isNotBlank()}
 }
