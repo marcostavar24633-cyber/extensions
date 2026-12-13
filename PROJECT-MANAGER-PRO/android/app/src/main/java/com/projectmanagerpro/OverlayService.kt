@@ -60,7 +60,7 @@ class OverlayService : Service() {
     stopSelf()
    } }
   val inspect = Button(this).apply { text="Проверить ChatGPT"; setOnClickListener { diagnostic.text=AutomationAccessibility.instance?.inspectChat()?.reason ?: "Служба не подключена" } }
-  handle.visibility=View.GONE; bar.addView(handle); bar.addView(status); bar.addView(expand); root.addView(bar)
+  handle.contentDescription="Переместить плашку"; handle.visibility=View.VISIBLE; bar.addView(handle); bar.addView(status); bar.addView(expand); root.addView(bar)
   val details = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; visibility=View.GONE }
   val scroll=ScrollView(this).apply{isFillViewport=false;visibility=View.GONE;addView(details)}
   details.visibility=View.VISIBLE
@@ -365,18 +365,18 @@ class OverlayService : Service() {
    val opening=scroll.visibility!=View.VISIBLE
    if(opening)refreshTarget()
    if(!opening && editing && !save())return@setOnClickListener
-   handle.visibility=if(opening)View.VISIBLE else View.GONE
    scroll.visibility=if(opening) View.VISIBLE else View.GONE
    expand.text=if(opening) "▲" else "▼"
    params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
    wm.updateViewLayout(root,params)
   }
-  var sx=0f; var sy=0f; var px=0; var py=0
+  var sx=0f; var sy=0f; var px=0; var py=0; var dragging=false
+  val touchSlop=ViewConfiguration.get(this).scaledTouchSlop
   handle.setOnTouchListener { _,e ->
    when(e.actionMasked){
-    MotionEvent.ACTION_DOWN->{sx=e.rawX;sy=e.rawY;px=params.x;py=params.y;true}
-    MotionEvent.ACTION_MOVE->{val dm=resources.displayMetrics;params.x=(px+(e.rawX-sx).toInt()).coerceIn(0,(dm.widthPixels-root.width).coerceAtLeast(0));params.y=(py+(e.rawY-sy).toInt()).coerceIn(0,(dm.heightPixels-root.height).coerceAtLeast(0));wm.updateViewLayout(root,params);true}
-    MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{val right=(resources.displayMetrics.widthPixels-root.width).coerceAtLeast(0);if(prefs.getBoolean("snapEdge",true)){params.x=if(params.x<right/2)0 else right;wm.updateViewLayout(root,params)};prefs.edit().putInt("x",params.x).putInt("y",params.y).apply();true}
+    MotionEvent.ACTION_DOWN->{sx=e.rawX;sy=e.rawY;px=params.x;py=params.y;dragging=false;true}
+    MotionEvent.ACTION_MOVE->{if(!dragging && (kotlin.math.abs(e.rawX-sx)>touchSlop || kotlin.math.abs(e.rawY-sy)>touchSlop))dragging=true;if(!dragging)return@setOnTouchListener true;val dm=resources.displayMetrics;params.x=(px+(e.rawX-sx).toInt()).coerceIn(0,(dm.widthPixels-root.width).coerceAtLeast(0));params.y=(py+(e.rawY-sy).toInt()).coerceIn(0,(dm.heightPixels-root.height).coerceAtLeast(0));wm.updateViewLayout(root,params);true}
+    MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->{if(!dragging)return@setOnTouchListener true;val right=(resources.displayMetrics.widthPixels-root.width).coerceAtLeast(0);if(prefs.getBoolean("snapEdge",true)){params.x=if(params.x<right/2)0 else right;wm.updateViewLayout(root,params)};prefs.edit().putInt("x",params.x).putInt("y",params.y).apply();true}
     else->false
    }
   }
