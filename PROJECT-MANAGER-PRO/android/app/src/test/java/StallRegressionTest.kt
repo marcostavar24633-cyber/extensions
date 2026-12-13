@@ -223,4 +223,18 @@ class StallRegressionTest {
   gate.begin(null,4)
   assertFalse(gate.eligible("new",3,true))
  }
+ @Test fun thousandVirtualizedTurnsRemainStable(){
+  val gate=ResponseGate()
+  var previous="initial"
+  repeat(1000){i->
+   val next="reply $i"
+   gate.begin(previous,4)
+   val turns=if(i%2==0)3 else 4
+   assertNull(gate.observe(previous,false,0,false,turns,true))
+   assertNull(gate.observe(next,false,100,false,turns,true))
+   assertNull(gate.observe(next,false,5099,false,turns,true))
+   assertEquals(next,gate.observe(next,false,5100,false,turns,true))
+   previous=next
+  }
+ }
 }
