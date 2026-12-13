@@ -41,12 +41,11 @@ internal fun List<Node>.buttonReport():String {
 }
 internal fun Node.sendButton()=sendControl() && canClick()
 internal fun Node.editor()=isVisibleToUser && isEditable && isEnabled && !isPassword && viewIdResourceName!="com.android.chrome:id/url_bar"
-internal fun nodes(start:Node):List<Node>{
-   val q=java.util.ArrayDeque<Node>();q.add(start)
-   val out=mutableListOf<Node>()
-   while(q.isNotEmpty() && out.size<1500){val n=q.removeFirst();out.add(n);for(i in 0 until n.childCount)n.getChild(i)?.let{q.add(it)}}
-   return if(q.isEmpty())out else emptyList()
-  }
+internal fun nodes(start:Node):List<Node> = uniqueTree(start){parent->
+ val count=parent.childCount
+ if(count>TREE_LIMIT)return@uniqueTree null
+ List(count){parent.getChild(it) ?: return@uniqueTree null}
+}.orEmpty()
 
 internal fun Node.enterCommand(command:String):Boolean {
  val args=android.os.Bundle().apply{putCharSequence(Node.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE,command)}

@@ -76,17 +76,15 @@ class AutomationAccessibility : AccessibilityService() {
   }
   if(root.key()!=bound)return ChatState(false,"Вернитесь в выбранное окно или привяжите его")
   if(!trusted(root))return ChatState(false,"Адрес не подтверждён. Откройте chatgpt.com в Chrome с видимой строкой адреса")
-  val queue=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>()
-  queue.add(root)
+  val tree=nodes(root)
+  if(tree.isEmpty())return ChatState(false,"Дерево окна неполное или слишком большое",transientFocus=true)
   var editors=0
   var knownComposer=false
   var sends=0
   var busy=false
   var field:Composer?=null
   var disabled=false
-  var visited=0
-  while(queue.isNotEmpty() && visited++<5000){
-   val node=queue.removeFirst()
+  for(node in tree){
    if(node.isVisibleToUser){
     val label=node.label()
     if(node.canClick() && label in setOf("stop generating response","остановить создание ответа","остановить генерацию ответа","stop","остановить","stop generating","stop response","остановить генерацию","остановить ответ"))busy=true
@@ -96,10 +94,9 @@ class AutomationAccessibility : AccessibilityService() {
     }
     if(node.sendControl()){sends++;disabled=!node.isEnabled}
    }
-   for(i in 0 until node.childCount)node.getChild(i)?.let{queue.add(it)}
+
   }
   return when {
-   queue.isNotEmpty()->ChatState(false,"Интерфейс слишком сложный")
    busy && staged!=null->ChatState(false,"Генерация началась до отправки")
    pendingWindow!=null && editors==1 && field?.matchesInput(clickedText.orEmpty())==true->
     ChatState(true,"Команда ещё в поле · повтор отключён",commandPresent=true)
@@ -138,14 +135,13 @@ class AutomationAccessibility : AccessibilityService() {
   if(now-lastFollowScroll<2500)return false
   val root=targetRoot() ?: return false
   if(root.packageName?.toString()!="com.android.chrome")return false
-  val queue=java.util.ArrayDeque<Node>();queue.add(root)
+  val tree=nodes(root)
+  if(tree.isEmpty()){scrollDiagnostic="Прокрутка: дерево недоступно";lastFollowScroll=now;return false}
   val editors=mutableListOf<android.graphics.Rect>()
   val buttons=mutableListOf<Node>()
   val scrolls=mutableListOf<Node>()
   val webScrolls=mutableListOf<Node>()
-  var count=0
-  while(queue.isNotEmpty() && count++<5000){
-   val n=queue.removeFirst()
+  for(n in tree){
    if(n.isEditable || n.isPassword){
     if(n.isEditable && !n.isPassword && n.isVisibleToUser && n.composerHint())editors.add(android.graphics.Rect().also{n.getBoundsInScreen(it)})
     continue
@@ -163,9 +159,8 @@ class AutomationAccessibility : AccessibilityService() {
      if(n.className?.toString()=="android.webkit.WebView")webScrolls.add(n)
     }
    }
-   for(i in 0 until n.childCount)n.getChild(i)?.let{queue.add(it)}
+
   }
-  if(queue.isNotEmpty()){scrollDiagnostic="Прокрутка: дерево слишком большое";lastFollowScroll=now;return false}
   lastFollowScroll=now
   scrollDiagnostic="Прокрутка: стрелок ${buttons.size}, областей ${scrolls.size}, WebView ${webScrolls.size}"
   if(buttons.size==1){
@@ -347,6 +342,7 @@ class AutomationAccessibility : AccessibilityService() {
   val root=targetRoot() ?: return SessionEngine.Result.BLOCKED
   if(!trusted(root))return SessionEngine.Result.BLOCKED
   val current=nodes(root)
+  if(current.isEmpty())return fail("Неполное дерево перед вводом · отправка отменена")
   val editor=current.singleOrNull{it.editor()} ?: run {
    if(staged!=null && current.isNotEmpty() && current.none{it.editor()} && age()<10000){
     progress="Ожидание поля после ввода";return SessionEngine.Result.WAIT
@@ -524,9 +520,11 @@ class AutomationAccessibility : AccessibilityService() {
   val q=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>();q.add(root)
   val web=root.packageName?.toString()=="com.android.chrome"
   val parts=mutableListOf<WebPart>()
-  val answers=mutableListOf<String>();var count=0
-  while(q.isNotEmpty()&&count++<5000){
+  val answers=mutableListOf<String>();val visited=hashSetOf<Node>()
+  while(q.isNotEmpty()){
    val n=q.removeFirst()
+   if(!visited.add(n))continue
+   if(visited.size>TREE_LIMIT){replyDiagnostic="Превышен предел дерева";return null}
    val id=n.viewIdResourceName?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
    if(n.isEditable || n.isPassword)continue
    if(web){
@@ -542,7 +540,6 @@ class AutomationAccessibility : AccessibilityService() {
    }
    for(i in n.childCount-1 downTo 0)q.addFirst(n.getChild(i) ?: return null)
   }
-  if(q.isNotEmpty())return null
   if(web){
    webTurns=userTurns(parts)
    val parsed=parseWebReply(parts,sentCommand.orEmpty())
