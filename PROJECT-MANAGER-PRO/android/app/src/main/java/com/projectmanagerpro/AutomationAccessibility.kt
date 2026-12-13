@@ -496,7 +496,7 @@ class AutomationAccessibility : AccessibilityService() {
     val button=n.className?.toString() in setOf("android.widget.Button","android.widget.ImageButton") ||
      isPromptControl(names,actionable || iconAction,id) || (actionable && names.any(::isReplyAction))
     val heading=(android.os.Build.VERSION.SDK_INT>=28 && n.isHeading) || n.className?.toString()=="android.widget.Heading"
-    val content=if(button || heading)n.contentDescription?.takeIf{it.isNotBlank()} ?: n.text else n.text
+    val content=if(button)names.firstOrNull(::isReplyAction) ?: names.firstOrNull{it.isNotBlank()} else if(heading)n.contentDescription?.takeIf{it.isNotBlank()} ?: n.text else n.text
     if(content!=null && content.isNotBlank() && (heading || button || n.childCount==0)){
      val rect=android.graphics.Rect();n.getBoundsInScreen(rect)
      val parent=n.parent
