@@ -20,11 +20,11 @@ class GitHubSettingsActivity:Activity(){
   val enabled=Switch(this).apply{text="Мониторинг во время сеанса";isChecked=prefs.getBoolean("enabled",false);column.addView(this)}
   button("Сохранить"){
    val r=repo.text.toString().trim();val b=branch.text.toString().trim()
-   if(!Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+").matches(r)||b.isBlank()){status.text="Проверьте репозиторий и ветку";return@button}
+   if(!Regex("[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+").matches(r)||r.split('/').any{it=="."||it==".."}||b.isBlank()||b.length>255||b=="."||b==".."||b.any{it.isISOControl()}){status.text="Проверьте репозиторий и ветку";return@button}
    if(token.text.isNotEmpty()&&!credentials.save(token.text.toString())){status.text="Не удалось сохранить токен";return@button}
    token.text.clear();prefs.edit().putString("repository",r).putString("branch",b).putBoolean("enabled",enabled.isChecked).apply();status.text="Настройки сохранены"
   }
-  button("Удалить токен"){token.text.clear();status.text=if(credentials.clear())"Токен удалён" else "Ошибка удаления"}
+  button("Удалить токен"){token.text.clear();status.text=if(credentials.clear()){enabled.isChecked=false;prefs.edit().putBoolean("enabled",false).apply();"Токен удалён · мониторинг выключен"} else "Ошибка удаления"}
   button("Проверить подключение"){
    val r=prefs.getString("repository","") ?: "";val b=prefs.getString("branch","") ?: ""
    status.text="Проверка сохранённых настроек…"
