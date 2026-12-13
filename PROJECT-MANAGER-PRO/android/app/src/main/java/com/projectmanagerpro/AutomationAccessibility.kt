@@ -481,7 +481,7 @@ class AutomationAccessibility : AccessibilityService() {
  }
  private var promptEvidence=""
  private var completionEvidence=""
- var capturePromptEvidence=false
+ var capturePromptEvidence=true
   set(value){field=value;if(!value){promptEvidence="";completionEvidence=""}}
  fun diagnosticEvidence()=if(capturePromptEvidence)listOf(completionEvidence,promptEvidence).filter{it.isNotBlank()}.joinToString("\n---\n") else ""
  private fun answer(clearComposer:Boolean=false):String? {
