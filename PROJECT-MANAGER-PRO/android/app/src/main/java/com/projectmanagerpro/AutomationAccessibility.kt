@@ -41,7 +41,7 @@ class AutomationAccessibility : AccessibilityService() {
  fun report():String {
   val current=foreground()
   val list=windows.take(8).joinToString{"#${it.id}/${it.type}"+(if(it.isActive)" A" else "")+(if(it.isFocused)" F" else "")}
-  return "Выбрано: ${bound ?: "—"}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+scrollDiagnostic
+  return "Выбрано: ${bound ?: "—"}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+scrollDiagnostic+"\n"+replyStructure
  }
  override fun onInterrupt() {}
  override fun onDestroy(){if(instance===this)instance=null;super.onDestroy()}
@@ -450,6 +450,7 @@ class AutomationAccessibility : AccessibilityService() {
   return SessionEngine.Result.WAIT
  }
  private var replyDiagnostic="Ответ ещё не проверен"
+ private var replyStructure=""
  fun answer():String? {
   replyDiagnostic="Дерево ответа недоступно"
   webTurns=null
@@ -458,6 +459,7 @@ class AutomationAccessibility : AccessibilityService() {
   val q=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>();q.add(root)
   val web=root.packageName?.toString()=="com.android.chrome"
   val parts=mutableListOf<WebPart>()
+  val structure=mutableListOf<String>()
   val answers=mutableListOf<String>();val visited=hashSetOf<Node>()
   while(q.isNotEmpty()){
    val n=q.removeFirst()
@@ -479,7 +481,10 @@ class AutomationAccessibility : AccessibilityService() {
      isPromptControl(names,actionable || iconAction,id) || (actionable && names.any(::isReplyAction))
     val heading=(android.os.Build.VERSION.SDK_INT>=28 && n.isHeading) || n.className?.toString()=="android.widget.Heading"
     val content=if(button || heading)n.contentDescription?.takeIf{it.isNotBlank()} ?: n.text else n.text
-    if(content!=null && content.isNotBlank() && (heading || button || n.childCount==0))
+    if(content!=null && content.isNotBlank() && (heading || button || n.childCount==0)){
+     val rect=android.graphics.Rect();n.getBoundsInScreen(rect)
+     val parent=n.parent
+     structure.add("#"+parts.size+" class="+n.className+" parent="+parent?.className+" siblings="+parent?.childCount+" visible="+n.isVisibleToUser+" bounds="+rect.toShortString()+" length="+content.length+" heading="+heading+" button="+button+" click="+actionable)
      parts.add(WebPart(content.toString(),heading,button,actionable,
       when{
        id in setOf("copy-turn-action-button","edit-turn-action-button")->"управление"
@@ -488,6 +493,7 @@ class AutomationAccessibility : AccessibilityService() {
        n.parent!=null->"соседний текст"
        else->"без родителя"
       }))
+    }
     if(button)continue
    }
    if(n.isVisibleToUser&&id in setOf("assistant_message","assistant_response","assistant_message_text")){
@@ -499,6 +505,10 @@ class AutomationAccessibility : AccessibilityService() {
    webTurns=userTurns(parts)
    val parsed=parseWebReply(parts,sentCommand.orEmpty())
    replyDiagnostic=parsed.reason+" · элементов управления: "+parts.count{it.button}
+   if(parsed.answer==null){
+    val last=parts.indexOfLast{it.heading && it.text.trim().trimEnd(':').lowercase(java.util.Locale.ROOT) in setOf("you said","вы сказали","вы написали","вы")}
+    replyStructure="Версия "+runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull()+" · сообщений "+webTurns+"\n"+replyDiagnostic+"\n"+structure.drop(last.coerceAtLeast(0)).take(40).joinToString("\n")
+   }
    return parsed.answer
   }
   return answers.lastOrNull()
