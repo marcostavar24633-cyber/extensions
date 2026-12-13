@@ -167,4 +167,18 @@ class StallRegressionTest {
   assertFalse(report.contains("PRIVATE"))
   assertEquals("PRIVATE_NEW",gate.observe("PRIVATE_NEW",false,5100,false,3,true))
  }
+ @Test fun diagnosticHistoryIsBoundedAndClearable(){
+  val trace=SessionTrace("test")
+  trace.begin(0,"Авто")
+  repeat(250){trace.record((it+1)*1000L,"Событие "+it)}
+  assertEquals(200,trace.report().lines().size)
+  assertTrue(trace.report().lines().last().endsWith("Событие 249"))
+  repeat(12){trace.begin(300000L+it*1000L,"Режим "+it)}
+  assertEquals(10,trace.history().split("\n\n---\n\n").size)
+  assertFalse(trace.history().contains("Старт · Режим 0\n"))
+  trace.clearHistory()
+  trace.clear()
+  assertTrue(trace.history().isEmpty())
+  assertTrue(trace.report().isEmpty())
+ }
 }
