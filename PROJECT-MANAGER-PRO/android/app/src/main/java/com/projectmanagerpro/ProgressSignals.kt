@@ -16,7 +16,7 @@ internal object ProgressSignals {
  private val blocked=Regex("""(?:задача|сборка|разработка|работа) заблокирована|блокировк[аи] (?:ci|сборки|github)|нет доступа к (?:репозиторию|github|сети|инструментам)|(?:репозиторий|сеть|github|ci|инструменты|сервис) недоступ|ошибка (?:сети|сборки|компиляции|подключения)|истекло время ожидания|(?:получен |истек )тайм[ -]?аут|connection timed out|build failed|network error|rate limit exceeded|(?:исчерпан|превышен) лимит|лимит (?:запросов )?исчерпан|проблема с биллингом|http (?:429|503)""")
  private val plans=Regex("""^(?:сейчас |далее |затем )?(?:проверю|сделаю|начну|продолжу|попробую|исправлю|реализую|собираюсь|планирую)(?![\p{L}\p{N}])""")
  private val positive=Regex("""(?<![\p{L}\p{N}])(?:обновил[аи]?|устранил[аи]?|перенес[лаи]*|настроил[аи]?|исправил[аи]?|реализовал[аи]?|добавил[аи]?|собрал[аи]?|внес[лаи]* изменения|создал[аи]? коммит|отправил[аи]? (?:два |\d+ )?коммита?|тесты прошли|прош(?:ли|ел) (?:все )?\d+ (?:локальных )?тест\p{L}*|\d+ (?:локальных )?тест\p{L}* (?:прошли|пройдено|пройдены)|пройдено \d+ тестов|apk (?:опубликован|собран)|сборка (?:успешна|прошла)|ошибка исправлена|tests passed|build successful)(?![\p{L}\p{N}])""")
- private val commit=Regex("""(?<![\p{L}\p{N}])(?:commit|коммит)\s+([a-f0-9]{7,40})(?![\p{L}\p{N}])""")
+ private val commit=Regex("""(?<![\p{L}\p{N}])(?:commit|коммит)\s*[:—-]?\s+([a-f0-9]{7,40})(?![\p{L}\p{N}])""")
  private val hypothetical=Regex("""(?<![\p{L}\p{N}])(?:если|пример|фраза|формулировка|ранее|вчера|в прошлом|при условии|допустим|чтобы|когда|старая версия)(?![\p{L}\p{N}])""")
  fun read(raw:String):Report {
   val evidence=mutableSetOf<String>()
@@ -44,6 +44,8 @@ internal object ProgressSignals {
     reason.isEmpty() && plans.containsMatchIn(line) -> reason="только планы"
    }
   }
+  // A future plan does not invalidate a completed action in the same report.
+  if(reason=="только планы" && evidence.isNotEmpty())reason=""
   return Report(reason,evidence)
  }
 }
