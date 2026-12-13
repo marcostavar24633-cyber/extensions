@@ -16,15 +16,15 @@ internal object Recovery {
  private val areas=listOf("основной сценарий","точки входа","интерфейсы между компонентами","настройки","нештатные сценарии")
  // Traverse the product without repetition, even after progress or chat rollover.
  class Search {
-  private var used=0
-  fun clear(){used=0}
+  private var used=0L
+  fun clear(){used=0L}
   fun guidance(level:Int):String {
    val index=used++
    val pass=index/(scopes.size*methods.size)
-   val area=areas[pass%areas.size]
+   val area=areas[(pass%areas.size).toInt()]
    val batch=pass/areas.size+1
-   val scope=scopes[index%scopes.size]
-   val method=methods[(index/scopes.size+index%scopes.size)%methods.size]
+   val scope=scopes[(index%scopes.size).toInt()]
+   val method=methods[((index/scopes.size+index%scopes.size)%methods.size).toInt()]
    return "Уровень $level, поиск №${index+1}. Пакет $batch, $area. Проверь направление «$scope». Метод — $method. Сверься со всеми предыдущими попытками сеанса. Исключи уже испробованные сочетания задачи и способа решения. Укажи выбранный подход в отчёте. Если безопасных вариантов не осталось, заверши ответ строкой ПРОГРЕСС НЕВОЗМОЖЕН."
   }
  }
