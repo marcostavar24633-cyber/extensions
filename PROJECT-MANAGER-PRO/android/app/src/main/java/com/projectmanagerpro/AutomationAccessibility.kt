@@ -182,7 +182,7 @@ class AutomationAccessibility : AccessibilityService() {
   }
   if(buttons.isEmpty()){
    lastSemanticArrow=null
-   if(allowScroll && editors.size==1 && android.os.Build.VERSION.SDK_INT>=30 && captureArrow(root,editors.single()))return true
+   if(allowScroll && editors.size==1 && android.os.Build.VERSION.SDK_INT>=30)captureArrow(root,editors.single())
   }
   if(!allowScroll || buttons.size>1)return false
   val scroller=webScrolls.singleOrNull() ?: scrolls.singleOrNull() ?: return false
@@ -208,7 +208,8 @@ class AutomationAccessibility : AccessibilityService() {
     override fun onFailure(errorCode:Int){visionPending=false;scrollDiagnostic="Снимок недоступен: "+errorCode}
     override fun onSuccess(result:ScreenshotResult){
      try {
-      val bitmap=android.graphics.Bitmap.wrapHardwareBuffer(result.hardwareBuffer,result.colorSpace)?.copy(android.graphics.Bitmap.Config.ARGB_8888,false) ?: return
+      val hardware=android.graphics.Bitmap.wrapHardwareBuffer(result.hardwareBuffer,result.colorSpace) ?: return
+      val bitmap=try{hardware.copy(android.graphics.Bitmap.Config.ARGB_8888,false)}finally{hardware.recycle()} ?: return
       try {
        if(crop.left<0 || crop.top<0 || crop.right>bitmap.width || crop.bottom>bitmap.height)return
        val point=ScrollArrowVision.find(crop.width(),crop.height(),density){x,y->bitmap.getPixel(crop.left+x,crop.top+y)}
