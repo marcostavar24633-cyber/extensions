@@ -98,4 +98,44 @@ class StallRegressionTest {
   tick();tick();assertEquals("Продолжай",sent.last())
   assertEquals(4,state.completed)
  }
+ @Test fun ordinaryRepliesDoNotEscalateOnSharedSummary(){
+  val e=AntiStuckEngine()
+  listOf("Счётчик не изменяется во время паузы","Кнопка не запускает новую сессию",
+   "В очереди две команды","На экране открыт чат","Работает защита черновика").forEach{
+   val d=e.evaluate("$it. Все 127 локальных тестов прошли.",3)
+   assertNull(d.command);assertNull(d.stop);assertEquals(it,0,e.stalls)
+  }
+ }
+ @Test fun actualOutcomeResetsEvenWithSameRevision(){
+  val e=AntiStuckEngine()
+  e.evaluate("Коммит d0874e7",3)
+  e.evaluate("Тесты не выполнены",3)
+  assertEquals(1,e.stalls)
+  e.evaluate("Обновил обработчик кнопок в ветке, коммит d0874e7",3)
+  assertEquals(0,e.stalls)
+  e.evaluate("Кнопка не запускает новую сессию",3)
+  assertEquals(0,e.stalls)
+ }
+ @Test fun chromeAfterSecondStallResumesOriginalGoal(){
+  val sent=mutableListOf<String>()
+  val pending=java.util.ArrayDeque<Pair<Runnable,Long>>()
+  val replies=listOf("Нет изменений","Тесты не выполнены","Исправил обработчик","Сборка прошла","Добавил тест")
+  var now=0L
+  var state=SessionEngine.State()
+  val engine=SessionEngine(object:SessionEngine.Adapter{
+   override fun attempt(command:String):SessionEngine.Result{
+    val field=Composer(command.replace('\n',' ')+"\n",null,false,true,0,0)
+    if(!field.matchesInput(command))return SessionEngine.Result.BLOCKED
+    sent.add(command)
+    return SessionEngine.Result.CONFIRMED
+   }
+   override fun completedResponse()=replies[sent.size-1]
+  },{SessionEngine.Config("Продолжай",5,5)},{state=it},{now},{r,d->pending.add(r to d)})
+  engine.start()
+  repeat(100){if(pending.isNotEmpty()){val(r,d)=pending.removeFirst();now+=d;r.run()}}
+  assertEquals(5,state.completed)
+  assertTrue(sent[2].contains("диагностику"))
+  assertEquals(listOf("Продолжай","Продолжай"),sent.takeLast(2))
+  assertEquals(0,state.stalls)
+ }
 }

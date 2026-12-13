@@ -62,7 +62,10 @@ class AntiStuckEngine {
   }
   val reason=when {
    report.reason.isNotEmpty()->report.reason
-   report.evidence.isNotEmpty()->"уже сообщённый результат"
+   // Shared test counts and build summaries occur in unrelated reports.
+   // Only a repeated bare commit identifies the same result on its own.
+   report.evidence.any{it.startsWith("commit ")} &&
+    Regex("""(?i)(?:commit|коммит)\s+`?[a-f0-9]{7,40}`?[.!]?""").matches(response.trim())->"уже сообщённый коммит"
    repeats(1)->if(current.kind=="ошибка")"повтор ошибки" else "повтор ответа"
    repeats(2)->"цикл из двух ответов"
    else->return Decision()

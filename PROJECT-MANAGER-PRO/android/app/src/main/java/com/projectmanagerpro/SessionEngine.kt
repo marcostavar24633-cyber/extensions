@@ -175,8 +175,10 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   val normalCommand=handoffCommand ?: when {
    correctionStep>0 && c.antiStuck -> {
     val custom=when(correctionStep){1->c.first;2->c.second;else->""}
-    val correction=listOf(requireNotNull(nextCommand),custom.trim()).filter{it.isNotBlank()}.joinToString("\n")
-    c.command+"\n"+correction+"\nСохраняй исходную цель. Не обходи ограничения. Если нужно моё участие, остановись и сообщи об этом."
+    // Keep user-authored line breaks intact. Chrome may serialize inserted
+    // paragraph boundaries differently when reading the staged text back.
+    val correction=listOf(requireNotNull(nextCommand),custom.trim()).filter{it.isNotBlank()}.joinToString(" ")
+    c.command+" — "+correction+" Сохраняй исходную цель. Не обходи ограничения. Если нужно моё участие, остановись и сообщи об этом."
    }
    else -> nextCommand ?: c.command
   }
