@@ -202,10 +202,11 @@ class AutomationAccessibility : AccessibilityService() {
  private var visionTarget:Target?=null
  @android.annotation.TargetApi(30)
  private fun captureArrow(root:Node,editor:android.graphics.Rect):Boolean {
-  if(visionPending || editor.isEmpty)return false
+  if(visionPending || editor.isEmpty || pendingWindow!=null || staged!=null)return false
   // Local screenshot analysis only; never persist or transmit the bitmap.
   val target=root.key()
   val epoch=visionEpoch
+  val captureStarted=android.os.SystemClock.elapsedRealtime()
   val density=resources.displayMetrics.density
   val area=android.graphics.Rect();root.getBoundsInScreen(area)
   val cx=area.centerX()
@@ -214,7 +215,7 @@ class AutomationAccessibility : AccessibilityService() {
   visionPending=true
   try {
    takeScreenshot(android.view.Display.DEFAULT_DISPLAY,mainExecutor,object:TakeScreenshotCallback {
-    override fun onFailure(errorCode:Int){visionPending=false;visionCandidate=null;visionTarget=null;visionFallbackUntil=android.os.SystemClock.elapsedRealtime()+5000;scrollDiagnostic="Снимок недоступен: "+errorCode}
+    override fun onFailure(errorCode:Int){visionPending=false;if(epoch!=visionEpoch)return;visionCandidate=null;visionTarget=null;visionFallbackUntil=android.os.SystemClock.elapsedRealtime()+5000;scrollDiagnostic="Снимок недоступен: "+errorCode}
     override fun onSuccess(result:ScreenshotResult){
      try {
       val hardware=android.graphics.Bitmap.wrapHardwareBuffer(result.hardwareBuffer,result.colorSpace) ?: return
@@ -231,6 +232,7 @@ class AutomationAccessibility : AccessibilityService() {
        val stable=now-visionTime in 0..6000 && visionTarget==target && previous!=null && kotlin.math.abs(previous.x-absolute.x)<=density*2 && kotlin.math.abs(previous.y-absolute.y)<=density*2
        visionCandidate=absolute;visionTarget=target;visionTime=now
        if(stable && OverlayService.automationRunning && pendingWindow==null && staged==null){
+        if(android.os.SystemClock.elapsedRealtime()-captureStarted>1500)return
         val current=targetRoot() ?: return
         val ws=windows
         val layer=ws.firstOrNull{it.id==current.windowId}?.layer ?: return
@@ -244,7 +246,7 @@ class AutomationAccessibility : AccessibilityService() {
         },null))scrollDiagnostic="Визуально: касание стрелки запрошено"
        }
       }finally{bitmap.recycle()}
-     }finally{result.hardwareBuffer.close();visionPending=false}
+     }catch(e:Exception){if(epoch==visionEpoch){visionCandidate=null;visionTarget=null;visionFallbackUntil=android.os.SystemClock.elapsedRealtime()+5000;scrollDiagnostic="Ошибка анализа снимка"}}finally{result.hardwareBuffer.close();visionPending=false}
     }
    })
   }catch(e:Exception){visionPending=false;return false}
