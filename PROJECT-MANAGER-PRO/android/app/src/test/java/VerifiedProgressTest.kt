@@ -31,4 +31,18 @@ class VerifiedProgressTest {
   assertEquals(VerifiedProgress.Result.UNCHANGED,p.observe(a))
   assertEquals(VerifiedProgress.Result.BASELINE,p.observe(a.copy(repository="other/repo")))
  }
+ @Test fun reportedHashMustMatchObservedRepositoryAndBranch(){
+  val p=VerifiedProgress()
+  val a=VerifiedProgress.Snapshot("owner/repo","main","a".repeat(40))
+  assertEquals(false,p.matchesHead(a.repository,a.branch,"aaaaaaa"))
+  p.observe(a)
+  assertEquals(true,p.matchesHead(a.repository,a.branch,"AAAAAAA"))
+  assertEquals(true,p.matchesHead(a.repository,a.branch,a.sha))
+  assertEquals(false,p.matchesHead(a.repository,a.branch,"aaaaaa"))
+  assertEquals(false,p.matchesHead(a.repository,a.branch,"bbbbbbb"))
+  assertEquals(false,p.matchesHead("other/repo",a.branch,a.sha))
+  assertEquals(false,p.matchesHead(a.repository,"other",a.sha))
+  p.reset()
+  assertEquals(false,p.matchesHead(a.repository,a.branch,a.sha))
+ }
 }
