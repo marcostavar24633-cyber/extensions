@@ -210,6 +210,7 @@ class AutomationAccessibility : AccessibilityService() {
   val candidate=if(state.ready)answer(state.inputClear) else null
   val virtualized=bound?.pkg=="com.android.chrome" && observedGeneration && state.ready && state.inputClear
   val eligible=gate.eligible(candidate,webTurns,virtualized)
+  recordReplySnapshot(gate.diagnostic(candidate,webTurns,virtualized,android.os.SystemClock.elapsedRealtime())+" · готовность="+state.ready+" · пустое поле="+state.inputClear+" · генерация="+observedGeneration)
   val refresh=android.os.Build.VERSION.SDK_INT>=33 && replyRefresh.due(
    android.os.SystemClock.elapsedRealtime(),
    !eligible && state.ready && state.inputClear && bound?.pkg=="com.android.chrome")
@@ -478,7 +479,7 @@ class AutomationAccessibility : AccessibilityService() {
  private fun recordReplySnapshot(value:String){
   if(value==lastReplySnapshot)return
   lastReplySnapshot=value
-  if(replyHistory.size>=8)replyHistory.removeFirst()
+  if(replyHistory.size>=40)replyHistory.removeFirst()
   replyHistory.addLast(android.os.SystemClock.elapsedRealtime().toString()+" ms · "+value)
  }
  private var promptEvidence=""
