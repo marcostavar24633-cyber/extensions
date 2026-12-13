@@ -34,7 +34,7 @@ internal object Recovery {
    val area=if(batch%2L==0L)extraAreas[areaIndex] else areas[areaIndex]
    val scope=scopes[(index%scopes.size).toInt()]
    val method=methods[((index/scopes.size+index%scopes.size)%methods.size).toInt()]
-   val previousFailure=attempts.lastOrNull{it.area==area && it.scope==scope && it.method==method && it.outcome=="unverified"}
+   val previousFailure=attempts.lastOrNull{it.area==area && it.scope==scope && it.method==method && it.outcome!="suggested"}?.takeIf{it.outcome=="unverified"}
    val retryHint=if(previousFailure!=null) " Комбинация уже не дала подтверждённого результата (поиск №${previousFailure.number}). Выбери другую конкретную задачу или иной способ реализации в этом направлении." else ""
    if(attempts.size>=(areas.size+extraAreas.size)*scopes.size*methods.size)attempts.removeFirst()
    attempts.addLast(Attempt(index+1,level,area,scope,method,"suggested"))
