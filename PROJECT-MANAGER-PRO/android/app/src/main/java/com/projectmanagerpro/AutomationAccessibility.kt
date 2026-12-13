@@ -139,6 +139,7 @@ class AutomationAccessibility : AccessibilityService() {
   val root=targetRoot() ?: return false
   if(root.packageName?.toString()!="com.android.chrome")return false
   val queue=java.util.ArrayDeque<Node>();queue.add(root)
+  val editors=mutableListOf<android.graphics.Rect>()
   val buttons=mutableListOf<Node>()
   val scrolls=mutableListOf<Node>()
   val webScrolls=mutableListOf<Node>()
@@ -147,7 +148,10 @@ class AutomationAccessibility : AccessibilityService() {
   var count=0
   while(queue.isNotEmpty() && count++<5000){
    val n=queue.removeFirst()
-   if(n.isEditable || n.isPassword)continue
+   if(n.isEditable || n.isPassword){
+    if(n.isEditable && !n.isPassword && n.isVisibleToUser && n.composerHint())editors.add(android.graphics.Rect().also{n.getBoundsInScreen(it)})
+    continue
+   }
    if(n.isVisibleToUser){
     val names=listOf(n.contentDescription,n.text).mapNotNull{it?.toString()?.trim()?.lowercase(java.util.Locale.ROOT)?.trimEnd('.', '…')}
     val id=n.viewIdResourceName?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT)
@@ -176,13 +180,47 @@ class AutomationAccessibility : AccessibilityService() {
    scrollDiagnostic+=" · нажатие отклонено"
    if(tapScrollArrow(button,root)){scrollDiagnostic+=" · касание стрелки";return true}
   }
-  if(buttons.isEmpty())lastSemanticArrow=null
+  if(buttons.isEmpty()){
+   lastSemanticArrow=null
+   if(allowScroll && editors.size==1 && android.os.Build.VERSION.SDK_INT>=30 && captureArrow(root,editors.single()))return true
+  }
   if(!allowScroll || buttons.size>1)return false
   val scroller=webScrolls.singleOrNull() ?: scrolls.singleOrNull() ?: return false
   if(targetRoot()?.key()!=root.key() || !scroller.refresh())return false
   val moved=scroller.performAction(Node.AccessibilityAction.ACTION_SCROLL_DOWN.id) || scroller.performAction(Node.ACTION_SCROLL_FORWARD)
   scrollDiagnostic+=if(moved)" · прокрутка принята" else " · прокрутка отклонена"
   return moved
+ }
+ private var visionPending=false
+ @android.annotation.TargetApi(30)
+ private fun captureArrow(root:Node,editor:android.graphics.Rect):Boolean {
+  if(visionPending || editor.isEmpty)return false
+  // Local screenshot analysis only; never persist or transmit the bitmap.
+  val target=root.key()
+  val density=resources.displayMetrics.density
+  val area=android.graphics.Rect();root.getBoundsInScreen(area)
+  val cx=area.centerX()
+  val crop=android.graphics.Rect(cx-(40*density).toInt(),editor.top-(100*density).toInt(),cx+(40*density).toInt(),editor.top)
+  if(!area.contains(crop))return false
+  visionPending=true
+  try {
+   takeScreenshot(android.view.Display.DEFAULT_DISPLAY,mainExecutor,object:TakeScreenshotCallback {
+    override fun onFailure(errorCode:Int){visionPending=false;scrollDiagnostic="Снимок недоступен: "+errorCode}
+    override fun onSuccess(result:ScreenshotResult){
+     try {
+      val bitmap=android.graphics.Bitmap.wrapHardwareBuffer(result.hardwareBuffer,result.colorSpace)?.copy(android.graphics.Bitmap.Config.ARGB_8888,false) ?: return
+      try {
+       if(crop.left<0 || crop.top<0 || crop.right>bitmap.width || crop.bottom>bitmap.height)return
+       val point=ScrollArrowVision.find(crop.width(),crop.height(),density){x,y->bitmap.getPixel(crop.left+x,crop.top+y)}
+       scrollDiagnostic=if(point==null)"Визуально: стрелка не подтверждена" else "Визуально: найден кандидат стрелки"
+       // Detection-only until the glyph classifier is validated on real screenshots.
+       if(targetRoot()?.key()!=target)scrollDiagnostic="Визуально: окно изменилось"
+      }finally{bitmap.recycle()}
+     }finally{result.hardwareBuffer.close();visionPending=false}
+    }
+   })
+  }catch(e:Exception){visionPending=false;return false}
+  return true
  }
  private fun tapScrollArrow(button:Node,root:Node):Boolean {
   if(targetRoot()?.key()!=root.key() || !button.refresh() || !button.isVisibleToUser || !button.isEnabled)return false
