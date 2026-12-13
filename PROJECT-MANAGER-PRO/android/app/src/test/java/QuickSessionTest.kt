@@ -178,6 +178,7 @@ class QuickSessionTest {
   var state=SessionEngine.State()
   val engine=SessionEngine(object:SessionEngine.Adapter{
    override fun transientFocus()=missing
+   override fun problem()=if(missing) "Редактор Chrome временно отсутствует" else null
    override fun attempt(command:String):SessionEngine.Result{attempts++;return SessionEngine.Result.CONFIRMED}
    override fun completedResponse()="Готово"
   },{SessionEngine.Config("Продолжай",10,2,false)},{state=it},{now},{task,_->tasks.add(task)})
