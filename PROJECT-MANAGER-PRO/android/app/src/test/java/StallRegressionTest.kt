@@ -181,4 +181,17 @@ class StallRegressionTest {
   assertTrue(trace.history().isEmpty())
   assertTrue(trace.report().isEmpty())
  }
+ @Test fun tenConsecutiveVirtualizedRepliesRequireFreshStableContent(){
+  val gate=ResponseGate()
+  var previous="initial"
+  repeat(10){i->
+   val next="reply "+i
+   gate.begin(previous,3)
+   assertFalse(gate.eligible(previous,3,true))
+   assertNull(gate.observe(next,false,0,false,3,true))
+   assertNull(gate.observe(next,false,4999,false,3,true))
+   assertEquals(next,gate.observe(next,false,5000,false,3,true))
+   previous=next
+  }
+ }
 }
