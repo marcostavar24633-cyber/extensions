@@ -131,7 +131,7 @@ class OverlayService : Service() {
   val tabs=LinearLayout(this).apply{visibility=View.GONE}
   root.addView(tabs,LinearLayout.LayoutParams(dp(280),-2))
   fun column()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
-  val pages=List(3){column().also{details.addView(it)}}
+  val pages=List(4){column().also{details.addView(it)}}
   val headers=mutableSetOf<Button>()
   var beforeFold:()->Boolean={true}
   fun section(page:Int,title:String,opened:Boolean=false):LinearLayout {
@@ -145,10 +145,10 @@ class OverlayService : Service() {
   val favorites=section(0,"Избранное")
   val quickSettings=section(0,"Быстрые команды")
   val permissions=section(0,"Окно и разрешения")
-  val logs=section(0,"Диагностика")
+  val logs=section(3,"Журнал и диагностика",true)
   val rules=section(1,"Ожидание и антитупик",true)
   val corrections=section(1,"Корректировка команд")
-  val history=section(1,"Решения сессии")
+  val history=section(3,"Решения сессии",true)
   val appearance=section(2,"Размер и прозрачность",true)
   val behavior=section(2,"Поведение панели",true)
   quickSettings.addView(android.widget.Switch(this).apply{
@@ -205,6 +205,11 @@ class OverlayService : Service() {
   val trace=SessionTrace(installedVersion)
   val logTitle=TextView(this).apply{text=trace.title()}
   val preview=TextView(this).apply{textSize=12f;setTextIsSelectable(true)}
+  var journalEnabled=prefs.getBoolean("journalEnabled",true)
+  logs.addView(Switch(this).apply{
+   text="Запись журнала";isChecked=journalEnabled
+   setOnCheckedChangeListener{_,enabled->journalEnabled=enabled;prefs.edit().putBoolean("journalEnabled",enabled).apply()}
+  })
   logs.addView(logTitle)
   fun copyReport(label:String,value:String){
    val copied=runCatching{
@@ -343,7 +348,7 @@ class OverlayService : Service() {
     trace.begin(now,mode())
     logTitle.text=trace.title()
    }
-   if(completed<state.completed)trace.record(now,"Подтверждена отправка №"+state.completed)
+   if(journalEnabled && completed<state.completed)trace.record(now,"Подтверждена отправка №"+state.completed)
    if(!running && state.running){events.clear();decisions.text="Решений пока нет"}
    if(state.reason.startsWith("Антитупик") || state.reason.startsWith("Новый результат") || state.reason.startsWith("Автоподтверждение") || state.reason=="Нужен ответ пользователя"){
     val event="№${state.completed} · ${state.reason}"
@@ -353,7 +358,7 @@ class OverlayService : Service() {
      decisions.text=events.asReversed().joinToString("\n")
     }
    }
-   trace.record(now,state.reason)
+   if(journalEnabled)trace.record(now,state.reason)
    val latest=trace.report().lines().takeLast(3).joinToString("\n")
    if(preview.text.toString()!=latest)preview.text=latest
    val changed=running!=state.running
@@ -606,8 +611,8 @@ class OverlayService : Service() {
    }
    scroll.scrollTo(0,0)
   }
-  listOf("Управление","ИИ","Вид").forEachIndexed{i,title->
-   tabs.addView(Button(this).apply{text=title;textSize=12f;setOnClickListener{if(!editing || save())tab(i)}},LinearLayout.LayoutParams(0,dp(38),if(i==0)2f else 1f).apply{setMargins(dp(2),dp(3),dp(2),dp(3))})
+  listOf("Управление","ИИ","Вид","Диагностика").forEachIndexed{i,title->
+   tabs.addView(Button(this).apply{text=title;textSize=12f;setOnClickListener{if(!editing || save())tab(i)}},LinearLayout.LayoutParams(0,dp(38),if(i==0 || i==3)1.8f else 0.8f).apply{setMargins(dp(2),dp(3),dp(2),dp(3))})
   }
   expand.setOnClickListener {
    val opening=scroll.visibility!=View.VISIBLE
