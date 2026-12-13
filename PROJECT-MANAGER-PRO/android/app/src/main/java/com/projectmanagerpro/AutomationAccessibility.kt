@@ -102,6 +102,7 @@ class AutomationAccessibility : AccessibilityService() {
   if(tree.isEmpty())return ChatState(false,"Дерево окна неполное или слишком большое",transientFocus=true)
   var editors=0
   var knownComposer=false
+  var editorStructure=""
   var sends=0
   var busy=false
   var field:Composer?=null
@@ -113,6 +114,7 @@ class AutomationAccessibility : AccessibilityService() {
     if(node.editor()){
      editors++;knownComposer=node.composerHint()
      field=node.snapshot()
+     editorStructure="класс=${node.className} · фокус=${node.isFocused} · редактируемый=${node.isEditable} · известный редактор=$knownComposer"
     }
     if(node.sendControl()){sends++;disabled=!node.isEnabled}
    }
@@ -131,7 +133,10 @@ class AutomationAccessibility : AccessibilityService() {
    staged!=null->ChatState(false,"После ввода текст изменился · "+field?.diagnostic())
    field?.canPrepare(sends,disabled,knownComposer)==true->ChatState(true,
     (if(sends==0)"Поле готово · ждём кнопку после ввода" else "Поле готово")+" · "+field.diagnostic(),inputClear=true)
-   field?.empty(sends==1 && disabled)!=true->ChatState(false,"Возможный черновик · ${field?.diagnostic()} · отправка: $sends, отключена: $disabled")
+   field?.empty(sends==1 && disabled)!=true->{
+    recordReplySnapshot("Редактор: $editorStructure · ${field?.diagnostic()} · отправка=$sends · отключена=$disabled")
+    ChatState(false,"Возможный черновик · ${field?.diagnostic()} · отправка: $sends, отключена: $disabled")
+   }
    else->ChatState(false,"Поле чата не подтверждено")
   }
  }
