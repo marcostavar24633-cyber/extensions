@@ -123,4 +123,15 @@ class ChromePromptRegressionTest {
   assertNull(webReply(listOf(user,WebPart(command),control,timing.copy(actionable=true))+end,command))
   assertNull(webReply(listOf(user,WebPart(command),control,timing.copy(heading=true))+end,command))
  }
+ @Test fun realmeGenericCopyBoundary(){
+  val command="Что уже опубликовано"
+  val prefix=listOf(WebPart("Вы сказали",true),WebPart(command))
+  val timing=WebPart("Обработка заняла 7s")
+  val end=listOf(WebPart("ChatGPT сказал",true),WebPart("Готово"),WebPart("Хороший ответ",button=true))
+  for(label in listOf("Копировать","Скопировать","Copy")){
+   assertEquals("Готово",webReply(prefix+WebPart(label,button=true)+timing+end,command))
+   assertNull(webReply(prefix+WebPart(label)+timing+end,command))
+  }
+  assertNull(webReply(prefix+WebPart("Поделиться",button=true)+timing+end,command))
+ }
 }
