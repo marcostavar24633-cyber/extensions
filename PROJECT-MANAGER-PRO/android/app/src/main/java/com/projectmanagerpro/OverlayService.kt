@@ -85,7 +85,7 @@ class OverlayService : Service() {
   val quickBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;visibility=if(shortcuts.visible)View.VISIBLE else View.GONE}
   val quickButtons=QuickCommands.presets.indices.map{index->
    Button(this).apply{
-    text=shortcuts.read(index).label;isAllCaps=false;textSize=10f;minWidth=0;minimumWidth=0;minHeight=dp(32)
+    text=shortcuts.read(index).label;isAllCaps=false;textSize=10f;maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;stateListAnimator=null;minWidth=0;minimumWidth=0;minHeight=dp(32)
     setPadding(dp(3),0,dp(3),0);setTextColor(-1);background=buttonSurface(0xff334155.toInt(),8)
     setOnClickListener{
      val service=AutomationAccessibility.instance
@@ -323,8 +323,12 @@ class OverlayService : Service() {
    }
    if(!running)runCatching{AutomationAccessibility.instance?.clearSession()}.onFailure{trace.record(now,"Ошибка очистки сессии: "+it.javaClass.simpleName)}
    val mainActive=engine?.mainRunning()==true
-   status.text=if(mainActive) "СТОП" else if(running) "ОЧЕРЕДЬ" else "ПУСК"
-   status.background=buttonSurface(if(mainActive) 0xff15803d.toInt() else 0xffb91c1c.toInt(),14)
+   val nextStatus=if(mainActive) "СТОП" else if(running) "ОЧЕРЕДЬ" else "ПУСК"
+   // Keep the drawable alive between polls so an active ripple is not interrupted.
+   if(status.text.toString()!=nextStatus){
+    status.text=nextStatus
+    status.background=buttonSurface(if(mainActive) 0xff15803d.toInt() else 0xffb91c1c.toInt(),10)
+   }
    summary.text=mode()+" · Подтверждено: "+state.completed+" "+state.reason+if(state.remainingSeconds>0) " · "+state.remainingSeconds+" с" else ""
    if(running)diagnostic.text="Окно · "+(service?.bound ?: "—")
    if(!running && root.isAttachedToWindow)diagnostic.text=runCatching{service?.report()}.getOrNull() ?: "Служба отключена"
