@@ -41,3 +41,9 @@ internal fun resolveUpdate(api:()->Updates.Release?,web:()->Updates.Release?):Up
   web()
  }
 }
+
+internal fun downloadStatus(received:Long,size:Long):String {
+ if(size<=0)return "Загружено ${received/1024} КБ"
+ require(received<=size){"APK больше заявленного размера"}
+ return "Загружено ${received*100/size}%"
+}

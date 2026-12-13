@@ -62,7 +62,7 @@ object Updates {
   }finally{conn.disconnect()}
   val assets=json.getJSONArray("assets")
   val asset=(0 until assets.length()).map{assets.getJSONObject(it)}
-   .singleOrNull{it.getString("name").matches(Regex("project-manager-pro-[0-9]+[.]apk"))} ?: return null
+   .singleOrNull{it.getString("name").matches(Regex("project-manager-pro-[0-9]+[.]apk"))} ?: error("APK выпуска отсутствует или неоднозначен")
   val code=asset.getString("name").substringAfterLast("-").substringBefore(".").toInt()
   if(code<=installed)return null
   val url=asset.getString("browser_download_url")
@@ -72,12 +72,15 @@ object Updates {
   return Release(code,url,hash.removePrefix("sha256:"))
  }
  @Synchronized @Suppress("DEPRECATION")
- fun download(context:Context,r:Release):File {
+ fun download(context:Context,r:Release,report:(String)->Unit={}):File {
   val file=File(File(context.cacheDir,"updates").apply{mkdirs()},"${r.digest}.apk")
   val md=MessageDigest.getInstance("SHA-256")
   val conn=open(r.url)
   try {
    if(conn.responseCode!=200)throw UpdateHttp(conn.responseCode)
+   val size=conn.contentLengthLong
+   require(size<=100_000_000){"Слишком большой APK"}
+   var nextReport=0L
    conn.inputStream.use{input->file.outputStream().use{out->
     val buf=ByteArray(65536)
     var total=0L
@@ -86,8 +89,14 @@ object Updates {
      if(n<0)break
      total+=n;require(total<=100_000_000){"Слишком большой APK"}
      md.update(buf,0,n);out.write(buf,0,n)
+     if(total>=nextReport || total==size){
+      report(downloadStatus(total,size))
+      nextReport=total+65536
+     }
     }
+    require(size<0 || total==size){"APK загружен не полностью"}
    }}
+   report("Проверяю SHA-256 и подпись")
    require(md.digest().joinToString(""){"%02x".format(it)}==r.digest){"SHA-256 не совпадает"}
    val pm=context.packageManager
    val old=pm.getPackageInfo(context.packageName,PackageManager.GET_SIGNATURES)
@@ -108,7 +117,11 @@ class UpdateActivity:Activity(){
   val title=TextView(this).apply{text="Обновление AutoClick Pro";textSize=23f;setTextColor(-1)}
   val version=TextView(this).apply{text="Установлено · $installed";textSize=15f;setTextColor(0xffcbd5e1.toInt())}
   val status=TextView(this).apply{textSize=18f;setTextColor(-1);setPadding(0,pad,0,pad)}
-  val action=Button(this).apply{isAllCaps=false}
+  val action=Button(this).apply{
+   isAllCaps=false
+   backgroundTintList=android.content.res.ColorStateList.valueOf(0xff136ca1.toInt())
+   setTextColor(-1)
+  }
   val releases=Button(this).apply{
    text="Открыть выпуски на GitHub";isAllCaps=false
    setOnClickListener{
@@ -128,11 +141,15 @@ class UpdateActivity:Activity(){
     try{
      val release=Updates.latest(this)
      if(release==null){
-      runOnUiThread{status.text="Новых версий нет";action.text="Проверить ещё раз";action.isEnabled=true}
+      runOnUiThread{status.text="Новых версий нет. Проверено в "+android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date());action.text="Проверить ещё раз";action.isEnabled=true}
       return@Thread
      }
-     runOnUiThread{status.text="Загрузка и проверка версии ${release.code}…"}
-     val file=Updates.download(this,release)
+     runOnUiThread{status.text="Загрузка версии ${release.code}…";action.text="Подождите…" }
+     val file=Updates.download(this,release){message->
+      runOnUiThread{
+       if(!isFinishing && !isDestroyed)status.text="Версия ${release.code} · $message"
+      }
+     }
      runOnUiThread{
       if(isFinishing || isDestroyed)return@runOnUiThread
       status.text="Версия ${release.code} готова. Подпись и SHA-256 проверены."

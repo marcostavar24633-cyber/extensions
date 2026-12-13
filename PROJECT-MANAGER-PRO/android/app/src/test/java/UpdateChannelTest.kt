@@ -31,4 +31,10 @@ class UpdateChannelTest {
   check("https" !in updateFailure(java.io.FileNotFoundException(latestPage)))
   check("403" in updateFailure(UpdateHttp(403)))
  }
+ @Test fun downloadProgress(){
+  check(downloadStatus(256,1024)=="Загружено 25%")
+  check(downloadStatus(1024,1024)=="Загружено 100%")
+  check(downloadStatus(2048,-1)=="Загружено 2 КБ")
+  check(runCatching{downloadStatus(1025,1024)}.isFailure)
+ }
 }
