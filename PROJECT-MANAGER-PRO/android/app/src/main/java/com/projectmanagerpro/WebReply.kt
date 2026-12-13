@@ -87,7 +87,7 @@ fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
  val timing=Regex("""Обработка заняла [0-9]+ ?(?:s|с|сек\.?|секунд[уы]?|мин\.?)(?: [0-9]+ (?:с|сек\.?))?""",RegexOption.IGNORE_CASE)
  val promptNodes=promptRegion.filterIndexed{i,part->
   !part.button && normalized(part.text).isNotBlank() &&
-   !(boundary>=0 && i>boundary && !part.heading && !part.actionable && timing.matches(normalized(part.text)))
+   !(boundary>=0 && i>boundary && !part.heading && !part.actionable && (timing.matches(normalized(part.text)) || normalized(part.text).equals("Обработка заняла несколько секунд",ignoreCase=true)))
  }
  val promptParts=promptNodes.map{normalized(it.text)}
  val expected=normalized(command)
