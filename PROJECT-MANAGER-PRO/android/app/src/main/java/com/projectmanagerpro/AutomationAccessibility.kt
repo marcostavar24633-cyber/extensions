@@ -461,7 +461,11 @@ class AutomationAccessibility : AccessibilityService() {
  private var replyStructure=""
  private val replyHistory=ArrayDeque<String>()
  private var lastReplySnapshot=""
- fun clearDiagnosticHistory(){replyHistory.clear();lastReplySnapshot="";replyStructure="";promptEvidence="";completionEvidence=""}
+ fun clearDiagnosticHistory(){
+  replyHistory.clear();lastReplySnapshot="";replyStructure="";promptEvidence="";completionEvidence=""
+  replyDiagnostic="Ответ ещё не проверен"
+  scrollDiagnostic="Прокрутка ещё не проверена"
+ }
  private fun recordReplySnapshot(value:String){
   if(value==lastReplySnapshot)return
   lastReplySnapshot=value

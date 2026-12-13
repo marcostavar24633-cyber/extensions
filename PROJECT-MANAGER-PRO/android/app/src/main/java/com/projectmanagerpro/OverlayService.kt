@@ -199,28 +199,31 @@ class OverlayService : Service() {
    }
   })
   permissions.addView(TextView(this).apply{text="Установленная версия: "+installedVersion})
-  permissions.addView(permission); permissions.addView(inspect); logs.addView(diagnostic)
-  val trace=SessionTrace()
+  permissions.addView(permission); permissions.addView(inspect)
+  val trace=SessionTrace(installedVersion)
+  val logTitle=TextView(this).apply{text=trace.title()}
+  val preview=TextView(this).apply{textSize=12f;setTextIsSelectable(true)}
+  logs.addView(logTitle)
+  fun copyReport(label:String,value:String){
+   val copied=runCatching{
+    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label,value))
+   }.isSuccess
+   val message=if(copied)"Скопировано" else "Не удалось скопировать"
+   logTitle.text=message+" · "+trace.title()
+   Toast.makeText(this,message+" · "+trace.title(),Toast.LENGTH_LONG).show()
+  }
   logs.addView(Button(this).apply{
    text="Скопировать журнал сессии"
-   setOnClickListener{
-    val report=trace.report()
-    if(report.isBlank())Toast.makeText(this@OverlayService,"Запусков пока нет",Toast.LENGTH_SHORT).show()
-    else {
-     getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AutoClick Pro",report))
-     Toast.makeText(this@OverlayService,"Скопированы этапы без текста чата",Toast.LENGTH_SHORT).show()
-    }
-   }
+   setOnClickListener{copyReport("AutoClick Pro",trace.export())}
   })
   logs.addView(Button(this).apply{
    text="Скопировать расширенную диагностику"
    setOnClickListener{
     val structure=runCatching{AutomationAccessibility.instance?.report()}.getOrNull().orEmpty()
-    val report=trace.report()+"\n\n"+structure
-    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AutoClick Pro diagnostics",report))
-    Toast.makeText(this@OverlayService,"Диагностика скопирована без текста переписки",Toast.LENGTH_SHORT).show()
+    copyReport("AutoClick Pro diagnostics",trace.export()+"\n\nОкно при копировании\n"+structure)
    }
   })
+  logs.addView(preview)
   logs.addView(Switch(this).apply{
    text="Записывать текст проблемных узлов (до выключения)"
    isChecked=AutomationAccessibility.instance?.capturePromptEvidence==true
@@ -241,10 +244,14 @@ class OverlayService : Service() {
    }
   })
   logs.addView(Button(this).apply{
-   text="Очистить расширенную диагностику"
+   text="Очистить журнал и диагностику"
    setOnClickListener{
+    trace.clear()
     AutomationAccessibility.instance?.clearDiagnosticHistory()
-    Toast.makeText(this@OverlayService,"Снимки и текст узлов очищены",Toast.LENGTH_SHORT).show()
+    diagnostic.text=""
+    preview.text=""
+    logTitle.text=trace.title()+" · очищено"
+    Toast.makeText(this@OverlayService,"Журнал и снимки очищены",Toast.LENGTH_SHORT).show()
    }
   })
   logs.addView(Button(this).apply{
@@ -253,12 +260,13 @@ class OverlayService : Service() {
     val report=org.json.JSONObject()
     report.put("schema",1)
     report.put("version",runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull().orEmpty())
-    report.put("session",trace.report())
+    report.put("session",trace.export())
     report.put("structure",runCatching{AutomationAccessibility.instance?.report()}.getOrNull().orEmpty())
     getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AutoClick Pro JSON",report.toString(2)))
     Toast.makeText(this@OverlayService,"JSON скопирован без текста узлов",Toast.LENGTH_SHORT).show()
    }
   })
+  logs.addView(diagnostic)
   var sessionLimit=prefs.getInt("maxIterations",100)
   val decisions=TextView(this).apply{text="Решений пока нет"}
   val events=mutableListOf<String>()
@@ -328,7 +336,11 @@ class OverlayService : Service() {
    }
   }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),sessionLimit,prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false),prefs.getString("first","").orEmpty(),prefs.getString("second","").orEmpty()) }, { state ->
    val now=android.os.SystemClock.elapsedRealtime()
-   if(!running && state.running)trace.begin(now,mode())
+   if(!running && state.running){
+    AutomationAccessibility.instance?.clearDiagnosticHistory()
+    trace.begin(now,mode())
+    logTitle.text=trace.title()
+   }
    if(completed<state.completed)trace.record(now,"Подтверждена отправка №"+state.completed)
    if(!running && state.running){events.clear();decisions.text="Решений пока нет"}
    if(state.reason.startsWith("Антитупик") || state.reason.startsWith("Новый результат") || state.reason.startsWith("Автоподтверждение") || state.reason=="Нужен ответ пользователя"){
@@ -340,6 +352,8 @@ class OverlayService : Service() {
     }
    }
    trace.record(now,state.reason)
+   val latest=trace.report().lines().takeLast(3).joinToString("\n")
+   if(preview.text.toString()!=latest)preview.text=latest
    val changed=running!=state.running
    running=state.running;completed=state.completed
    stallLine.text="Тупик ${state.stalls}/5"
