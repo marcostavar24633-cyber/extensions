@@ -22,7 +22,8 @@ internal object Recovery {
   private val attempts=ArrayDeque<Attempt>()
   fun recentAttempts():List<Attempt> = attempts.toList()
   fun recordOutcome(verified:Boolean){
-   val last=attempts.removeLastOrNull() ?: return
+   val last=attempts.lastOrNull()?.takeIf{it.outcome=="suggested"} ?: return
+   attempts.removeLast()
    attempts.addLast(last.copy(outcome=if(verified)"verified" else "unverified"))
   }
   private val capacity=(areas.size+extraAreas.size)*scopes.size*methods.size
