@@ -131,7 +131,7 @@ class QuickSessionTest {
   check(sent==listOf("Статус","Прогресс","Проверь"))
   check(intervalChecks==0 && state.completed==0 && !state.running && tasks.isEmpty())
  }
- @Test fun fastPendingSendKeepsReplyCadenceAndStopsOnUncertainty(){
+ @Test fun pendingSendKeepsReplyCadenceAndStopsOnUncertainty(){
   val tasks=java.util.ArrayDeque<Pair<Runnable,Long>>()
   var state=SessionEngine.State()
   var attempts=0
@@ -146,7 +146,7 @@ class QuickSessionTest {
    override fun completedResponse():String?{replies++;return null}
   },{SessionEngine.Config("Продолжай",10,2,false)},{state=it},{now},{task,delay->tasks.add(task to delay)})
   fun tick(delay:Long){val task=tasks.remove();check(task.second==delay);now+=delay;task.first.run()}
-  engine.start();tick(0);tick(250);tick(250)
+  engine.start();tick(0);tick(1000);tick(1000)
   check(attempts==3 && state.completed==1)
   tick(1000);tick(1000)
   check(replies==2 && attempts==3)
