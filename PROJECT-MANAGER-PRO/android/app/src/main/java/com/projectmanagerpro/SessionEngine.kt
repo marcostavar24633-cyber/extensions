@@ -27,6 +27,14 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   return true
  }
  private val antiStuck=AntiStuckEngine()
+ private var ciObservedAt:Long?=null
+ private var ciActive=false
+ internal fun observeGitHub(snapshot:VerifiedProgress.Snapshot?){
+  if(!state.running)return
+  ciObservedAt=if(snapshot==null)null else clock()
+  ciActive=snapshot?.status in setOf("queued","in_progress","waiting","pending")
+ }
+ private fun activeCi(now:Long)=ciActive && ciObservedAt?.let{now-it in 0L..90000L}==true
  private var intervalNote="Интервал"
  private var correctionStep=0
  private var responseDue=false
@@ -52,6 +60,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   begin(false)
  }
  private fun begin(standalone:Boolean){
+  ciObservedAt=null;ciActive=false
   quickOnly=standalone
   inFlight=null;quickFlight=false;quickResponse=false;quickPausedAt=null;quickSavedAnchor=null
   lostSince=null;intervalLostSince=null;rolloverSince=null;handoffCommand=null
@@ -120,7 +129,8 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    quickOnly=true
   }
   val now=clock()
-  val remaining=lastConfirmed?.let{(it+c.intervalSeconds.coerceIn(1,3600)*1000L-now).coerceAtLeast(0L)} ?: 0L
+  val interval=if(activeCi(now))maxOf(60,c.intervalSeconds.coerceIn(1,3600)) else c.intervalSeconds.coerceIn(1,3600)
+  val remaining=lastConfirmed?.let{(it+interval*1000L-now).coerceAtLeast(0L)} ?: 0L
   if(!responseDue && inFlight==null && lastConfirmed!=null){
    val issue=adapter.intervalProblem()
    if(issue!=null){
@@ -139,7 +149,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
     later(0L);return
    }
   }
-  if(!responseDue && inFlight==null && remaining>0 && !(quick.size>0 && handoffCommand==null && (nextCommand==null || correctionStep>0))){publish(state.copy(remainingSeconds=((remaining+999)/1000).toInt(),reason=intervalNote));later(minOf(1000L,remaining));return}
+  if(!responseDue && inFlight==null && remaining>0 && !(quick.size>0 && handoffCommand==null && (nextCommand==null || correctionStep>0))){publish(state.copy(remainingSeconds=((remaining+999)/1000).toInt(),reason=if(activeCi(now))"GitHub CI · ожидание · "+intervalNote else intervalNote));later(minOf(1000L,remaining));return}
   if(state.remainingSeconds!=0)publish(state.copy(remainingSeconds=0,reason=""))
   if(responseDue){
    val response=adapter.completedResponse()
