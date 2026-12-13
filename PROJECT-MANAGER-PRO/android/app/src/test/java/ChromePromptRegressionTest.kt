@@ -53,4 +53,29 @@ class ChromePromptRegressionTest {
   assertTrue(ambiguous.reason.contains("41/20"))
   assertFalse(ambiguous.reason.contains("xxx"))
  }
+ @Test fun previousTurnRemainsEligibleForScrollingOnly(){
+  val gate=ResponseGate()
+  gate.begin("Готово",4)
+  assertFalse(gate.eligible("Готово",4))
+  assertFalse(gate.eligible("Перерисованный текст",4))
+  assertFalse(gate.eligible("Готово",null))
+  assertTrue(gate.eligible("Готово",5))
+  assertNull(gate.observe("Готово",false,1000,false,5))
+  assertEquals("Готово",gate.observe("Готово",false,3000,false,5))
+ }
+ @Test fun extraTurnBreaksStabilityEvenIfTextMatches(){
+  val gate=ResponseGate()
+  gate.begin(null,0)
+  assertNull(gate.observe("Ready",false,0,false,1))
+  assertNull(gate.observe("Ready",false,2100,false,2))
+  assertNull(gate.observe("Ready",false,2200,false,1))
+  assertEquals("Ready",gate.observe("Ready",false,4200,false,1))
+ }
+ @Test fun unknownBaselineNeedsConsistentSamples(){
+  val gate=ResponseGate()
+  gate.begin(null)
+  assertNull(gate.observe("Ready",false,0,true,8))
+  assertNull(gate.observe("Ready",false,5000,true,9))
+  assertEquals("Ready",gate.observe("Ready",false,10000,true,9))
+ }
 }

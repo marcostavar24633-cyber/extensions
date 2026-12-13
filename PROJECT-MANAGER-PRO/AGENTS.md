@@ -12,6 +12,7 @@ Android anti-stuck rules
 Realme P3 Ultra / Android 15
 - Compare complete prompt copies after Unicode normalization. Never accept a substring, an unrelated suffix or an isolated Copy button as delivery evidence.
 - For identical successive Chrome replies require a new user turn and stable completion. Never infer a successful send from a scroll action.
+- Keep scrolling semantic. Test a fixed arrow with and without a scroll area. Reject ambiguous arrows and keep following when only a previous turn is visible. Do not request screenshots or use coordinate taps for scrolling.
 - Test queued commands with a pending main reply, a user question, duplicate requests and a partially elapsed timer. Snapshot labels and payloads at enqueue time. Keep both out of diagnostics.
 - Test the full 3600-second interval separately from send preparation. Pause the countdown during transient focus loss or unavailable replies, and require fresh stable samples after a focus gap.
 - The emulator checks local WebView and settings fixtures. Report physical PWA behavior separately.

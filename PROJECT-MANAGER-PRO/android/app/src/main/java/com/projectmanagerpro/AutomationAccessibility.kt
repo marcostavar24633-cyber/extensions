@@ -127,14 +127,15 @@ class AutomationAccessibility : AccessibilityService() {
  private var webTurns:Int?=null
  fun clearSession(){
   resetPending()
-  sentCommand=null;acceptedAnswer=null;gate.begin(null);fastReply.begin(null)
+  sentCommand=null;acceptedAnswer=null;acceptedTurns=null;gate.begin(null);fastReply.begin(null)
  }
  private var sentCommand:String?=null
  private var acceptedAnswer:String?=null
+ private var acceptedTurns:Int?=null
  fun intervalProblem():String? {
   val accepted=acceptedAnswer ?: return "Нет подтверждённого ответа"
   val current=answer()
-  return when { current==null -> "Ответ временно недоступен"; current==accepted -> null; else -> "Последний ответ изменился. Проверьте чат" }
+  return when { current==null -> "Ответ временно недоступен"; webTurns!=acceptedTurns -> "Изменилось число сообщений. Проверьте чат"; current==accepted -> null; else -> "Последний ответ изменился. Проверьте чат" }
  }
  private var lastFollowScroll=-3000L
  private var scrollDiagnostic="Прокрутка ещё не проверена"
@@ -203,14 +204,16 @@ class AutomationAccessibility : AccessibilityService() {
  fun completedResponse(strict:Boolean):String? {
   val state=inspectChat()
   val candidate=if(state.ready)answer() else null
-  val following=candidate==null && (state.ready || state.generating) && followResponse()
+  val eligible=gate.eligible(candidate,webTurns)
+  val following=!eligible && (state.ready || state.generating) && followResponse()
   progress=when {
    following->"Прокручиваем к последнему ответу"
    state.generating->"Ответ генерируется"
    candidate==null->"Ожидаем конец ответа · "+replyDiagnostic+" · "+scrollDiagnostic
+   !eligible->"Ждём новый ответ · сообщений: "+(webTurns ?: "—")+" · "+scrollDiagnostic
    else->"Проверяем стабильность ответа"
   }
-  return gate.observe(candidate,!state.ready,android.os.SystemClock.elapsedRealtime(),strict,webTurns)?.also{acceptedAnswer=it}
+  return gate.observe(candidate,!state.ready,android.os.SystemClock.elapsedRealtime(),strict,webTurns)?.also{acceptedAnswer=it;acceptedTurns=webTurns}
  }
  val preparingSend get()=staged!=null
  val awaitingDelivery get()=pendingWindow!=null
@@ -253,7 +256,7 @@ class AutomationAccessibility : AccessibilityService() {
     val empty=snapshot.inputClear
     val candidate=if(empty)answer() else null
     if(fastReply.observe(webTurns,candidate,empty)){
-     gate.begin(null)
+     // Keep the original turn baseline through the stability check.
      resetPending()
      return SessionEngine.Result.CONFIRMED
     }
@@ -286,7 +289,7 @@ class AutomationAccessibility : AccessibilityService() {
   }
   val expected=staged
   if(expected==null){
-   sentCommand=command;acceptedAnswer=null
+   sentCommand=command;acceptedAnswer=null;acceptedTurns=null
    gate.begin(answer(),webTurns)
    fastReply.begin(webTurns)
    val controls=current.filter{it.sendControl()}

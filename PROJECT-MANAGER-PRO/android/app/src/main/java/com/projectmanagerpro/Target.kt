@@ -13,14 +13,21 @@ fun chatOrigin(raw:String):Boolean = runCatching {
 class ResponseGate {
  private var before:String?=null
  private var sample:String?=null
+ private var sampleTurns:Int?=null
  private var since=0L
  private var baseline:Int?=null
  fun interruptObservation(){sample=null}
  fun begin(previous:String?,turns:Int?=null){before=previous;baseline=turns;sample=null}
+ fun eligible(answer:String?,turns:Int?):Boolean {
+  if(answer.isNullOrBlank())return false
+  // A known Chrome baseline must advance exactly one turn. Native replies
+  // without a turn counter still need distinct text.
+  val previous=baseline ?: return answer!=before
+  return turns==previous+1
+ }
  fun observe(answer:String?,busy:Boolean,now:Long,strict:Boolean,turns:Int?=null):String? {
-  val newTurn=baseline?.let{turns==it+1} ?: false
-  if(busy || answer.isNullOrBlank() || (answer==before && !newTurn)){sample=null;return null}
-  if(sample!=answer){sample=answer;since=now;return null}
+  if(busy || !eligible(answer,turns)){sample=null;return null}
+  if(sample!=answer || sampleTurns!=turns){sample=answer;sampleTurns=turns;since=now;return null}
   return answer.takeIf{now-since >= if(strict)5000L else 2000L}
  }
 }
