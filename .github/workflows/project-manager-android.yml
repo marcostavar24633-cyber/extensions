@@ -122,7 +122,7 @@ jobs:
             adb shell pm path com.projectmanagerpro.compat
             adb install -t PROJECT-MANAGER-PRO/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w com.projectmanagerpro.compat.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/browser-test.log"
-            grep -F "OK (9 tests)" "$RUNNER_TEMP/browser-test.log"
+            grep -F "OK (10 tests)" "$RUNNER_TEMP/browser-test.log"
             adb uninstall com.projectmanagerpro.compat.test
             adb uninstall com.projectmanagerpro.compat
             if [ -f "$RUNNER_TEMP/upgrade-source.apk" ]; then adb install "$RUNNER_TEMP/upgrade-source.apk"; else adb install "$RUNNER_TEMP/previous-release.apk"; fi

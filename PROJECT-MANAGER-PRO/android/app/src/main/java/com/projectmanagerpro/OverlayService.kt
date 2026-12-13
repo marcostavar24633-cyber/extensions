@@ -64,8 +64,7 @@ class OverlayService : Service() {
   handle.contentDescription="Переместить плашку"; handle.visibility=View.VISIBLE; bar.gravity=Gravity.CENTER_VERTICAL
   bar.addView(handle,dp(36),dp(36))
   bar.addView(status,LinearLayout.LayoutParams(-2,-2).apply{setMargins(dp(5),0,dp(5),0)})
-  bar.addView(expand)
-  root.addView(bar)
+  root.addView(bar,LinearLayout.LayoutParams(-1,-2))
   val installedVersion=runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull()?.takeIf{it.isNotBlank()} ?: "неизвестна"
   bar.addView(TextView(this).apply{
    text="v"+installedVersion
@@ -74,7 +73,8 @@ class OverlayService : Service() {
    gravity=Gravity.END
    setTextColor(ProTheme.muted)
    setPadding(dp(4),0,dp(4),dp(2))
-  },LinearLayout.LayoutParams(-2,-2))
+  },LinearLayout.LayoutParams(-2,-2,1f).apply{marginEnd=dp(6)})
+  bar.addView(expand)
   val stallLine=TextView(this).apply{
    visibility=View.GONE;textSize=14f;setTextColor(ProTheme.amber)
   }
@@ -126,22 +126,41 @@ class OverlayService : Service() {
   val details = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; visibility=View.GONE }
   val scroll=ScrollView(this).apply{isFillViewport=false;visibility=View.GONE;addView(details)}
   details.visibility=View.VISIBLE
-  val tabs=LinearLayout(this)
-  details.addView(tabs)
+  val tabs=LinearLayout(this).apply{visibility=View.GONE}
+  root.addView(tabs,LinearLayout.LayoutParams(dp(280),-2))
+  fun column()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
+  val pages=List(3){column().also{details.addView(it)}}
+  val headers=mutableSetOf<Button>()
+  var beforeFold:()->Boolean={true}
+  fun section(page:Int,title:String,opened:Boolean=false):LinearLayout {
+   val section=PanelSection(pages[page],title,opened){beforeFold()}
+   headers.add(section.header)
+   return section.body
+  }
   val summary=TextView(this)
-  details.addView(summary)
-  details.addView(android.widget.Switch(this).apply{
+  pages[0].addView(summary)
+  val session=section(0,"Сессия",true)
+  val favorites=section(0,"Избранное")
+  val quickSettings=section(0,"Быстрые команды")
+  val permissions=section(0,"Окно и разрешения")
+  val logs=section(0,"Диагностика")
+  val rules=section(1,"Ожидание и антитупик",true)
+  val corrections=section(1,"Корректировка команд")
+  val history=section(1,"Решения сессии")
+  val appearance=section(2,"Размер и прозрачность",true)
+  val behavior=section(2,"Поведение панели",true)
+  quickSettings.addView(android.widget.Switch(this).apply{
    text="Быстрые команды на плашке";setTextColor(-1);isChecked=shortcuts.visible
    setOnCheckedChangeListener{_,checked->shortcuts.visible=checked;quickBar.visibility=if(checked)View.VISIBLE else View.GONE}
   })
   val quickResetFields=mutableListOf<Pair<EditText,EditText>>()
-  details.addView(Button(this).apply{
+  val resetQuick=Button(this).apply{
    text="Сбросить быстрые команды"
    setOnClickListener{
     shortcuts.restore()
     QuickCommands.presets.forEachIndexed{index,label->quickButtons[index].text=label;quickResetFields.getOrNull(index)?.let{(name,payload)->name.setText(label);payload.setText(label)}}
    }
-  })
+  }
   val command=EditText(this).apply { setText(prefs.getString("command","Продолжай разработку")); hint="Команда" }
   val interval=EditText(this).apply { inputType=2; setText(prefs.getInt("interval",10).toString()); hint="Интервал, сек." }
   fun darkAdapter(items:List<String>)=object:ArrayAdapter<String>(this,android.R.layout.simple_spinner_dropdown_item,items){
@@ -153,7 +172,11 @@ class OverlayService : Service() {
   fun refreshTarget(){
    val service=AutomationAccessibility.instance
    candidate=service?.discover()
-   target.text=candidate?.let{"Привязать $it"} ?: "Повторить поиск окна"
+   target.text=when{
+    candidate==null->"Повторить поиск окна"
+    candidate==service?.bound->"Привязано · "+candidate
+    else->"Привязать · "+candidate
+   }
    diagnostic.text=service?.report() ?: "Служба не подключена"
   }
   target.setOnClickListener {
@@ -163,10 +186,10 @@ class OverlayService : Service() {
    refreshTarget()
   }
   inspect.setOnClickListener{refreshTarget()}
-  details.addView(TextView(this).apply{text="Последнее приложение: "+prefs.getString("lastPackage","—")})
-  details.addView(target)
+  permissions.addView(TextView(this).apply{text="Последнее приложение: "+prefs.getString("lastPackage","—")})
+  session.addView(target)
   refreshTarget()
-  details.addView(Button(this).apply{
+  permissions.addView(Button(this).apply{
    text="Открыть ChatGPT в Chrome"
    setOnClickListener{
     if(!running){
@@ -175,10 +198,10 @@ class OverlayService : Service() {
     }
    }
   })
-  details.addView(TextView(this).apply{text="Установленная версия: "+installedVersion})
-  details.addView(permission); details.addView(inspect); details.addView(diagnostic)
+  permissions.addView(TextView(this).apply{text="Установленная версия: "+installedVersion})
+  permissions.addView(permission); permissions.addView(inspect); logs.addView(diagnostic)
   val trace=SessionTrace()
-  details.addView(Button(this).apply{
+  logs.addView(Button(this).apply{
    text="Скопировать журнал сессии"
    setOnClickListener{
     val report=trace.report()
@@ -189,7 +212,7 @@ class OverlayService : Service() {
     }
    }
   })
-  details.addView(Button(this).apply{
+  logs.addView(Button(this).apply{
    text="Скопировать расширенную диагностику"
    setOnClickListener{
     val structure=runCatching{AutomationAccessibility.instance?.report()}.getOrNull().orEmpty()
@@ -198,7 +221,7 @@ class OverlayService : Service() {
     Toast.makeText(this@OverlayService,"Диагностика скопирована без текста переписки",Toast.LENGTH_SHORT).show()
    }
   })
-  details.addView(Switch(this).apply{
+  logs.addView(Switch(this).apply{
    text="Записывать текст проблемных узлов (до выключения)"
    isChecked=AutomationAccessibility.instance?.capturePromptEvidence==true
    setOnCheckedChangeListener{_,enabled->
@@ -206,7 +229,7 @@ class OverlayService : Service() {
     if(enabled)Toast.makeText(this@OverlayService,"Текст хранится в памяти. Проверьте его перед передачей.",Toast.LENGTH_LONG).show()
    }
   })
-  details.addView(Button(this).apply{
+  logs.addView(Button(this).apply{
    text="Скопировать текст проблемных узлов"
    setOnClickListener{
     val evidence=AutomationAccessibility.instance?.diagnosticEvidence().orEmpty()
@@ -217,14 +240,14 @@ class OverlayService : Service() {
     }
    }
   })
-  details.addView(Button(this).apply{
+  logs.addView(Button(this).apply{
    text="Очистить расширенную диагностику"
    setOnClickListener{
     AutomationAccessibility.instance?.clearDiagnosticHistory()
     Toast.makeText(this@OverlayService,"Снимки и текст узлов очищены",Toast.LENGTH_SHORT).show()
    }
   })
-  details.addView(Button(this).apply{
+  logs.addView(Button(this).apply{
    text="Скопировать диагностику JSON"
    setOnClickListener{
     val report=org.json.JSONObject()
@@ -264,7 +287,7 @@ class OverlayService : Service() {
     summary.text="Отправка · "+mode()
    }
   }
-  details.addView(modes,1)
+  session.addView(modes)
   summary.text="Отправка · "+mode()
   engine=SessionEngine(object:SessionEngine.Adapter {
    override fun editing()=editing
@@ -352,9 +375,9 @@ class OverlayService : Service() {
    if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(AutomationAccessibility.instance?.bound==null)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { Toast.makeText(this,"Отправка · "+mode(),Toast.LENGTH_SHORT).show();sessionLimit=prefs.getInt("maxIterations",100); if(prefs.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
   }
   tileToggle={status.performClick()}
-  details.addView(command)
-  details.addView(TextView(this).apply{text="Интервал после ответа · 1–3600 с"})
-  details.addView(interval)
+  session.addView(command)
+  command.maxLines=3
+  command.contentDescription="Основная команда"
   val presets=Spinner(this)
   fun loadPresets():List<String>{
    val raw=prefs.getString("presets","[]") ?: "[]"
@@ -362,7 +385,7 @@ class OverlayService : Service() {
   }
   fun refreshPresets(){presets.adapter=darkAdapter(listOf("Выберите команду")+loadPresets());presets.setSelection(0)}
   refreshPresets()
-  details.addView(presets)
+  favorites.addView(presets)
   val presetBar=LinearLayout(this)
   presetBar.addView(Button(this).apply{text="Сохранить";setOnClickListener{
    val value=command.text.toString().trim()
@@ -379,12 +402,24 @@ class OverlayService : Service() {
    val items=loadPresets().filterIndexed{i,_->i!=index}
    prefs.edit().putString("presets",org.json.JSONArray(items).toString()).apply();refreshPresets()
   }})
-  details.addView(presetBar)
+  for(i in 0 until presetBar.childCount){
+   presetBar.getChildAt(i).layoutParams=LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(2),0,dp(2),0)}
+  }
+  favorites.addView(presetBar)
   val limit=EditText(this).apply { inputType=2; setText(prefs.getInt("maxIterations",100).toString()); hint="Максимум итераций" }
-  details.addView(TextView(this).apply{text="Задать ещё итераций · 1–1000"})
-  details.addView(limit)
+  val numbers=LinearLayout(this)
+  fun numericField(title:String,field:EditText){
+   val group=column()
+   group.addView(TextView(this).apply{text=title;textSize=12f})
+   field.contentDescription=title
+   group.addView(field)
+   numbers.addView(group,LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(2),0,dp(2),0)})
+  }
+  numericField("Интервал, с · 1–3600",interval)
+  numericField("Ещё итераций · 1–1000",limit)
+  session.addView(numbers)
   val apply=Button(this).apply{text="Применить изменения"}
-  details.addView(apply)
+  session.addView(apply)
   fun focusPanel(on:Boolean){
    editing=on
    if(!on){
@@ -398,8 +433,8 @@ class OverlayService : Service() {
   }
   var editorOpen=false
   val quickEditor=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE}
-  details.addView(Button(this).apply{text="Редактировать быстрые команды";setOnClickListener{editorOpen=!editorOpen;quickEditor.visibility=if(editorOpen)View.VISIBLE else View.GONE;if(!editorOpen)focusPanel(false)}})
-  details.addView(quickEditor)
+  quickSettings.addView(Button(this).apply{text="Редактировать быстрые команды";setOnClickListener{editorOpen=!editorOpen;quickEditor.visibility=if(editorOpen)View.VISIBLE else View.GONE;if(!editorOpen)focusPanel(false)}})
+  quickSettings.addView(quickEditor)
   QuickCommands.presets.forEachIndexed{index,label->
    val name=EditText(this).apply{hint="Название кнопки";setText(shortcuts.read(index).label);isSingleLine=true}
    val payload=EditText(this).apply{hint="Отправляемая команда";setText(shortcuts.read(index).payload)}
@@ -420,6 +455,7 @@ class OverlayService : Service() {
     }
    })
   }
+  quickEditor.addView(resetQuick)
   val first=EditText(this).apply{hint="Тупик 2/5 · дополнение к диагностике";setText(prefs.getString("first",""))}
   val second=EditText(this).apply{hint="Тупик 3/5 · независимая задача";setText(prefs.getString("second",""))}
   var limitEdited=false
@@ -442,6 +478,7 @@ class OverlayService : Service() {
    focusPanel(false)
    return true
   }
+  beforeFold={ !editing || save() }
   apply.setOnClickListener{save()}
   root.viewTreeObserver.addOnWindowFocusChangeListener{hasFocus->
    if(!hasFocus && editing){root.post{if(editing && !root.hasWindowFocus() && root.isAttachedToWindow)save()}}
@@ -452,7 +489,7 @@ class OverlayService : Service() {
   var updateRequested=false
   var installReady=false
   val update=Button(this).apply{text="Обновить приложение"}
-  details.addView(update,details.indexOfChild(tabs)+1)
+  pages[0].addView(update,0)
   fun openInstaller(){
    if(running)engine?.stop("Проверка обновления")
    try{
@@ -503,7 +540,6 @@ class OverlayService : Service() {
     update.post{if(!updateRequested)update.text="Обновить приложение · "+release.code}
    }
   }.start()
-  val viewStart=details.childCount
   val size=SeekBar(this).apply {max=60;progress=prefs.getInt("size",100).coerceIn(70,130)-70}
   fun applySize(percent:Int){
    status.textSize=14f*percent/100f
@@ -511,7 +547,7 @@ class OverlayService : Service() {
    handle.textSize=13f*percent/100f
   }
   applySize(size.progress+70)
-  details.addView(TextView(this).apply{text="Размер элементов"});details.addView(size)
+  appearance.addView(TextView(this).apply{text="Размер элементов"});appearance.addView(size)
   size.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
    override fun onProgressChanged(s:SeekBar?,p:Int,u:Boolean){applySize(p+70);prefs.edit().putInt("size",p+70).apply()}
    override fun onStartTrackingTouch(s:SeekBar?){}
@@ -519,42 +555,33 @@ class OverlayService : Service() {
   })
   val opacity=SeekBar(this).apply { max=80; progress=prefs.getInt("opacity",100)-20 }
   root.alpha=(opacity.progress+20)/100f
-  details.addView(TextView(this).apply { text="Прозрачность" }); details.addView(opacity)
+  appearance.addView(TextView(this).apply { text="Прозрачность" }); appearance.addView(opacity)
   opacity.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
    override fun onProgressChanged(s:SeekBar?,p:Int,u:Boolean){ root.alpha=(p+20)/100f; prefs.edit().putInt("opacity",p+20).apply() }
    override fun onStartTrackingTouch(s:SeekBar?) {}
    override fun onStopTrackingTouch(s:SeekBar?) {}
   })
-  val aiStart=details.childCount
-  details.addView(Switch(this).apply{text="Ждать стабильный ответ 5 с вместо 2";isChecked=prefs.getBoolean("strict",false);setOnCheckedChangeListener{_,v->prefs.edit().putBoolean("strict",v).apply()}})
-  details.addView(Switch(this).apply{text="Антитупик";isChecked=prefs.getBoolean("antiStuck",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("antiStuck",checked).apply()}})
+  rules.addView(Switch(this).apply{text="Ждать стабильный ответ 5 с вместо 2";isChecked=prefs.getBoolean("strict",false);setOnCheckedChangeListener{_,v->prefs.edit().putBoolean("strict",v).apply()}})
+  rules.addView(Switch(this).apply{text="Антитупик";isChecked=prefs.getBoolean("antiStuck",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("antiStuck",checked).apply()}})
   val thresholdLabel=TextView(this).apply{text="Порог похожих ответов · "+prefs.getInt("repeatThreshold",3)}
-  details.addView(thresholdLabel)
-  details.addView(SeekBar(this).apply{max=3;progress=prefs.getInt("repeatThreshold",3).coerceIn(2,5)-2;setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+  rules.addView(thresholdLabel)
+  rules.addView(SeekBar(this).apply{max=3;progress=prefs.getInt("repeatThreshold",3).coerceIn(2,5)-2;setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
    override fun onProgressChanged(s:SeekBar?,p:Int,u:Boolean){thresholdLabel.text="Порог похожих ответов · "+(p+2);prefs.edit().putInt("repeatThreshold",p+2).apply()}
    override fun onStartTrackingTouch(s:SeekBar?){}
    override fun onStopTrackingTouch(s:SeekBar?){}
   })})
-  details.addView(Switch(this).apply{text="Автоподтверждение продолжения";isChecked=prefs.getBoolean("autoConfirm",false);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoConfirm",checked).apply()}})
-  root.addView(scroll,LinearLayout.LayoutParams(dp(280), (resources.displayMetrics.heightPixels*0.48f).toInt()))
-  details.addView(TextView(this).apply{text="Дополнение к основной команде. Оставьте пустым для автоматического выбора."})
-  details.addView(first)
-  details.addView(second)
-  details.addView(Button(this).apply{text="Применить";setOnClickListener{save()}})
-  details.addView(TextView(this).apply{text="Последние решения сессии"})
-  details.addView(decisions)
-  val aiEnd=details.childCount
+  rules.addView(Switch(this).apply{text="Автоподтверждение продолжения";isChecked=prefs.getBoolean("autoConfirm",false);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoConfirm",checked).apply()}})
+  root.addView(scroll,LinearLayout.LayoutParams(dp(280), (resources.displayMetrics.heightPixels*0.43f).toInt()))
+  corrections.addView(TextView(this).apply{text="Дополнение к основной команде. Оставьте пустым для автоматического выбора."})
+  corrections.addView(first)
+  corrections.addView(second)
+  corrections.addView(Button(this).apply{text="Применить";setOnClickListener{save()}})
+  history.addView(decisions)
   val autoCollapse=Switch(this).apply{text="Сворачивать при запуске";isChecked=prefs.getBoolean("autoCollapse",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoCollapse",checked).apply()}}
-  details.addView(autoCollapse)
-  details.addView(Switch(this).apply{text="Привязка к краю";isChecked=prefs.getBoolean("snapEdge",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("snapEdge",checked).apply()}})
+  behavior.addView(autoCollapse)
+  behavior.addView(Switch(this).apply{text="Привязка к краю";isChecked=prefs.getBoolean("snapEdge",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("snapEdge",checked).apply()}})
   fun tab(index:Int){
-   for(i in 1 until details.childCount){
-    val child=details.getChildAt(i)
-    if(child===modes || child===summary)continue
-    val group=when(i){in aiStart until aiEnd->1;in 1 until viewStart->0;else->2}
-    details.getChildAt(i).visibility=if(group==index)View.VISIBLE else View.GONE
-   }
-   quickEditor.visibility=if(index==0 && editorOpen)View.VISIBLE else View.GONE
+   pages.forEachIndexed{i,page->page.visibility=if(i==index)View.VISIBLE else View.GONE}
    for(i in 0 until tabs.childCount){
     val item=tabs.getChildAt(i) as Button
     item.isSelected=i==index
@@ -571,6 +598,8 @@ class OverlayService : Service() {
    if(opening){refreshTarget();scroll.scrollTo(0,0)}
    if(!opening && editing && !save())return@setOnClickListener
    scroll.visibility=if(opening) View.VISIBLE else View.GONE
+   tabs.visibility=scroll.visibility
+   expand.contentDescription=if(opening)"Свернуть панель" else "Раскрыть панель"
    expand.text=if(opening) "▲" else "▼"
    params.flags=WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
    wm.updateViewLayout(root,params)
@@ -612,12 +641,25 @@ class OverlayService : Service() {
      view.progressTintList=tint;view.thumbTintList=tint
     }
    }
-   if(view.parent===details && (view is Button || view is EditText)){
+   if(view.parent is LinearLayout && view.parent!==tabs && (view is Button || view is EditText)){
     (view.layoutParams as LinearLayout.LayoutParams).apply{topMargin=dp(2);bottomMargin=dp(2)}
    }
    if(view is ViewGroup)for(i in 0 until view.childCount)style(view.getChildAt(i))
   }
-  style(details);tab(0)
+  style(details);style(tabs)
+  for(header in headers){
+   header.gravity=Gravity.START or Gravity.CENTER_VERTICAL
+   header.setPadding(dp(10),0,dp(8),0)
+   header.textSize=14f;header.setTextColor(ProTheme.accent)
+   header.background=buttonSurface(ProTheme.panel,8)
+   header.minimumHeight=dp(40)
+  }
+  resetQuick.setTextColor(ProTheme.red)
+  apply.background=buttonSurface(ProTheme.accent)
+  apply.setTextColor(ProTheme.ink)
+  presetBar.getChildAt(2).let{(it as Button).setTextColor(ProTheme.red)}
+  expand.contentDescription="Раскрыть панель"
+  tab(0)
   expand.minWidth=dp(42);status.minWidth=dp(64)
   wm.addView(root,params);panel=root;panelAvailable=true;refreshTile()
  }
