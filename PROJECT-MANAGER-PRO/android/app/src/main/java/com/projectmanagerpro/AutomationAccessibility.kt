@@ -45,6 +45,13 @@ class AutomationAccessibility : AccessibilityService() {
   bound=target
   return true
  }
+ fun inspectReplyOnly():String {
+  if(preparingSend || awaitingDelivery)return "Проверка недоступна во время отправки"
+  val state=inspectChat()
+  if(!state.ready || state.generating)return "Проверка: "+state.reason
+  val found=answer(state.inputClear,baselineOnly=true)!=null
+  return "Проверка без отправки · завершённый ответ="+found+" · "+replyDiagnostic
+ }
  fun report():String {
   val current=foreground()
   val list=windows.take(8).joinToString{"#${it.id}/${it.type}"+(if(it.isActive)" A" else "")+(if(it.isFocused)" F" else "")}
