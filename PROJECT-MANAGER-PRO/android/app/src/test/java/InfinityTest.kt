@@ -186,4 +186,16 @@ class InfinityTest {
   assertTrue(next.contains("поиск №2001"))
   assertTrue(next.contains("Комбинация уже не дала подтверждённого результата"))
  }
+ @Test fun resolvedSearchOutcomeCannotBeOverwritten(){
+  val search=Recovery.Search()
+  search.recordOutcome(true)
+  assertTrue(search.recentAttempts().isEmpty())
+  for(verified in listOf(false,true)){
+   search.guidance(1)
+   search.recordOutcome(verified)
+   val before=search.recentAttempts()
+   search.recordOutcome(!verified)
+   assertEquals(before,search.recentAttempts())
+  }
+ }
 }
