@@ -87,11 +87,12 @@ class OverlayService : Service() {
    text="Быстрые команды на плашке";setTextColor(-1);isChecked=prefs.getBoolean("quickVisible",true)
    setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("quickVisible",checked).apply();quickBar.visibility=if(checked)View.VISIBLE else View.GONE}
   })
+  val quickResetFields=mutableListOf<Pair<EditText,EditText>>()
   details.addView(Button(this).apply{
    text="Сбросить быстрые команды"
    setOnClickListener{
     val edit=prefs.edit()
-    QuickCommands.presets.forEachIndexed{index,label->edit.remove("quickLabel$index").remove("quickCommand$index");quickButtons[index].text=label}
+    QuickCommands.presets.forEachIndexed{index,label->edit.remove("quickLabel$index").remove("quickCommand$index");quickButtons[index].text=label;quickResetFields.getOrNull(index)?.let{(name,payload)->name.setText(label);payload.setText(label)}}
     edit.apply()
    }
   })
@@ -298,6 +299,7 @@ class OverlayService : Service() {
   QuickCommands.presets.forEachIndexed{index,label->
    val name=EditText(this).apply{hint="Название кнопки";setText(prefs.getString("quickLabel$index",label));isSingleLine=true}
    val payload=EditText(this).apply{hint="Отправляемая команда";setText(prefs.getString("quickCommand$index",label))}
+   quickResetFields.add(name to payload)
    for(field in listOf(name,payload)){
     field.setOnTouchListener{_,event->
      if(event.actionMasked==MotionEvent.ACTION_DOWN){focusPanel(true);field.requestFocus();field.post{getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(field,0)}}
