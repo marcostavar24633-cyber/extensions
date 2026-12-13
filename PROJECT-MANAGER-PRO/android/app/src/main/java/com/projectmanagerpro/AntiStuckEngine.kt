@@ -13,6 +13,8 @@ class AntiStuckEngine {
  fun reset(){recentResults.clear();history.clear();stalls=0;lastTurn=0;confirmed=false}
 
  private val intervention=Regex("требуется (подтверждение пользователя|вмешательство пользователя|ваше подтверждение|доступ)|подтвердите|введите (код|пароль)|выберите вариант|предоставьте доступ|разрешите доступ|requires your confirmation|please confirm|permission required|enter (your |the )?(password|code)")
+ private val taskBlock=Regex("требуется (вмешательство пользователя|доступ)|нужно (ваше участие|участие пользователя)|без вашего участия|предоставьте доступ|requires user intervention")
+ private val protectedRequest=Regex("подтвердите|подтверждение|пароль|секрет|токен|введите код|разрешите|permission|password|confirm|secret|token")
  private val failure=Regex("""(?<![\p{L}\p{N}])(ошибка|failed|error)(?![\p{L}\p{N}])""")
  private fun sample(text:String):Sample {
   val kind=if(failure.containsMatchIn(text))"ошибка" else ""
@@ -40,6 +42,11 @@ class AntiStuckEngine {
   // Only ignore Kotlin safe calls and Elvis operators inside delimited code.
   val prose=Regex("`{3}[\\s\\S]*?`{3}|`[^`\\n]+`").replace(response){
    it.value.replace("?.",".").replace("?:",":")
+  }
+  if(enabled && taskBlock.containsMatchIn(text) && !protectedRequest.containsMatchIn(text) && '?' !in prose){
+   stalls=(stalls+1).coerceAtMost(5)
+   if(stalls>=5)return Decision(stop="Антитупик · 5/5 · независимые задачи не найдены")
+   return Decision(command="Зафиксируй блокировку исходной задачи. Не выполняй действие, требующее участия пользователя. Выбери независимое полезное улучшение в рамках согласованного проекта, реализуй его доступными инструментами и проверь тестами. Не обходи ограничения.",note="Антитупик · блокировка задачи · независимое улучшение",step=2)
   }
   if('?' in prose || intervention.containsMatchIn(text))return Decision(stop="Нужен ответ пользователя")
   confirmed=false
