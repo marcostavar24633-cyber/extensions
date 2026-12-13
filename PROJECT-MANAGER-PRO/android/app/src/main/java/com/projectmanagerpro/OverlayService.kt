@@ -371,17 +371,58 @@ class OverlayService : Service() {
   for(field in listOf(command,interval,limit,first,second))field.setOnEditorActionListener{_,action,event->
    if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){save();true}else false
   }
-  val update=Button(this).apply{
-   text="Обновить приложение"
-   setOnClickListener{
-    engine?.stop("Проверка обновления")
-    startActivity(Intent(this@OverlayService,UpdateActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-   }
-  }
+  var updateRequested=false
+  var installReady=false
+  val update=Button(this).apply{text="Обновить приложение"}
   details.addView(update,details.indexOfChild(tabs)+1)
+  fun openInstaller(){
+   if(running)engine?.stop("Проверка обновления")
+   try{
+    startActivity(Intent(this,UpdateActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+   }catch(_:Exception){Toast.makeText(this,"Откройте установщик повторно",Toast.LENGTH_LONG).show()}
+  }
+  update.setOnClickListener{
+   if(!update.isEnabled)return@setOnClickListener
+   updateRequested=true
+   if(running)engine?.stop("Проверка обновления")
+   if(installReady && Updates.ready()!=null){openInstaller();return@setOnClickListener}
+   installReady=false
+   update.isEnabled=false
+   update.text="Проверяю обновление…"
+   val app=applicationContext
+   Thread{
+    val result=runCatching{
+     val release=Updates.latest(app) ?: return@runCatching null
+     Updates.prepare(app,release){message->
+      update.post{if(root.isAttachedToWindow)update.text="Версия "+release.code+" · "+message}
+     }
+    }
+    update.post{
+     if(!root.isAttachedToWindow)return@post
+     update.isEnabled=true
+     val error=result.exceptionOrNull()
+     when{
+      error!=null->{
+       update.text="Повторить обновление"
+       Toast.makeText(this,updateFailure(error as? Exception ?: Exception()),Toast.LENGTH_LONG).show()
+      }
+      result.getOrNull()==null->{
+       update.text="Обновить приложение · актуально"
+       Toast.makeText(this,"Новых версий нет",Toast.LENGTH_SHORT).show()
+      }
+      else->{
+       installReady=true
+       update.text="Обновление готово · установить"
+       // Do not interrupt a new session or open UI over the lock screen.
+       if(!running && root.isShown && !getSystemService(KeyguardManager::class.java).isKeyguardLocked)openInstaller()
+      }
+     }
+    }
+   }.start()
+  }
   Thread{
    runCatching{Updates.latest(applicationContext)}.getOrNull()?.let{release->
-    update.post{update.text="Обновить приложение · ${release.code}"}
+    update.post{if(!updateRequested)update.text="Обновить приложение · "+release.code}
    }
   }.start()
   val viewStart=details.childCount

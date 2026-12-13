@@ -47,3 +47,22 @@ internal fun downloadStatus(received:Long,size:Long):String {
  require(received<=size){"APK больше заявленного размера"}
  return "Загружено ${received*100/size}%"
 }
+
+internal enum class InstallStep { MISSING, BUSY, PERMISSION, DENIED, INSTALL, DONE }
+internal class InstallFlow(pending:Boolean=false){
+ var permissionPending=pending
+  private set
+ private var done=false
+ fun retry(){done=false;permissionPending=false}
+ fun next(verified:Boolean,allowed:Boolean,busy:Boolean):InstallStep {
+  if(done)return InstallStep.DONE
+  done=true
+  if(!verified)return InstallStep.MISSING
+  if(busy)return InstallStep.BUSY
+  if(allowed)return InstallStep.INSTALL
+  if(permissionPending)return InstallStep.DENIED
+  permissionPending=true
+  done=false
+  return InstallStep.PERMISSION
+ }
+}

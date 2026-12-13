@@ -71,8 +71,14 @@ object Updates {
   require(hash.matches(Regex("sha256:[a-f0-9]{64}"))){"Нет SHA-256"}
   return Release(code,url,hash.removePrefix("sha256:"))
  }
- @Synchronized @Suppress("DEPRECATION")
- fun download(context:Context,r:Release,report:(String)->Unit={}):File {
+ @Volatile private var prepared:File?=null
+ fun ready():File?=prepared?.takeIf{it.isFile}
+ @Synchronized fun prepare(context:Context,r:Release,report:(String)->Unit):File {
+  ready()?.takeIf{it.name=="${r.digest}.apk"}?.let{return it}
+  return download(context,r,report).also{prepared=it}
+ }
+ @Suppress("DEPRECATION")
+ private fun download(context:Context,r:Release,report:(String)->Unit={}):File {
   val file=File(File(context.cacheDir,"updates").apply{mkdirs()},"${r.digest}.apk")
   val md=MessageDigest.getInstance("SHA-256")
   val conn=open(r.url)
@@ -134,46 +140,47 @@ class UpdateActivity:Activity(){
    setBackgroundColor(0xff101827.toInt());setPadding(pad,pad,pad,pad)
    for(view in listOf(title,version,status,action,releases))addView(view,-1,-2)
   })
-  fun checkNow(){
-   action.isEnabled=false;action.text="Проверяю…"
-   status.text="Получаю сведения о выпуске"
-   Thread{
-    try{
-     val release=Updates.latest(this)
-     if(release==null){
-      runOnUiThread{status.text="Новых версий нет. Проверено в "+android.text.format.DateFormat.getTimeFormat(this).format(java.util.Date());action.text="Проверить ещё раз";action.isEnabled=true}
-      return@Thread
+  val flow=InstallFlow(savedInstanceState?.getBoolean("permissionPending")==true)
+  installer=flow
+  fun advance(){
+   val file=Updates.ready()
+   val step=flow.next(file!=null,packageManager.canRequestPackageInstalls(),OverlayService.automationRunning)
+   action.isEnabled=true
+   action.text="Установить обновление"
+   try{
+    when(step){
+     InstallStep.MISSING->{
+      status.text="Файл недоступен. Повторите обновление на плашке."
+      action.text="Закрыть";action.setOnClickListener{finish()}
      }
-     runOnUiThread{status.text="Загрузка версии ${release.code}…";action.text="Подождите…" }
-     val file=Updates.download(this,release){message->
-      runOnUiThread{
-       if(!isFinishing && !isDestroyed)status.text="Версия ${release.code} · $message"
-      }
+     InstallStep.BUSY->status.text="Остановите сессию перед установкой."
+     InstallStep.PERMISSION->{
+      status.text="Разрешите установку из этого источника и вернитесь в приложение."
+      startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:$packageName")))
      }
-     runOnUiThread{
-      if(isFinishing || isDestroyed)return@runOnUiThread
-      status.text="Версия ${release.code} готова. Подпись и SHA-256 проверены."
-      action.text="Установить обновление";action.isEnabled=true
-      action.setOnClickListener{
-       try{
-        if(!packageManager.canRequestPackageInstalls()){
-         status.text="После разрешения установки вернитесь и нажмите «Установить обновление»."
-         startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:$packageName")))
-        }else{
-         stopService(Intent(this,OverlayService::class.java))
-         val uri=FileProvider.getUriForFile(this,"$packageName.updates",file)
-         startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-         finish()
-        }
-       }catch(_:Exception){status.text="Установщик недоступен"}
-      }
+     InstallStep.DENIED->status.text="Установка не разрешена. Нажмите кнопку, чтобы открыть настройки ещё раз."
+     InstallStep.INSTALL->{
+      val uri=FileProvider.getUriForFile(this,"$packageName.updates",requireNotNull(file))
+      stopService(Intent(this,OverlayService::class.java))
+      startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+      finish()
      }
-    }catch(e:Exception){
-     runOnUiThread{status.text=updateFailure(e);action.text="Повторить проверку";action.isEnabled=true}
+     InstallStep.DONE->return
     }
-   }.start()
+   }catch(_:Exception){flow.retry();status.text="Установщик недоступен. Повторите попытку."}
   }
-  action.setOnClickListener{checkNow()}
-  checkNow()
+  status.text="Подпись и SHA-256 проверены."
+  action.setOnClickListener{flow.retry();advance()}
+  resumeInstall={advance()}
+ }
+ private lateinit var installer:InstallFlow
+ private lateinit var resumeInstall:()->Unit
+ override fun onResume(){
+  super.onResume()
+  if(!isFinishing)resumeInstall()
+ }
+ override fun onSaveInstanceState(outState:Bundle){
+  outState.putBoolean("permissionPending",installer.permissionPending)
+  super.onSaveInstanceState(outState)
  }
 }
