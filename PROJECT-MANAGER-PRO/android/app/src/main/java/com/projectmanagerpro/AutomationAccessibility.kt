@@ -271,14 +271,14 @@ class AutomationAccessibility : AccessibilityService() {
  fun completedResponse(strict:Boolean):String? {
   val state=inspectChat()
   val candidate=if(state.ready)answer() else null
-  val following=(state.ready || state.generating) && followResponse(candidate==null)
+  val following=candidate==null && (state.ready || state.generating) && followResponse(true)
   progress=when {
    following->"Прокручиваем к последнему ответу"
    state.generating->"Ответ генерируется"
    candidate==null->"Ожидаем конец ответа · "+scrollDiagnostic
    else->"Проверяем стабильность ответа"
   }
-  return gate.observe(if(following)null else candidate,!state.ready || following,android.os.SystemClock.elapsedRealtime(),strict)?.also{acceptedAnswer=it}
+  return gate.observe(candidate,!state.ready,android.os.SystemClock.elapsedRealtime(),strict)?.also{acceptedAnswer=it}
  }
  val preparingSend get()=staged!=null
  val awaitingDelivery get()=pendingWindow!=null
