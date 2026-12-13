@@ -1,0 +1,18 @@
+package com.projectmanagerpro
+
+import org.junit.Test
+import org.junit.Assert.assertEquals
+
+class VerifiedProgressTest {
+ @Test fun observations(){
+  val p=VerifiedProgress()
+  val a=VerifiedProgress.Snapshot("owner/repo","main","a".repeat(40),1,"success")
+  assertEquals(VerifiedProgress.Result.BASELINE,p.observe(a))
+  assertEquals(VerifiedProgress.Result.UNCHANGED,p.observe(a))
+  assertEquals(VerifiedProgress.Result.UNAVAILABLE,p.observe(null))
+  assertEquals(VerifiedProgress.Result.UNCHANGED,p.observe(a))
+  assertEquals(VerifiedProgress.Result.CI_CHANGED,p.observe(a.copy(conclusion="failure")))
+  assertEquals(VerifiedProgress.Result.REVISION_CHANGED,p.observe(a.copy(sha="b".repeat(40))))
+  assertEquals(VerifiedProgress.Result.BASELINE,p.observe(a.copy(branch="other")))
+ }
+}
