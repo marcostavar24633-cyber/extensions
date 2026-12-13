@@ -74,3 +74,10 @@ internal fun ctrlEnter(dispatch:(android.view.KeyEvent)->Unit) {
 internal fun Node.hasSendAction():Boolean =
  android.os.Build.VERSION.SDK_INT>=30 && isFocused && editor() &&
  actionList.any{it.id==Node.AccessibilityAction.ACTION_IME_ENTER.id && sendName(it.label?.toString().orEmpty())}
+
+internal fun Node.scrollConversation(expectedWindow:Int):Boolean {
+ if(windowId!=expectedWindow || !isVisibleToUser || !isScrollable || isEditable || isPassword)return false
+ val supported=actionList.map{it.id}
+ return listOf(Node.AccessibilityAction.ACTION_SCROLL_DOWN.id,Node.ACTION_SCROLL_FORWARD)
+  .any{it in supported && performAction(it)}
+}

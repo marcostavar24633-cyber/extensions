@@ -65,6 +65,31 @@ class BrowserSubmissionTest {
    awaitNode("visible reply after scroll"){it.isVisibleToUser && it.isClickable && it.label().contains("latest reply",true)}
   }
  }
+ @Test fun fixedArrowFallback(){
+  val instrumentation=InstrumentationRegistry.getInstrumentation()
+  instrumentation.runOnMainSync{WebView(instrumentation.targetContext.applicationContext).destroy()}
+  ActivityScenario.launch(MainActivity::class.java).use{scenario->
+   scenario.onActivity{activity->
+    val page=WebView(activity)
+    activity.setContentView(page)
+    page.settings.blockNetworkLoads=true
+    page.settings.javaScriptEnabled=true
+    page.loadDataWithBaseURL(null,"""
+     <meta name="viewport" content="width=device-width, initial-scale=1">
+     <button style="position:fixed;top:10px" onclick="this.textContent='Still here'">Scroll to bottom</button>
+     <div style="height:130vh"></div><button>Reached footer</button>
+    ""","text/html","UTF-8",null)
+   }
+   val arrow=awaitNode("stationary arrow"){it.isVisibleToUser && it.isClickable && it.label()=="scroll to bottom"}
+   check(arrow.performAction(Node.ACTION_CLICK))
+   awaitNode("ineffective click"){it.isVisibleToUser && it.isClickable && it.label()=="still here"}
+   val area=awaitNode("web scroll area"){it.isVisibleToUser && it.isScrollable &&
+    it.actionList.any{a->a.id==Node.ACTION_SCROLL_FORWARD || a.id==Node.AccessibilityAction.ACTION_SCROLL_DOWN.id}}
+   check(!area.scrollConversation(arrow.windowId+1))
+   check(area.scrollConversation(arrow.windowId))
+   awaitNode("footer after semantic scroll"){it.isVisibleToUser && it.isClickable && it.label()=="reached footer"}
+  }
+ }
  @Test fun delayedWebSend()=exercise(false)
  @Test fun keepComposerFocused()=exercise(true)
 

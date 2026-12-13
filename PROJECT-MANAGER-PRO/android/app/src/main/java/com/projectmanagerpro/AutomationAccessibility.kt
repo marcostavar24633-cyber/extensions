@@ -168,14 +168,15 @@ class AutomationAccessibility : AccessibilityService() {
    if(targetRoot()?.key()!=root.key() || !button.refresh() || !button.isEnabled)return false
    val rect=android.graphics.Rect();button.getBoundsInScreen(rect)
    if(lastSemanticArrow==rect){
-    scrollDiagnostic+=" · ждём перемещения после нажатия"
-    return false
+    // A fixed position arrow does not move with the conversation.
+    scrollDiagnostic+=" · стрелка осталась, прокручиваем область"
+   }else{
+    if(button.performAction(Node.ACTION_CLICK)){
+     lastSemanticArrow=rect;scrollDiagnostic+=" · нажатие принято";refreshAfterAction=true;return true
+    }
+    scrollDiagnostic+=" · нажатие отклонено"
+    if(tapScrollArrow(button,root)){lastSemanticArrow=rect;scrollDiagnostic+=" · касание стрелки";return true}
    }
-   if(button.performAction(Node.ACTION_CLICK)){
-    lastSemanticArrow=rect;scrollDiagnostic+=" · нажатие принято";refreshAfterAction=true;return true
-   }
-   scrollDiagnostic+=" · нажатие отклонено"
-   if(tapScrollArrow(button,root)){lastSemanticArrow=rect;scrollDiagnostic+=" · касание стрелки";return true}
   }
   if(buttons.isEmpty()){
    lastSemanticArrow=null
@@ -185,9 +186,13 @@ class AutomationAccessibility : AccessibilityService() {
    }
   }
   if(!allowScroll || buttons.size>1)return false
-  val scroller=webScrolls.singleOrNull() ?: scrolls.singleOrNull() ?: return false
+  val scroller=webScrolls.singleOrNull() ?: scrolls.singleOrNull() ?: run{
+   scrollDiagnostic+=" · нет однозначной области"
+   return false
+  }
   if(targetRoot()?.key()!=root.key() || !scroller.refresh())return false
-  val moved=scroller.performAction(Node.AccessibilityAction.ACTION_SCROLL_DOWN.id) || scroller.performAction(Node.ACTION_SCROLL_FORWARD)
+  val moved=scroller.scrollConversation(root.windowId)
+  if(moved)refreshAfterAction=true
   scrollDiagnostic+=if(moved)" · прокрутка принята" else " · прокрутка отклонена"
   return moved
  }
