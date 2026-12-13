@@ -19,6 +19,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  private var quickPausedAt:Long?=null
  private var quickSavedAnchor:Long?=null
  fun quickLabels()=quick.labels()
+ fun mainRunning()=state.running && !quickOnly
  private var quickOnly=false
  fun enqueueQuick(command:String,label:String="Команда"):Boolean {
   if(!quick.enqueue(command,label))return false
