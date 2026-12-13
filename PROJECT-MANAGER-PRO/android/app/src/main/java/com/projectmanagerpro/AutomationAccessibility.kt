@@ -192,6 +192,8 @@ class AutomationAccessibility : AccessibilityService() {
   return moved
  }
  private var visionPending=false
+ private var visionCandidate:android.graphics.Point?=null
+ private var visionTarget:Target?=null
  @android.annotation.TargetApi(30)
  private fun captureArrow(root:Node,editor:android.graphics.Rect):Boolean {
   if(visionPending || editor.isEmpty)return false
@@ -214,8 +216,12 @@ class AutomationAccessibility : AccessibilityService() {
        if(crop.left<0 || crop.top<0 || crop.right>bitmap.width || crop.bottom>bitmap.height)return
        val point=ScrollArrowVision.find(crop.width(),crop.height(),density){x,y->bitmap.getPixel(crop.left+x,crop.top+y)}
        scrollDiagnostic=if(point==null)"Визуально: стрелка не подтверждена" else "Визуально: найден кандидат стрелки"
-       // Detection-only until the glyph classifier is validated on real screenshots.
-       if(targetRoot()?.key()!=target)scrollDiagnostic="Визуально: окно изменилось"
+       if(targetRoot()?.key()!=target || point==null){visionCandidate=null;visionTarget=null;return}
+       val absolute=android.graphics.Point(crop.left+point.x,crop.top+point.y)
+       val previous=visionCandidate
+       val stable=visionTarget==target && previous!=null && kotlin.math.abs(previous.x-absolute.x)<=density*2 && kotlin.math.abs(previous.y-absolute.y)<=density*2
+       visionCandidate=absolute;visionTarget=target
+       if(stable)scrollDiagnostic="Визуально: кандидат подтверждён двумя снимками"
       }finally{bitmap.recycle()}
      }finally{result.hardwareBuffer.close();visionPending=false}
     }
@@ -279,7 +285,7 @@ class AutomationAccessibility : AccessibilityService() {
   progress=reason
   return SessionEngine.Result.UNCERTAIN
  }
- fun resetPending(){lastSemanticArrow=null;gestureToken++;cancelled=false;preparedBounds=null;route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
+ fun resetPending(){visionCandidate=null;visionTarget=null;lastSemanticArrow=null;gestureToken++;cancelled=false;preparedBounds=null;route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
  internal fun attempt(command:String,manualSend:Boolean=false,shortcut:Boolean=false,panel:TapBounds?=null):SessionEngine.Result {
   progress=null
   pendingWindow?.let { window ->
