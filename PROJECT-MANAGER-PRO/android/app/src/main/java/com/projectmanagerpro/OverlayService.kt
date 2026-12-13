@@ -22,6 +22,7 @@ class OverlayService : Service() {
  private lateinit var wm: WindowManager
  private var panel: LinearLayout? = null
  private var engine: SessionEngine? = null
+ private var githubMonitor:GitHubMonitor?=null
  private var running=false
  private val prefs by lazy { getSharedPreferences("overlay", MODE_PRIVATE) }
  override fun onBind(intent: Intent?): IBinder? = null
@@ -54,6 +55,19 @@ class OverlayService : Service() {
   val status = Button(this).apply { text="ПУСК"; background=buttonSurface(ProTheme.red,10); setTextColor(ProTheme.ink);typeface=android.graphics.Typeface.DEFAULT_BOLD; isAllCaps=false; minHeight=dp(36); minimumHeight=dp(36); minWidth=0; minimumWidth=0; setPadding(dp(12),0,dp(12),0); stateListAnimator=null }
   val expand = Button(this).apply { text="▼"; background=buttonSurface(ProTheme.raised,14); setTextColor(-1); minHeight=dp(36); minimumHeight=dp(36); minWidth=0; minimumWidth=0; setPadding(dp(10),0,dp(10),0); stateListAnimator=null }
   val diagnostic = TextView(this).apply { text="Проверка службы" }
+  val githubStatus=TextView(this).apply{text="GitHub · мониторинг выключен";setTextColor(ProTheme.muted)}
+  githubMonitor?.close()
+  val githubPrefs=getSharedPreferences("github_monitor",MODE_PRIVATE)
+  val githubCredentials=GitHubCredentialStore(applicationContext)
+  githubMonitor=GitHubMonitor({GitHubProgressReader().read(githubPrefs.getString("repository","").orEmpty(),githubPrefs.getString("branch","").orEmpty(),githubCredentials.read())}){result->
+   githubStatus.text="GitHub · "+when(result){
+    VerifiedProgress.Result.BASELINE->"исходное состояние получено"
+    VerifiedProgress.Result.UNCHANGED->"без изменений"
+    VerifiedProgress.Result.REVISION_CHANGED->"ветка изменилась"
+    VerifiedProgress.Result.CI_CHANGED->"состояние CI изменилось"
+    VerifiedProgress.Result.UNAVAILABLE->"данные недоступны"
+   }
+  }
   val permission = Button(this).apply { text="Настроить всё · разрешения"
    setOnClickListener {
     if(running)engine?.stop("Открыты настройки")
@@ -292,6 +306,7 @@ class OverlayService : Service() {
    }
   })
   logs.addView(diagnostic)
+  logs.addView(githubStatus)
   var sessionLimit=prefs.getInt("maxIterations",1000)
   val decisions=TextView(this).apply{text="Решений пока нет"}
   val events=mutableListOf<String>()
@@ -384,7 +399,11 @@ class OverlayService : Service() {
    stallLine.text="Тупик ${state.stalls}/${prefs.getInt("stallLimit",5)}"
    stallLine.visibility=if(state.stalls>0)View.VISIBLE else View.GONE
    automationRunning=running
-   if(changed)refreshTile()
+   if(changed){
+    refreshTile()
+    if(running && githubPrefs.getBoolean("enabled",false)){githubStatus.text="GitHub · проверка…";githubMonitor?.start()}
+    else{githubMonitor?.stop();githubStatus.text="GitHub · мониторинг выключен"}
+   }
    stopNotice=if(!running && state.reason.isNotBlank() &&
     state.reason !in setOf("Остановлено","Завершено","Быстрые команды выполнены","Проверка обновления","Открыты настройки"))
     "Подтверждено: $completed · "+state.reason else ""
@@ -735,5 +754,5 @@ class OverlayService : Service() {
   expand.minWidth=dp(42);status.minWidth=dp(64)
   wm.addView(root,params);panel=root;panelAvailable=true;refreshTile()
  }
- override fun onDestroy(){panelAvailable=false;tileToggle=null;engine?.stop();automationRunning=false;refreshTile();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
+ override fun onDestroy(){githubMonitor?.close();githubMonitor=null;panelAvailable=false;tileToggle=null;engine?.stop();automationRunning=false;refreshTile();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
 }
