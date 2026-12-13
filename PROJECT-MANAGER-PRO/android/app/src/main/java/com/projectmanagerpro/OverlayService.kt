@@ -59,14 +59,14 @@ class OverlayService : Service() {
   githubMonitor?.close()
   val githubPrefs=getSharedPreferences("github_monitor",MODE_PRIVATE)
   val githubCredentials=GitHubCredentialStore(applicationContext)
-  githubMonitor=GitHubMonitor({GitHubProgressReader().read(githubPrefs.getString("repository","").orEmpty(),githubPrefs.getString("branch","").orEmpty(),githubCredentials.read())}){result->
+  githubMonitor=GitHubMonitor({GitHubProgressReader().read(githubPrefs.getString("repository","").orEmpty(),githubPrefs.getString("branch","").orEmpty(),githubCredentials.read())}){result,snapshot->
    githubStatus.text="GitHub · "+when(result){
     VerifiedProgress.Result.BASELINE->"исходное состояние получено"
     VerifiedProgress.Result.UNCHANGED->"без изменений"
     VerifiedProgress.Result.REVISION_CHANGED->"ветка изменилась"
     VerifiedProgress.Result.CI_CHANGED->"состояние CI изменилось"
     VerifiedProgress.Result.UNAVAILABLE->"данные недоступны"
-   }
+   }+if(snapshot!=null) " · "+snapshot.sha.take(12)+" · "+(snapshot.conclusion ?: snapshot.status ?: "CI нет") else ""
   }
   val permission = Button(this).apply { text="Настроить всё · разрешения"
    setOnClickListener {
