@@ -60,6 +60,7 @@ class OverlayService : Service() {
   val githubPrefs=getSharedPreferences("github_monitor",MODE_PRIVATE)
   val githubCredentials=GitHubCredentialStore(applicationContext)
   githubMonitor=GitHubMonitor({GitHubProgressReader().read(githubPrefs.getString("repository","").orEmpty(),githubPrefs.getString("branch","").orEmpty(),githubCredentials.read())}){result,snapshot->
+   engine?.observeGitHub(snapshot)
    githubStatus.text="GitHub · "+when(result){
     VerifiedProgress.Result.BASELINE->"исходное состояние получено"
     VerifiedProgress.Result.UNCHANGED->"без изменений"
