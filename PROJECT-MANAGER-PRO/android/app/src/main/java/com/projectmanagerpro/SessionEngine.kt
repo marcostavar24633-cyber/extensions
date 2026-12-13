@@ -7,7 +7,7 @@ import android.os.Looper
 class SessionEngine(private val adapter: Adapter, private val settings: () -> Config, private val changed: (State) -> Unit,
  private val clock:()->Long={android.os.SystemClock.elapsedRealtime()},
  private val schedule:(Runnable,Long)->Unit={r,d->Handler(Looper.getMainLooper()).postDelayed(r,d)}) {
- data class Config(val command:String,val intervalSeconds:Int,val maxIterations:Int=1000,val antiStuck:Boolean=true,val repeatThreshold:Int=3,val autoConfirm:Boolean=false,val first:String="",val second:String="")
+ data class Config(val command:String,val intervalSeconds:Int,val maxIterations:Int=1000,val antiStuck:Boolean=true,val repeatThreshold:Int=3,val autoConfirm:Boolean=false,val first:String="",val second:String="",val sendPollMs:Int=1000)
  data class State(val running:Boolean=false,val completed:Int=0,val reason:String="",val remainingSeconds:Int=0,val stalls:Int=0)
  enum class Result { CONFIRMED, WAIT, BLOCKED, UNCERTAIN }
  sealed interface Rollover { data object None:Rollover; data object Waiting:Rollover; data class Ready(val handoff:String):Rollover; data class Blocked(val reason:String):Rollover }
@@ -200,6 +200,6 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    Result.BLOCKED->{stop("Требуется вмешательство");return}
    Result.UNCERTAIN->{stop(adapter.progress() ?: "Отправка не подтверждена");return}
   }
-  if(state.running)later(1000L)
+  if(state.running)later(if(result==Result.WAIT)c.sendPollMs.coerceIn(250,2000).toLong() else 1000L)
  }
 }
