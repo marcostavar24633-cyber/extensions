@@ -69,4 +69,13 @@ class SessionRecoveryRegressionTest {
   assertEquals(2,sends.size)
   assertTrue(sends[1]-sends[0] in 1000L..3000L)
  }
+ @Test fun ciDelayBoundaryValues(){
+  assertEquals(1,effectiveSessionDelay(1,0,true))
+  assertEquals(1,effectiveSessionDelay(0,-1,true))
+  assertEquals(60,effectiveSessionDelay(1,60,true))
+  assertEquals(120,effectiveSessionDelay(120,60,true))
+  assertEquals(1,effectiveSessionDelay(1,3600,false))
+  assertEquals(3600,effectiveSessionDelay(1,Int.MAX_VALUE,true))
+  assertEquals(3600,effectiveSessionDelay(Int.MAX_VALUE,0,false))
+ }
 }
