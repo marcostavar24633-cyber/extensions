@@ -5,6 +5,7 @@ Run Android unit tests, lint, assembly and emulator upgrade tests. Report device
 The user authorized one touch at the current center of the semantically verified Chrome send button. Require stable bounds, active bound window, trusted origin, unchanged staged text and a clear target. Never use stored coordinates or retry a touch.
 
 Android anti-stuck rules
+- Count explicit stalls once per confirmed main turn, independent of the iteration limit. Keep the 1–5 ladder (continue, diagnose, independent task, tools, stop), preserve pending corrections across quick replies and test recovery with real Russian reports.
 - Analyze completed replies locally. Keep a bounded, session-only history and exclude chat content and custom commands from diagnostics.
 - Test distinct errors, alternating cycles, progress after intervention, safe confirmation and live changes. Apply corrections only to the next command and keep the original goal intact.
 - A reported result is a heuristic. Never treat it as independent verification or as authorization for protected actions.

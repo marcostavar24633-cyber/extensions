@@ -57,4 +57,45 @@ class StallRegressionTest {
   assertTrue(sent[4].contains("инструменты разработки"))
   assertFalse(state.running);assertTrue(state.reason.contains("5/5"));assertTrue(tasks.isEmpty())
  }
+ @Test fun previousCommitDoesNotMaskStalls(){
+  val e=AntiStuckEngine()
+  listOf("Новых коммитов нет. Последний коммит 66170e5","Реальных изменений в коде нет",
+   "Тесты не запускались","Изменений: 0","Работа не велась").forEachIndexed{i,response->
+   e.evaluate(response,3)
+   assertEquals(response,i+1,e.stalls)
+  }
+ }
+ @Test fun newCommitAndDisabledMode(){
+  val e=AntiStuckEngine()
+  e.evaluate("Тесты не запущены",3)
+  e.evaluate("Коммит `66170e5`",3)
+  assertEquals(0,e.stalls)
+  e.evaluate("Commit 66170e5",3)
+  assertEquals(1,e.stalls)
+  repeat(6){assertNull(e.evaluate("Нет изменений",3,enabled=false).stop)}
+  assertEquals(0,e.stalls)
+  assertNotNull(e.evaluate("Предоставьте доступ",3,enabled=false).stop)
+ }
+ @Test fun quickReplyCannotConsumeCorrectionOrResetCounter(){
+  val tasks=java.util.ArrayDeque<Runnable>()
+  var state=SessionEngine.State()
+  val sent=mutableListOf<String>()
+  var now=0L
+  var reply="Нет изменений"
+  val session=SessionEngine(object:SessionEngine.Adapter{
+   override fun attempt(command:String):SessionEngine.Result{sent.add(command);return SessionEngine.Result.CONFIRMED}
+   override fun completedResponse()=reply
+  },{SessionEngine.Config("Продолжай",2,4)},{state=it},{now},{r,_->tasks.add(r)})
+  fun tick(){now+=1000;tasks.removeFirst().run()}
+  session.start();repeat(5){tick()}
+  assertEquals(2,state.stalls)
+  assertTrue(session.enqueueQuick("Статус"))
+  tick();assertEquals("Статус",sent.last())
+  reply="Исправил сборку";tick()
+  assertEquals(2,state.completed);assertEquals(2,state.stalls)
+  tick();assertTrue(sent.last().contains("диагностику"))
+  tick();assertEquals(0,state.stalls)
+  tick();tick();assertEquals("Продолжай",sent.last())
+  assertEquals(4,state.completed)
+ }
 }
