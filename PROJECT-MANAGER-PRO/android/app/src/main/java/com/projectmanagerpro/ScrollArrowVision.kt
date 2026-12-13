@@ -17,6 +17,7 @@ object ScrollArrowVision {
    val sign=if(lum(x,y)>bg)1 else -1
    fun ink(a:Int,b:Int)=sign*(lum(a,b)-bg)>65
    if(ink(x,y-d)&&ink(x,y)&&ink(x,y+d)&&ink(x-d,y)&&ink(x+d,y)&&
+      ink(x-d/2,y+d/2)&&ink(x+d/2,y+d/2)&&
       !ink(x-d,y-d)&&!ink(x+d,y-d)&&!ink(x-d,y+d)&&!ink(x+d,y+d)){
     if(hits.none{kotlin.math.abs(it.x-x)<d && kotlin.math.abs(it.y-y)<d})hits.add(Point(x,y))
     if(hits.size>1)return null
