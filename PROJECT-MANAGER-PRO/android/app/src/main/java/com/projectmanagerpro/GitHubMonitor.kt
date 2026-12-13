@@ -7,7 +7,7 @@ import java.util.concurrent.Executors
 /** Main-thread lifecycle; at most one outstanding network request. */
 internal class GitHubMonitor(
  private val read:()->VerifiedProgress.Snapshot?,
- private val report:(VerifiedProgress.Result)->Unit
+ private val report:(VerifiedProgress.Result,VerifiedProgress.Snapshot?)->Unit
 ){
  private val handler=Handler(Looper.getMainLooper())
  private val worker=Executors.newSingleThreadExecutor()
@@ -34,7 +34,7 @@ internal class GitHubMonitor(
     if(active && !closed){
      if(ticket==generation){
       val result=progress.observe(snapshot)
-      report(result)
+      report(result,snapshot)
       if(active && !closed)handler.postDelayed(poll,when {
        result==VerifiedProgress.Result.UNAVAILABLE->120000L
        snapshot?.status in setOf("queued","in_progress","waiting","pending")->30000L
