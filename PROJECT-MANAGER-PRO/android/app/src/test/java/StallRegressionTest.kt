@@ -246,4 +246,16 @@ class StallRegressionTest {
   assertNull(gate.observe("new",false,14999,false,3,true))
   assertEquals("new",gate.observe("new",false,15000,false,3,true))
  }
+ @Test fun configurableStallLimit(){
+  for(limit in listOf(1,5,10,20)){
+   val engine=AntiStuckEngine()
+   repeat(limit){i->
+    val decision=engine.evaluate("Требуется вмешательство пользователя",3,turn=i+1,stallLimit=limit)
+    check((decision.stop!=null)==(i+1==limit))
+    check(engine.stalls==i+1)
+   }
+  }
+  val engine=AntiStuckEngine()
+  check(engine.evaluate("Введите пароль",3,stallLimit=20).stop!=null)
+ }
 }
