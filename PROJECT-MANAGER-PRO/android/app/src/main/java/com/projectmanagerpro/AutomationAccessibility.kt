@@ -33,6 +33,13 @@ class AutomationAccessibility : AccessibilityService() {
   return (if(focused.isEmpty())apps else focused).singleOrNull()?.root
  }
  fun discover():Target?=foreground()?.key()?.takeIf{it.supported}
+ fun bindForegroundForAction():Boolean {
+  val root=foreground() ?: return false
+  val target=root.key() ?: return false
+  if(!target.supported || !trusted(root) || preparingSend || awaitingDelivery)return false
+  if(foreground()?.key()!=target)return false
+  return bind(target)
+ }
  fun bind(target:Target):Boolean {
   if(discover()!=target)return false
   bound=target
