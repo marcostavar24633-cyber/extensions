@@ -25,21 +25,22 @@ class ResponseGate {
    answer.isNullOrBlank()->"ответ отсутствует"
    baseline==null->if(answer==before)"ответ прежний" else "без счётчика"
    newUserTurn(turns)->"новый ход"
-   turns!=baseline->"счётчик изменился неоднозначно"
+   !virtualizedCount(turns)->"счётчик изменился неоднозначно"
    !virtualized->"нет условий виртуализации"
    before.isNullOrBlank()->"нет исходного ответа"
    answer==before->"ответ совпадает с исходным"
-   else->"различный ответ при прежнем счётчике"
+   else->"различный ответ при виртуализации счётчика"
   }
   val stable=if(sample!=null && sample==answer && sampleTurns==turns)(now-since).coerceAtLeast(0) else 0
   return "Шлюз: "+reason+" · ход "+turnDiagnostic(turns)+" · исходный="+(!before.isNullOrBlank())+" · кандидат="+(!answer.isNullOrBlank())+" · виртуализация="+virtualized+" · стабильность "+stable+" мс"
  }
+ private fun virtualizedCount(turns:Int?)=baseline?.let{b->turns!=null && turns>0 && (turns==b || turns==b-1)} ?: false
  fun eligible(answer:String?,turns:Int?,virtualized:Boolean=false):Boolean {
   if(answer.isNullOrBlank())return false
-  // A known Chrome baseline must advance exactly one turn. Native replies
-  // without a turn counter still need distinct text.
+  // Chrome may evict one visible turn. Require distinct content and caller-verified generation.
+  // Native replies without a turn counter still need distinct text.
   val previous=baseline ?: return answer!=before
-  return turns==previous+1 || (virtualized && turns==previous && !before.isNullOrBlank() && answer!=before)
+  return turns==previous+1 || (virtualized && virtualizedCount(turns) && !before.isNullOrBlank() && answer!=before)
  }
  fun observe(answer:String?,busy:Boolean,now:Long,strict:Boolean,turns:Int?=null,virtualized:Boolean=false):String? {
   if(busy || !eligible(answer,turns,virtualized)){sample=null;return null}
