@@ -24,6 +24,7 @@ class SessionRecoveryRegressionTest {
   val engine=SessionEngine(object:SessionEngine.Adapter{
    override fun attempt(command:String):SessionEngine.Result{sent++;return SessionEngine.Result.CONFIRMED}
    override fun completedResponse()="Response "+sent
+   override fun recoverableIntervalProblem(reason:String)=reason=="Unavailable"
    override fun intervalProblem()=if(missing)"Unavailable" else null
   },{SessionEngine.Config("Continue",1,2,false)},{state=it},{now},{r,d->tasks.add(r to d)})
   fun tick(){val(r,d)=tasks.removeFirst();now+=d;r.run()}
