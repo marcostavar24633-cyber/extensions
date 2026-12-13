@@ -22,4 +22,13 @@ class VerifiedProgressTest {
   assertEquals(VerifiedProgress.Result.CI_CHANGED,p.observe(a.copy(status="in_progress")))
   assertEquals(VerifiedProgress.Result.CI_CHANGED,p.observe(a.copy(status="completed",conclusion="success")))
  }
+ @Test fun unavailableAndInvalidObservationsDoNotInventProgress(){
+  val p=VerifiedProgress()
+  val a=VerifiedProgress.Snapshot("owner/repo","main","a".repeat(40),1,null,"in_progress")
+  assertEquals(VerifiedProgress.Result.BASELINE,p.observe(a))
+  assertEquals(VerifiedProgress.Result.UNAVAILABLE,p.observe(a.copy(sha="invalid")))
+  assertEquals(VerifiedProgress.Result.UNAVAILABLE,p.observe(null))
+  assertEquals(VerifiedProgress.Result.UNCHANGED,p.observe(a))
+  assertEquals(VerifiedProgress.Result.BASELINE,p.observe(a.copy(repository="other/repo")))
+ }
 }
