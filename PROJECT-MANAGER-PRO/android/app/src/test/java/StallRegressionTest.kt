@@ -194,4 +194,20 @@ class StallRegressionTest {
    previous=next
   }
  }
+ @Test fun taskBlockRedirectsWithoutBypassingProtectedActions(){
+  val e=AntiStuckEngine()
+  repeat(4){
+   val d=e.evaluate("Требуется вмешательство пользователя для этой задачи",3)
+   assertNull(d.stop)
+   assertTrue(d.command.orEmpty().contains("независимое полезное улучшение"))
+  }
+  assertNotNull(e.evaluate("Требуется вмешательство пользователя",3).stop)
+  e.reset()
+  for(reply in listOf("Требуется доступ. Введите пароль","Подтвердите действие","Предоставьте доступ?")){
+   val d=e.evaluate(reply,3)
+   assertNotNull(d.stop)
+   assertNull(d.command)
+  }
+  assertNotNull(e.evaluate("Предоставьте доступ",3,enabled=false).stop)
+ }
 }
