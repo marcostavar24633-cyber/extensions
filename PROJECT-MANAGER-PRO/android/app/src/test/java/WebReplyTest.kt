@@ -38,6 +38,18 @@ class WebReplyTest {
   check(webReply(body+WebPart("Копировать ответ",button=true),command)==null)
   check(webReply(turn,"Продолжай  разработку")=="Сборка\nготова")
  }
+ @Test fun diagnosticReasons(){
+  check(parseWebReply(turn,command).answer=="Сборка\nготова")
+  check(parseWebReply(turn.dropLast(1),command).reason=="не найдены действия завершённого ответа")
+  check(parseWebReply(turn.drop(1),command).reason=="не найден заголовок пользователя")
+  check(parseWebReply(turn,"другая команда").reason=="команда не совпадает")
+  check(parseWebReply(turn.take(2),command).reason=="неоднозначный заголовок ответа")
+ }
+ @Test fun localizedChromeCompletion(){
+  val parts=turn.dropLast(2).map{if(it.heading)it.copy(text="  "+it.text+"  ") else it}
+  check(webReply(parts+listOf(WebPart("Скопировать",button=true),WebPart("Чтение вслух",button=true)),command)=="Сборка\nготова")
+  check(webReply(parts+WebPart("Скопировать",button=true),command)==null)
+ }
  @Test fun english(){
   val parts=listOf(WebPart("You said:",true),WebPart("go"),WebPart("ChatGPT said:",true),
    WebPart("Done"),WebPart("Bad response",button=true))
