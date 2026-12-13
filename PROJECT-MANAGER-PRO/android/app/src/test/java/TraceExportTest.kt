@@ -24,8 +24,8 @@ class TraceExportTest {
   trace.record(100,"нет сессии")
   check(trace.report().isEmpty())
   trace.begin(100,"Авто")
-  repeat(50){trace.record(1000L*it+100,"шаг $it")}
+  repeat(250){trace.record(1000L*it+100,"шаг $it")}
   check(trace.export().startsWith(trace.title()))
-  check(trace.report().lines().size==24)
+  check(trace.report().lines().size==200)
  }
 }
