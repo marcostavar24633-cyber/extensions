@@ -123,4 +123,27 @@ class InfinityTest {
   search.clear()
   assertEquals(first,search.guidance(1))
  }
+
+ @Test fun recoveryJournalTracksVerifiedResultsAndResets(){
+  val e=AntiStuckEngine()
+  e.evaluate("Нет изменений",3,github=true,infinity=true)
+  assertEquals(listOf("suggested"),e.recoveryAttempts().map{it.outcome})
+  e.evaluate("Исправил файл",3,github=true,infinity=true)
+  assertEquals(listOf("unverified","suggested"),e.recoveryAttempts().map{it.outcome})
+  e.evaluate("Готово",3,github=true,infinity=true,verifiedChange=true)
+  assertEquals(listOf("unverified","verified"),e.recoveryAttempts().map{it.outcome})
+  e.reset(false)
+  assertEquals(2,e.recoveryAttempts().size)
+  e.reset()
+  assertTrue(e.recoveryAttempts().isEmpty())
+ }
+ @Test fun recoveryJournalMemoryIsBounded(){
+  val search=Recovery.Search()
+  repeat(1005){search.guidance(1);search.recordOutcome(false)}
+  val attempts=search.recentAttempts()
+  assertEquals(1000,attempts.size)
+  assertEquals(6L,attempts.first().number)
+  assertEquals(1005L,attempts.last().number)
+  assertTrue(attempts.all{it.outcome=="unverified"})
+ }
 }
