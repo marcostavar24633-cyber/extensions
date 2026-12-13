@@ -1,7 +1,7 @@
 package com.projectmanagerpro
 
 /** Accessibility document order, not screen coordinates. No transcript is persisted. */
-data class WebPart(val text:String,val heading:Boolean=false,val button:Boolean=false,val actionable:Boolean=false)
+data class WebPart(val text:String,val heading:Boolean=false,val button:Boolean=false,val actionable:Boolean=false,val structuralRole:String="")
 
 private val userHeadings=setOf("you said","вы сказали","вы написали","вы")
 private val botHeadings=setOf("chatgpt said","chatgpt ответил","chatgpt сказал","chatgpt")
@@ -108,7 +108,7 @@ fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
    else -> "различий по позициям "+other.indices.count{other[it]!=expected[it]}
   }
   return ReplyInspection(null,"команда не совпадает · частей: "+promptParts.size+" · длина: "+prompt.length+"/"+expected.length+
-   " · точных: "+promptParts.count{it==expected}+" · "+shape+" · узел "+(index+1)+"/"+(promptParts.getOrNull(index)?.length ?: 0)+" · "+category)
+   " · точных: "+promptParts.count{it==expected}+" · "+shape+" · узел "+(index+1)+"/"+(promptParts.getOrNull(index)?.length ?: 0)+" · "+category+" · роль "+(extra?.structuralRole?.ifBlank{"неизвестна"} ?: "нет"))
  }
  val body=turn.drop(bot+1)
  val direct=body.indexOfFirst{it.button && actionLabel(it.text) in feedback}
