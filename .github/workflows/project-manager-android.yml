@@ -16,6 +16,7 @@ permissions:
 jobs:
   build:
     outputs:
+      publish: ${{ steps.channel.outputs.enabled }}
       mode: ${{ steps.release.outputs.mode }}
     runs-on: ubuntu-latest
     env:
@@ -26,6 +27,14 @@ jobs:
         working-directory: PROJECT-MANAGER-PRO/android
     steps:
       - uses: actions/checkout@v4
+      - name: Read Android release channel
+        id: channel
+        if: github.event_name == 'push' && github.ref == 'refs/heads/feature/autoclicker-safe-sessions'
+        env:
+          OVERRIDE: ${{ vars.AUTOCLICK_PUBLISH_RELEASE }}
+        run: |
+          enabled=${OVERRIDE:-$(cat signing/AUTOCLICK_PUBLISH_RELEASE)}
+          if [[ "$enabled" == true ]]; then echo "enabled=true" >> "$GITHUB_OUTPUT"; fi
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -141,7 +150,7 @@ jobs:
 
   publish:
     needs: build
-    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/autoclicker-safe-sessions' && needs.build.outputs.mode == 'release' && vars.AUTOCLICK_PUBLISH_RELEASE == 'true'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/feature/autoclicker-safe-sessions' && needs.build.outputs.mode == 'release' && github.repository == 'marcostavar24633-cyber/extensions' && needs.build.outputs.publish == 'true'
     runs-on: ubuntu-latest
     concurrency: autoclick-android-publish
     permissions:
