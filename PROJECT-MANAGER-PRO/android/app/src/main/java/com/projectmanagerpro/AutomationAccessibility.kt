@@ -95,7 +95,7 @@ class AutomationAccessibility : AccessibilityService() {
   for(node in tree){
    if(node.isVisibleToUser){
     val label=node.label()
-    if(node.canClick() && label in setOf("stop generating response","остановить создание ответа","остановить генерацию ответа","stop","остановить","stop generating","stop response","остановить генерацию","остановить ответ"))busy=true
+    if(node.canClick() && (label in setOf("stop generating response","остановить создание ответа","остановить генерацию ответа","stop","остановить","stop generating","stop response","остановить генерацию","остановить ответ","остановить потоковую передачу","stop streaming","stop streaming response") || node.viewIdResourceName?.substringAfterLast('/')=="stop-button"))busy=true
     if(node.editor()){
      editors++;knownComposer=node.composerHint()
      field=node.snapshot()
