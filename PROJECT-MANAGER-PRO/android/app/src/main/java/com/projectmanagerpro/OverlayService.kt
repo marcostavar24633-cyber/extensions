@@ -215,9 +215,10 @@ class OverlayService : Service() {
    val copied=runCatching{
     getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText(label,value))
    }.isSuccess
-   val message=if(copied)"Скопировано" else "Не удалось скопировать"
-   logTitle.text=message+" · "+trace.title()
-   Toast.makeText(this,message+" · "+trace.title(),Toast.LENGTH_LONG).show()
+   val message=if(copied)"Скопировано" else "Не удалось скопировать · старый буфер может сохраниться"
+   val header=value.lineSequence().firstOrNull().orEmpty().take(180)
+   logTitle.text=message+" · "+header
+   Toast.makeText(this,message+" · "+header,Toast.LENGTH_LONG).show()
   }
   logs.addView(Button(this).apply{
    text="Скопировать журнал сессии"
@@ -243,11 +244,8 @@ class OverlayService : Service() {
    text="Скопировать текст проблемных узлов"
    setOnClickListener{
     val evidence=AutomationAccessibility.instance?.diagnosticEvidence().orEmpty()
-    if(evidence.isBlank())Toast.makeText(this@OverlayService,"Нет записанных узлов",Toast.LENGTH_SHORT).show()
-    else {
-     getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AutoClick Pro private evidence",evidence))
-     Toast.makeText(this@OverlayService,"Текст скопирован. Проверьте перед отправкой.",Toast.LENGTH_LONG).show()
-    }
+    val header=trace.title()+" · проблемные узлы"
+    copyReport("AutoClick Pro private evidence",header+"\n"+evidence.ifBlank{"Нет записанных узлов в текущей диагностике"})
    }
   })
   logs.addView(Button(this).apply{
