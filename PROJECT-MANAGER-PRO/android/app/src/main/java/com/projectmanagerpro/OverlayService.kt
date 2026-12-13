@@ -390,7 +390,7 @@ class OverlayService : Service() {
   }, { SessionEngine.Config(prefs.getString("command","Продолжай разработку") ?: "",prefs.getInt("interval",10),sessionLimit,prefs.getBoolean("antiStuck",true),prefs.getInt("repeatThreshold",3),prefs.getBoolean("autoConfirm",false),prefs.getString("first","").orEmpty(),prefs.getString("second","").orEmpty(),prefs.getInt("sendPollMs",1000),prefs.getInt("quickPollMs",1000),prefs.getInt("stallLimit",5),
     infinity=prefs.getBoolean("infinity",false),cycleSeconds=prefs.getInt("cycleSeconds",60),
     github=githubPrefs.getBoolean("enabled",false),
-    commands=Recovery.keys.map{prefs.getString("recovery_$it","").orEmpty()}) }, { state ->
+    commands=Recovery.keys.map{prefs.getString("recovery_$it","").orEmpty()},ciWaitSeconds=prefs.getInt("ciWaitSeconds",0)) }, { state ->
    val now=android.os.SystemClock.elapsedRealtime()
    if(!running && state.running){
     AutomationAccessibility.instance?.clearDiagnosticHistory()
@@ -555,6 +555,10 @@ class OverlayService : Service() {
    inputType=android.text.InputType.TYPE_CLASS_NUMBER
    setText(prefs.getInt("cycleSeconds",60).toString())
   }
+  val ciDelay=EditText(this).apply{
+   inputType=android.text.InputType.TYPE_CLASS_NUMBER
+   setText(prefs.getInt("ciWaitSeconds",0).toString())
+  }
   val recoveryFields=Recovery.keys.mapIndexed{i,key->
    EditText(this).apply{
     hint=Recovery.commands[i]
@@ -564,7 +568,7 @@ class OverlayService : Service() {
   val legacyFields=listOf("first","second").filter{!prefs.getString(it,"").isNullOrBlank()}.associateWith{key->
    EditText(this).apply{hint="Прежнее дополнение";setText(prefs.getString(key,""))}
   }
-  val inputs=listOf(command,interval,limit,cycleDelay)+recoveryFields+legacyFields.values
+  val inputs=listOf(command,interval,limit,cycleDelay,ciDelay)+recoveryFields+legacyFields.values
   var limitEdited=false
   for(field in inputs)field.setOnTouchListener{_,event->
    if(event.actionMasked==MotionEvent.ACTION_DOWN){
@@ -578,11 +582,12 @@ class OverlayService : Service() {
    val seconds=interval.text.toString().toIntOrNull()
    val count=limit.text.toString().toIntOrNull()
    val delay=cycleDelay.text.toString().toIntOrNull()
-   if(delay==null || delay !in 1..3600 || seconds==null || seconds !in 1..3600 || count==null || count !in 1..1000 || command.text.isBlank()){
+   val ciSeconds=ciDelay.text.toString().toIntOrNull()
+   if(ciSeconds==null || ciSeconds !in 0..3600 || delay==null || delay !in 1..3600 || seconds==null || seconds !in 1..3600 || count==null || count !in 1..1000 || command.text.isBlank()){
     Toast.makeText(this,"Проверьте команду, интервал и лимит",Toast.LENGTH_SHORT).show();return false
    }
    if(limitEdited){sessionLimit=(if(running)completed else 0)+count;limitEdited=false}
-   prefs.edit().putString("command",command.text.toString()).putInt("interval",seconds).putInt("maxIterations",count).putInt("cycleSeconds",delay).also{edit->
+   prefs.edit().putString("command",command.text.toString()).putInt("interval",seconds).putInt("maxIterations",count).putInt("cycleSeconds",delay).putInt("ciWaitSeconds",ciSeconds).also{edit->
     recoveryFields.forEachIndexed{i,field->edit.putString("recovery_"+Recovery.keys[i],field.text.toString())}
     legacyFields.forEach{(key,field)->edit.putString(key,field.text.toString())}
    }.apply()
@@ -723,6 +728,8 @@ class OverlayService : Service() {
   })
   rules.addView(TextView(this).apply{text="Пауза между циклами, с (1–3600)"})
   rules.addView(cycleDelay)
+  rules.addView(TextView(this).apply{text="Задержка при активном CI, с (0–3600; 0 — отключено)"})
+  rules.addView(ciDelay)
   rules.addView(Button(this).apply{text="Применить";setOnClickListener{save()}})
   corrections.addView(TextView(this).apply{text="Очистите поле для стандартной команды."})
   recoveryFields.forEachIndexed{i,field->
