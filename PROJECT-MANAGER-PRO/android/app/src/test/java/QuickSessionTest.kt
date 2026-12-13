@@ -131,4 +131,27 @@ class QuickSessionTest {
   check(sent==listOf("Статус","Прогресс","Проверь"))
   check(intervalChecks==0 && state.completed==0 && !state.running && tasks.isEmpty())
  }
+ @Test fun fastPendingSendKeepsReplyCadenceAndStopsOnUncertainty(){
+  val tasks=java.util.ArrayDeque<Pair<Runnable,Long>>()
+  var state=SessionEngine.State()
+  var attempts=0
+  var replies=0
+  var now=0L
+  val engine=SessionEngine(object:SessionEngine.Adapter{
+   override fun attempt(command:String)=when(++attempts){
+    1,2->SessionEngine.Result.WAIT
+    3->SessionEngine.Result.CONFIRMED
+    else->SessionEngine.Result.UNCERTAIN
+   }
+   override fun completedResponse():String?{replies++;return null}
+  },{SessionEngine.Config("Продолжай",10,2,false)},{state=it},{now},{task,delay->tasks.add(task to delay)})
+  fun tick(delay:Long){val task=tasks.remove();check(task.second==delay);now+=delay;task.first.run()}
+  engine.start();tick(0);tick(250);tick(250)
+  check(attempts==3 && state.completed==1)
+  tick(1000);tick(1000)
+  check(replies==2 && attempts==3)
+  engine.stop();tick(1000)
+  engine.start();tick(0)
+  check(!state.running && attempts==4 && tasks.isEmpty() && state.completed==0)
+ }
 }
