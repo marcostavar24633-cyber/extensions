@@ -132,6 +132,7 @@ class AutomationAccessibility : AccessibilityService() {
  }
  private var lastFollowScroll=-3000L
  private var scrollDiagnostic="Прокрутка ещё не проверена"
+ private var lastSemanticArrow:android.graphics.Rect?=null
  private fun followResponse(allowScroll:Boolean):Boolean {
   val now=android.os.SystemClock.elapsedRealtime()
   if(now-lastFollowScroll<2500)return false
@@ -168,10 +169,14 @@ class AutomationAccessibility : AccessibilityService() {
   if(buttons.size==1){
    val button=buttons.single()
    if(targetRoot()?.key()!=root.key() || !button.refresh() || !button.isEnabled)return false
-   if(button.performAction(Node.ACTION_CLICK)){scrollDiagnostic+=" · нажатие принято";refreshAfterAction=true;return true}
+   val rect=android.graphics.Rect();button.getBoundsInScreen(rect)
+   if(lastSemanticArrow!=rect && button.performAction(Node.ACTION_CLICK)){
+    lastSemanticArrow=rect;scrollDiagnostic+=" · нажатие принято";refreshAfterAction=true;return true
+   }
    scrollDiagnostic+=" · нажатие отклонено"
    if(tapScrollArrow(button,root)){scrollDiagnostic+=" · касание стрелки";return true}
   }
+  if(buttons.isEmpty())lastSemanticArrow=null
   if(!allowScroll || buttons.size>1)return false
   val scroller=webScrolls.singleOrNull() ?: scrolls.singleOrNull() ?: return false
   if(targetRoot()?.key()!=root.key() || !scroller.refresh())return false
@@ -235,7 +240,7 @@ class AutomationAccessibility : AccessibilityService() {
   progress=reason
   return SessionEngine.Result.UNCERTAIN
  }
- fun resetPending(){gestureToken++;cancelled=false;preparedBounds=null;route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
+ fun resetPending(){lastSemanticArrow=null;gestureToken++;cancelled=false;preparedBounds=null;route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
  internal fun attempt(command:String,manualSend:Boolean=false,shortcut:Boolean=false,panel:TapBounds?=null):SessionEngine.Result {
   progress=null
   pendingWindow?.let { window ->
