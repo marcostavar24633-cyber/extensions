@@ -145,7 +145,7 @@ class AutomationAccessibility : AccessibilityService() {
    val n=queue.removeFirst()
    if(n.isEditable || n.isPassword)continue
    if(n.isVisibleToUser){
-    val names=listOf(n.contentDescription,n.text).mapNotNull{it?.toString()?.trim()?.lowercase(java.util.Locale.ROOT)?.trimEnd(\u0027.\u0027,\u0027…\u0027)}
+    val names=listOf(n.contentDescription,n.text).mapNotNull{it?.toString()?.trim()?.lowercase(java.util.Locale.ROOT)?.trimEnd('.', '…')}
     if(names.any{it in labels}){
      var control:Node?=n
      repeat(4){if(control?.isClickable==false)control=control?.parent}
