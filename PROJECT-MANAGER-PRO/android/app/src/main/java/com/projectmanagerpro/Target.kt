@@ -14,9 +14,11 @@ class ResponseGate {
  private var before:String?=null
  private var sample:String?=null
  private var since=0L
- fun begin(previous:String?){before=previous;sample=null}
- fun observe(answer:String?,busy:Boolean,now:Long,strict:Boolean):String? {
-  if(busy || answer.isNullOrBlank() || answer==before){sample=null;return null}
+ private var baseline:Int?=null
+ fun begin(previous:String?,turns:Int?=null){before=previous;baseline=turns;sample=null}
+ fun observe(answer:String?,busy:Boolean,now:Long,strict:Boolean,turns:Int?=null):String? {
+  val newTurn=baseline?.let{turns==it+1} ?: false
+  if(busy || answer.isNullOrBlank() || (answer==before && !newTurn)){sample=null;return null}
   if(sample!=answer){sample=answer;since=now;return null}
   return answer.takeIf{now-since >= if(strict)5000L else 2000L}
  }

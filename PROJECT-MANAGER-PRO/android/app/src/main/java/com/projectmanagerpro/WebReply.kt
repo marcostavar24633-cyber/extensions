@@ -21,11 +21,51 @@ fun isReplyAction(value:String)=actionLabel(value) in feedback || actionLabel(va
 fun webReply(parts:List<WebPart>,command:String):String? = parseWebReply(parts,command).answer
 
 data class ReplyInspection(val answer:String?,val reason:String)
+// Merge only adjacent role aliases. A separated heading may mark a different turn.
+private fun compactRoles(raw:List<WebPart>):List<WebPart> {
+ val out=ArrayList<WebPart>(raw.size)
+ var previous=0
+ for(part in raw){
+  val role=when(part.role()){in userHeadings->1;in botHeadings->2;else->0}
+  if(role==0 || role!=previous)out.add(part)
+  previous=role
+ }
+ return out
+}
+
+private fun matchesPrompt(parts:List<String>,expected:String):Boolean {
+ if(expected.isBlank())return false
+ // A parent may expose the complete prompt again as split leaf nodes.
+ // Consume complete copies only, without dropping unmatched suffixes.
+ fun copies(nodes:List<String>):Boolean {
+  var offset=0
+  var exact=true
+  var seen=false
+  for(node in nodes){
+   if(offset>0){
+    if(expected.getOrNull(offset)!=' ')return false
+    offset++
+   }
+   if(!expected.regionMatches(offset,node,0,node.length,true))return false
+   exact=exact && expected.startsWith(node,offset)
+   offset+=node.length
+   if(offset==expected.length){
+    seen=seen || exact
+    offset=0
+    exact=true
+   }
+  }
+  return offset==0 && seen
+ }
+ return copies(parts) || copies(parts.filterIndexed{i,v->i==0 || parts[i-1]!=v})
+}
+
 fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
+ val compact=compactRoles(parts)
  if(command.isBlank())return ReplyInspection(null,"нет отправленной команды")
- val lastUser=parts.indexOfLast{it.role() in userHeadings}
+ val lastUser=compact.indexOfLast{it.role() in userHeadings}
  if(lastUser<0)return ReplyInspection(null,"не найден заголовок пользователя")
- val turn=parts.drop(lastUser+1)
+ val turn=compact.drop(lastUser+1)
  val bot=turn.indexOfFirst{it.role() in botHeadings}
  if(bot<1 || turn.drop(bot+1).any{it.role() in botHeadings})return ReplyInspection(null,"неоднозначный заголовок ответа")
  val promptParts=turn.take(bot).filterNot{it.button}.map{normalized(it.text)}.filter{it.isNotBlank()}
@@ -33,8 +73,7 @@ fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
  // Chrome can expose duplicate text nodes and invisible formatting marks.
  // Accept only exact command text, never an arbitrary substring.
  val prompt=promptParts.joinToString(" ")
- val duplicated=promptParts.size>1 && promptParts.any{it==expected} && promptParts.all{it.equals(expected,ignoreCase=true)}
- if(prompt!=expected && !duplicated)return ReplyInspection(null,"команда не совпадает · частей: "+promptParts.size+" · длина: "+prompt.length+"/"+expected.length+" · точных: "+promptParts.count{it==expected}+" · размеры: "+promptParts.joinToString(","){it.length.toString()})
+ if(!matchesPrompt(promptParts,expected))return ReplyInspection(null,"команда не совпадает · частей: "+promptParts.size+" · длина: "+prompt.length+"/"+expected.length+" · точных: "+promptParts.count{it==expected}+" · размеры: "+promptParts.joinToString(","){it.length.toString()})
  val body=turn.drop(bot+1)
  val direct=body.indexOfFirst{it.button && actionLabel(it.text) in feedback}
  // A code block may expose its own Copy button. Prefer the last copy
@@ -47,7 +86,7 @@ fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
  return ReplyInspection(answer,if(answer==null)"пустой ответ" else "ответ найден")
 }
 
-fun userTurns(parts:List<WebPart>)=parts.count{
+fun userTurns(parts:List<WebPart>)=compactRoles(parts).count{
  it.role() in userHeadings
 }
 

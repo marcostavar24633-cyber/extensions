@@ -174,11 +174,15 @@ class AutomationAccessibility : AccessibilityService() {
    val button=buttons.single()
    if(targetRoot()?.key()!=root.key() || !button.refresh() || !button.isEnabled)return false
    val rect=android.graphics.Rect();button.getBoundsInScreen(rect)
-   if(lastSemanticArrow!=rect && button.performAction(Node.ACTION_CLICK)){
+   if(lastSemanticArrow==rect){
+    scrollDiagnostic+=" · ждём перемещения после нажатия"
+    return false
+   }
+   if(button.performAction(Node.ACTION_CLICK)){
     lastSemanticArrow=rect;scrollDiagnostic+=" · нажатие принято";refreshAfterAction=true;return true
    }
    scrollDiagnostic+=" · нажатие отклонено"
-   if(tapScrollArrow(button,root)){scrollDiagnostic+=" · касание стрелки";return true}
+   if(tapScrollArrow(button,root)){lastSemanticArrow=rect;scrollDiagnostic+=" · касание стрелки";return true}
   }
   if(buttons.isEmpty()){
    lastSemanticArrow=null
@@ -278,7 +282,7 @@ class AutomationAccessibility : AccessibilityService() {
    candidate==null->"Ожидаем конец ответа · "+replyDiagnostic+" · "+scrollDiagnostic
    else->"Проверяем стабильность ответа"
   }
-  return gate.observe(candidate,!state.ready,android.os.SystemClock.elapsedRealtime(),strict)?.also{acceptedAnswer=it}
+  return gate.observe(candidate,!state.ready,android.os.SystemClock.elapsedRealtime(),strict,webTurns)?.also{acceptedAnswer=it}
  }
  val preparingSend get()=staged!=null
  val awaitingDelivery get()=pendingWindow!=null
@@ -354,7 +358,7 @@ class AutomationAccessibility : AccessibilityService() {
   val expected=staged
   if(expected==null){
    sentCommand=command;acceptedAnswer=null
-   gate.begin(answer())
+   gate.begin(answer(),webTurns)
    fastReply.begin(webTurns)
    val controls=current.filter{it.sendControl()}
    val control=controls.singleOrNull()

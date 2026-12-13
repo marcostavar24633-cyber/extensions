@@ -16,4 +16,23 @@ class ChromePromptRegressionTest {
  @Test fun duplicateWithCase(){assertEquals("Готово",reply("Продолжай разработку","ПРОДОЛЖАЙ РАЗРАБОТКУ"))}
  @Test fun differentCommand(){assertNull(reply("Продолжай разработку другого проекта"))}
  @Test fun mixedNodes(){assertNull(reply("Продолжай разработку","Статус"))}
+ @Test fun splitCopies(){
+  assertEquals("Готово",reply("Продолжай разработку","Продолжай","разработку"))
+  assertEquals("Готово",reply("Продолжай","Продолжай","разработку","разработку"))
+  assertNull(reply("Продолжай","разработку","Продолжай"))
+ }
+ @Test fun roleAliases(){
+  val parts=listOf(WebPart("Вы",true),WebPart("Вы сказали:",true),WebPart("Статус"),
+   WebPart("ChatGPT",true),WebPart("ChatGPT сказал:",true),WebPart("Готово"),WebPart("Нравится",button=true))
+  assertEquals(1,userTurns(parts))
+  assertEquals("Готово",webReply(parts,"Статус"))
+  assertNull(webReply(parts+WebPart("ChatGPT",true),"Статус"))
+ }
+ @Test fun sameAnswerRequiresNewTurnAndStability(){
+  val gate=ResponseGate()
+  gate.begin("Готово",1)
+  for(count in listOf(null,1,3,2))assertNull(gate.observe("Готово",false,1000,false,count))
+  assertNull(gate.observe("Готово",false,2900,false,2))
+  assertEquals("Готово",gate.observe("Готово",false,3000,false,2))
+ }
 }
