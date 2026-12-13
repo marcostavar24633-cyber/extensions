@@ -378,7 +378,7 @@ class OverlayService : Service() {
     startActivity(Intent(this@OverlayService,UpdateActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
    }
   }
-  details.addView(update)
+  details.addView(update,details.indexOfChild(tabs)+1)
   Thread{
    runCatching{Updates.latest(applicationContext)}.getOrNull()?.let{release->
     update.post{update.text="Обновить приложение · ${release.code}"}
@@ -429,8 +429,10 @@ class OverlayService : Service() {
   details.addView(autoCollapse)
   details.addView(Switch(this).apply{text="Привязка к краю";isChecked=prefs.getBoolean("snapEdge",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("snapEdge",checked).apply()}})
   fun tab(index:Int){
-   for(i in 3 until details.childCount){
-    val group=when(i){in aiStart until aiEnd->1;in 2 until viewStart->0;else->2}
+   for(i in 1 until details.childCount){
+    val child=details.getChildAt(i)
+    if(child===modes || child===summary)continue
+    val group=when(i){in aiStart until aiEnd->1;in 1 until viewStart->0;else->2}
     details.getChildAt(i).visibility=if(group==index)View.VISIBLE else View.GONE
    }
    quickEditor.visibility=if(index==0 && editorOpen)View.VISIBLE else View.GONE
@@ -442,7 +444,7 @@ class OverlayService : Service() {
   }
   expand.setOnClickListener {
    val opening=scroll.visibility!=View.VISIBLE
-   if(opening)refreshTarget()
+   if(opening){refreshTarget();scroll.scrollTo(0,0)}
    if(!opening && editing && !save())return@setOnClickListener
    scroll.visibility=if(opening) View.VISIBLE else View.GONE
    expand.text=if(opening) "▲" else "▼"
