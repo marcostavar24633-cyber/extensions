@@ -19,8 +19,12 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  private var quickPausedAt:Long?=null
  private var quickSavedAnchor:Long?=null
  fun quickLabels()=quick.labels()
- fun enqueueQuick(command:String,label:String="Команда"):Boolean =
-  state.running && state.completed<settings().maxIterations && quick.enqueue(command,label)
+ private var quickOnly=false
+ fun enqueueQuick(command:String,label:String="Команда"):Boolean {
+  if(!quick.enqueue(command,label))return false
+  if(!state.running)begin(true)
+  return true
+ }
  private val antiStuck=AntiStuckEngine()
  private var intervalNote="Интервал"
  private var correctionStep=0
@@ -43,12 +47,17 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
   if(state.running)return
   val c=settings()
   if(c.command.isBlank()){publish(State(reason="Пустая команда"));return}
-  quick.clear();inFlight=null;quickFlight=false;quickResponse=false;quickPausedAt=null;quickSavedAnchor=null
+  quick.clear()
+  begin(false)
+ }
+ private fun begin(standalone:Boolean){
+  quickOnly=standalone
+  inFlight=null;quickFlight=false;quickResponse=false;quickPausedAt=null;quickSavedAnchor=null
   lostSince=null;intervalLostSince=null;rolloverSince=null;handoffCommand=null
   antiStuck.reset();correctionStep=0;responseDue=false;nextCommand=null
   lastConfirmed=null
   waitStarted=clock()
-  publish(State(running=true));later(0)
+  publish(State(running=true,completed=if(standalone)state.completed else 0));later(0)
  }
  fun stop(reason:String="Остановлено") {
   quick.clear();inFlight=null;quickFlight=false;quickResponse=false;quickPausedAt=null;quickSavedAnchor=null
@@ -65,7 +74,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    correctionStep=0
    intervalNote="Интервал"
   }
-  if(state.completed<c.maxIterations && handoffCommand==null && inFlight==null && !quickResponse){
+  if(!quickOnly && state.completed<c.maxIterations && handoffCommand==null && inFlight==null && !quickResponse){
    when(val transition=adapter.rollover()){
     Rollover.None->{if(rolloverSince!=null){stop("Переход в новый чат не подтверждён");return}}
     Rollover.Waiting->{
@@ -95,7 +104,8 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    stop(problem);return
   }
   lostSince=null
-  if(!responseDue && (c.command.isBlank()||state.completed>=c.maxIterations)){stop("Лимит или пустая команда");return}
+  if(!responseDue && quickOnly && quick.size==0){stop("Быстрые команды выполнены");return}
+  if(!responseDue && !quickOnly && (c.command.isBlank()||state.completed>=c.maxIterations)){stop("Лимит или пустая команда");return}
   val now=clock()
   val remaining=lastConfirmed?.let{(it+c.intervalSeconds.coerceIn(1,3600)*1000L-now).coerceAtLeast(0L)} ?: 0L
   if(!responseDue && inFlight==null && lastConfirmed!=null){
@@ -125,6 +135,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
     val intervention=AntiStuckEngine().evaluate(response,2,enabled=false).stop
     if(intervention!=null){stop(intervention);return}
     quickResponse=false;quick.confirmed()
+    if(quickOnly && quick.size==0){stop("Быстрые команды выполнены");return}
     val finished=clock()
     lastConfirmed=quickSavedAnchor?.let{it+(finished-(quickPausedAt ?: finished))} ?: finished
     quickSavedAnchor=null;quickPausedAt=null;waitStarted=finished
@@ -137,7 +148,10 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    correctionStep=decision.step
    intervalNote=decision.note.ifBlank{"Интервал"}
    if(decision.note.isNotBlank())publish(state.copy(reason=decision.note))
-   if(state.completed>=c.maxIterations){stop("Завершено");return}
+   if(state.completed>=c.maxIterations){
+    if(quick.size==0 || decision.command!=null){stop("Завершено");return}
+    quickOnly=true
+   }
    lastConfirmed=clock();waitStarted=clock()
    publish(state.copy(reason=intervalNote,remainingSeconds=c.intervalSeconds.coerceIn(1,3600)))
    later(1000L);return
@@ -152,6 +166,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    else -> nextCommand ?: c.command
   }
   if(inFlight==null){val selected=if(handoffCommand==null && nextCommand==null)quick.claim() else null;quickFlight=selected!=null;if(quickFlight){quickSavedAnchor=lastConfirmed;quickPausedAt=now;waitStarted=now};inFlight=selected ?: normalCommand}
+  if(quickOnly && !quickFlight){stop("Основной цикл остановлен");return}
   val command=requireNotNull(inFlight)
   lastConfirmed=null
   val result=try{adapter.attempt(command)}catch(e:Exception){Result.UNCERTAIN}

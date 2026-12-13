@@ -67,18 +67,30 @@ class OverlayService : Service() {
    queueLine.text="Очередь · "+labels.joinToString(" → ")
    queueLine.visibility=if(labels.isEmpty())View.GONE else View.VISIBLE
   }
+  var editing=false
   val shortcuts=QuickSettings(prefs)
   val quickBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;visibility=if(shortcuts.visible)View.VISIBLE else View.GONE}
-  val quickButtons=QuickCommands.presets.mapIndexed{index,label->
+  val quickButtons=QuickCommands.presets.indices.map{index->
    Button(this).apply{
     text=shortcuts.read(index).label;isAllCaps=false;textSize=10f;minWidth=0;minimumWidth=0;minHeight=dp(32)
     setPadding(dp(3),0,dp(3),0);setTextColor(-1);background=surface(0xff334155.toInt(),8)
-    isEnabled=false
     setOnClickListener{
+     val service=AutomationAccessibility.instance
+     val issue=when{
+      editing->"Сначала завершите редактирование"
+      service==null->"Разрешите автоматизацию"
+      service.bound==null->"Откройте ChatGPT и привяжите окно"
+      !running && service.discover()!=service.bound->"Вернитесь в привязанный чат"
+      else->null
+     }
+     if(issue!=null){
+      Toast.makeText(this@OverlayService,issue,Toast.LENGTH_LONG).show()
+      return@setOnClickListener
+     }
      val value=shortcuts.read(index).payload
      val accepted=engine?.enqueueQuick(value,text.toString())==true
      showQueue()
-     Toast.makeText(this@OverlayService,if(accepted)"В очереди: "+text else "Команда уже в очереди или сессия остановлена",Toast.LENGTH_SHORT).show()
+     Toast.makeText(this@OverlayService,if(accepted)"В очереди: "+text else "Команда уже добавлена или очередь заполнена",Toast.LENGTH_SHORT).show()
     }
     quickBar.addView(this,LinearLayout.LayoutParams(0,dp(36),1f))
    }
@@ -154,7 +166,6 @@ class OverlayService : Service() {
   var sessionLimit=prefs.getInt("maxIterations",100)
   val decisions=TextView(this).apply{text="Решений пока нет"}
   val events=mutableListOf<String>()
-  var editing=false
   var restorePanel=false
   var manualNotice=false
   val manualSend=RadioButton(this).apply{id=View.generateViewId();text="Вручную"}
@@ -237,7 +248,6 @@ class OverlayService : Service() {
    automationRunning=running
    if(changed)refreshTile()
    showQueue()
-   quickButtons.forEach{it.isEnabled=running}
    target.isEnabled=!running
    manualSend.isEnabled=!running;automatic.isEnabled=!running;shortcut.isEnabled=!running
    val service=AutomationAccessibility.instance
