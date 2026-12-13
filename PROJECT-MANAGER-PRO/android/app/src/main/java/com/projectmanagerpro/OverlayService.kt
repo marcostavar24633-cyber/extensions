@@ -292,7 +292,7 @@ class OverlayService : Service() {
    }
   })
   logs.addView(diagnostic)
-  var sessionLimit=prefs.getInt("maxIterations",100)
+  var sessionLimit=prefs.getInt("maxIterations",1000)
   val decisions=TextView(this).apply{text="Решений пока нет"}
   val events=mutableListOf<String>()
   var restorePanel=false
@@ -411,7 +411,7 @@ class OverlayService : Service() {
    if(!running && state.reason.isNotBlank())Toast.makeText(this,state.reason,Toast.LENGTH_SHORT).show()
   })
   status.setOnClickListener {
-   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(prefs.getBoolean("autoBind",true) && AutomationAccessibility.instance?.bindForegroundForAction()!=true)Toast.makeText(this,"Откройте однозначное окно ChatGPT",Toast.LENGTH_LONG).show() else if(AutomationAccessibility.instance?.bound==null || AutomationAccessibility.instance?.discover()!=AutomationAccessibility.instance?.bound)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { Toast.makeText(this,"Отправка · "+mode(),Toast.LENGTH_SHORT).show();sessionLimit=prefs.getInt("maxIterations",100); if(prefs.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
+   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(prefs.getBoolean("autoBind",true) && AutomationAccessibility.instance?.bindForegroundForAction()!=true)Toast.makeText(this,"Откройте однозначное окно ChatGPT",Toast.LENGTH_LONG).show() else if(AutomationAccessibility.instance?.bound==null || AutomationAccessibility.instance?.discover()!=AutomationAccessibility.instance?.bound)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { Toast.makeText(this,"Отправка · "+mode(),Toast.LENGTH_SHORT).show();sessionLimit=prefs.getInt("maxIterations",1000); if(prefs.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
   }
   tileToggle={status.performClick()}
   session.addView(command)
@@ -445,7 +445,7 @@ class OverlayService : Service() {
    presetBar.getChildAt(i).layoutParams=LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(2),0,dp(2),0)}
   }
   favorites.addView(presetBar)
-  val limit=EditText(this).apply { inputType=2; setText(prefs.getInt("maxIterations",100).toString()); hint="Максимум итераций" }
+  val limit=EditText(this).apply { inputType=2; setText(prefs.getInt("maxIterations",1000).toString()); hint="Максимум итераций" }
   val numbers=LinearLayout(this)
   fun numericField(title:String,field:EditText){
    val group=column()
