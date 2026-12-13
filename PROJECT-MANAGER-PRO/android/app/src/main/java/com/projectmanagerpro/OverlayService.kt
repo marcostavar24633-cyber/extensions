@@ -255,6 +255,12 @@ class OverlayService : Service() {
   details.addView(apply)
   fun focusPanel(on:Boolean){
    editing=on
+   if(!on){
+    root.findFocus()?.let{focused->
+     getSystemService(android.view.inputmethod.InputMethodManager::class.java).hideSoftInputFromWindow(focused.windowToken,0)
+     focused.clearFocus()
+    }
+   }
    params.flags=if(on) WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
    wm.updateViewLayout(root,params)
   }
@@ -281,6 +287,12 @@ class OverlayService : Service() {
    return true
   }
   apply.setOnClickListener{save()}
+  root.viewTreeObserver.addOnWindowFocusChangeListener{hasFocus->
+   if(!hasFocus && editing){root.post{if(editing && !root.hasWindowFocus() && root.isAttachedToWindow)save()}}
+  }
+  for(field in listOf(command,interval,limit,first,second))field.setOnEditorActionListener{_,action,event->
+   if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){save();true}else false
+  }
   val update=Button(this).apply{
    text="Обновить приложение"
    setOnClickListener{
