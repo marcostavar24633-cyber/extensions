@@ -16,6 +16,13 @@ class AutoClickTile : TileService() {
    updateTile()
   }
  }
+ @android.annotation.TargetApi(26)
+ @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
+ @Suppress("DEPRECATION")
+ private fun launchLegacy(intent:Intent) {
+  // The Intent overload is supported only on Android 8–13.
+  if(Build.VERSION.SDK_INT<34) startActivityAndCollapse(intent)
+ }
  override fun onClick() {
   super.onClick()
   unlockAndRun {
@@ -24,7 +31,7 @@ class AutoClickTile : TileService() {
    } else {
     val intent=Intent(this,MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     if(Build.VERSION.SDK_INT>=34) startActivityAndCollapse(PendingIntent.getActivity(this,42,intent,PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
-    else { @Suppress("DEPRECATION") startActivityAndCollapse(intent) }
+    else launchLegacy(intent)
    }
    refresh()
   }
