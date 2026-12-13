@@ -201,6 +201,18 @@ class OverlayService : Service() {
     Toast.makeText(this@OverlayService,"Снимки и текст узлов очищены",Toast.LENGTH_SHORT).show()
    }
   })
+  details.addView(Button(this).apply{
+   text="Скопировать диагностику JSON"
+   setOnClickListener{
+    val report=org.json.JSONObject()
+    report.put("schema",1)
+    report.put("version",runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull().orEmpty())
+    report.put("session",trace.report())
+    report.put("structure",runCatching{AutomationAccessibility.instance?.report()}.getOrNull().orEmpty())
+    getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("AutoClick Pro JSON",report.toString(2)))
+    Toast.makeText(this@OverlayService,"JSON скопирован без текста узлов",Toast.LENGTH_SHORT).show()
+   }
+  })
   var sessionLimit=prefs.getInt("maxIterations",100)
   val decisions=TextView(this).apply{text="Решений пока нет"}
   val events=mutableListOf<String>()
