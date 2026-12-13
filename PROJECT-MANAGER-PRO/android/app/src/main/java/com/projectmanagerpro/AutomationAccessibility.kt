@@ -124,6 +124,7 @@ class AutomationAccessibility : AccessibilityService() {
  private val gate=ResponseGate()
  fun interruptObservation()=gate.interruptObservation()
  private val fastReply=FastReply()
+ private var compactReply=false
  private var webTurns:Int?=null
  fun clearSession(){
   resetPending()
@@ -134,7 +135,7 @@ class AutomationAccessibility : AccessibilityService() {
  private var acceptedTurns:Int?=null
  fun intervalProblem():String? {
   val accepted=acceptedAnswer ?: return "Нет подтверждённого ответа"
-  val current=answer()
+  val current=answer(inspectChat().inputClear)
   return when { current==null -> "Ответ временно недоступен"; webTurns!=acceptedTurns -> "Изменилось число сообщений. Проверьте чат"; current==accepted -> null; else -> "Последний ответ изменился. Проверьте чат" }
  }
  private var lastFollowScroll=-3000L
@@ -204,7 +205,7 @@ class AutomationAccessibility : AccessibilityService() {
  fun completedResponse(strict:Boolean):String? {
   val state=inspectChat()
   if(state.generating)recordReplySnapshot("Этап: генерация ответа")
-  val candidate=if(state.ready)answer() else null
+  val candidate=if(state.ready)answer(state.inputClear) else null
   val eligible=gate.eligible(candidate,webTurns)
   val following=!eligible && (state.ready || state.generating) && followResponse()
   progress=when {
@@ -212,9 +213,10 @@ class AutomationAccessibility : AccessibilityService() {
    state.generating->"Ответ генерируется"
    candidate==null->"Ожидаем конец ответа · "+replyDiagnostic+" · "+scrollDiagnostic
    !eligible->"Ждём новый ответ · сообщений: "+(webTurns ?: "—")+" · "+scrollDiagnostic
+   compactReply->"Проверяем ответ · компактная панель · 5 с"
    else->"Проверяем стабильность ответа"
   }
-  return gate.observe(candidate,!state.ready,android.os.SystemClock.elapsedRealtime(),strict,webTurns)?.also{acceptedAnswer=it;acceptedTurns=webTurns}
+  return gate.observe(candidate,!state.ready,android.os.SystemClock.elapsedRealtime(),strict || compactReply,webTurns)?.also{acceptedAnswer=it;acceptedTurns=webTurns}
  }
  val preparingSend get()=staged!=null
  val awaitingDelivery get()=pendingWindow!=null
@@ -255,7 +257,7 @@ class AutomationAccessibility : AccessibilityService() {
    if(!snapshot.ready && !snapshot.generating && !snapshot.transientFocus)return fail(snapshot.reason)
    if(current.packageName?.toString()=="com.android.chrome" && !snapshot.generating){
     val empty=snapshot.inputClear
-    val candidate=if(empty)answer() else null
+    val candidate=if(empty)answer(true) else null
     if(fastReply.observe(webTurns,candidate,empty)){
      // Keep the original turn baseline through the stability check.
      resetPending()
@@ -293,6 +295,7 @@ class AutomationAccessibility : AccessibilityService() {
    recordReplySnapshot("Этап: подготовка отправки · длина команды "+command.length)
    sentCommand=command;acceptedAnswer=null;acceptedTurns=null
    gate.begin(answer(),webTurns)
+   promptEvidence="";completionEvidence=""
    fastReply.begin(webTurns)
    recordReplySnapshot("Этап: до ввода · сообщений "+webTurns)
    val controls=current.filter{it.sendControl()}
@@ -468,7 +471,8 @@ class AutomationAccessibility : AccessibilityService() {
  var capturePromptEvidence=false
   set(value){field=value;if(!value){promptEvidence="";completionEvidence=""}}
  fun diagnosticEvidence()=if(capturePromptEvidence)listOf(completionEvidence,promptEvidence).filter{it.isNotBlank()}.joinToString("\n---\n") else ""
- fun answer():String? {
+ private fun answer(clearComposer:Boolean=false):String? {
+  compactReply=false
   replyDiagnostic="Дерево ответа недоступно"
   webTurns=null
   val root=targetRoot() ?: return null
@@ -520,15 +524,19 @@ class AutomationAccessibility : AccessibilityService() {
   }
   if(web){
    webTurns=userTurns(parts)
-   val parsed=parseWebReply(parts,sentCommand.orEmpty())
+   val fresh=gate.newUserTurn(webTurns)
+   val parsed=parseWebReply(parts,sentCommand.orEmpty(),clearComposer && fresh)
+   compactReply=parsed.compact
+   // Never combine old prompt text with controls from a later poll.
+   promptEvidence="";completionEvidence=""
    replyDiagnostic=parsed.reason+" · элементов управления: "+parts.count{it.button}
    if(parsed.answer==null){
     val last=parts.indexOfLast{it.heading && it.text.trim().trimEnd(':').lowercase(java.util.Locale.ROOT) in setOf("you said","вы сказали","вы написали","вы")}
-    if(capturePromptEvidence && last>=0 && parsed.reason.startsWith("команда не совпадает")){
+    if(capturePromptEvidence && fresh && last>=0 && parsed.reason.startsWith("команда не совпадает")){
      val candidates=parts.drop(last+1).takeWhile{!it.heading}.filterNot{it.button}
      promptEvidence=candidates.take(8).mapIndexed{i,part->"Узел "+(i+1)+": "+part.text.take(256)}.joinToString("\n")
     }
-    if(capturePromptEvidence && last>=0 && parsed.reason.startsWith("не найдены действия завершённого ответа")){
+    if(capturePromptEvidence && fresh && last>=0 && parsed.reason.startsWith("не найдены действия завершённого ответа")){
      completionEvidence=parts.drop(last+1).dropWhile{!it.heading}.filter{it.button}
       .take(16).mapIndexed{i,part->"Кнопка "+(i+1)+": "+part.text.take(120)}.joinToString("\n")
     }

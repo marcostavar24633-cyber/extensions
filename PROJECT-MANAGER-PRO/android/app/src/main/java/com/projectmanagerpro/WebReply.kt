@@ -30,7 +30,23 @@ fun isReplyAction(value:String)=actionLabel(value) in feedback || actionLabel(va
 
 fun webReply(parts:List<WebPart>,command:String):String? = parseWebReply(parts,command).answer
 
-data class ReplyInspection(val answer:String?,val reason:String)
+data class ReplyInspection(val answer:String?,val reason:String,val compact:Boolean=false)
+
+// Realme may expose the composer immediately after the final Copy control.
+// Only a fresh user turn with a clear composer can use this weaker toolbar.
+private fun compactEnd(body:List<WebPart>):Int {
+ val buttons=body.indices.filter{body[it].button}
+ val index=buttons.singleOrNull{actionLabel(body[it].text) in copyLabels} ?: return -1
+ if(index<1 || !body[index].actionable)return -1
+ val tail=body.drop(index+1)
+ if(tail.any{!it.button && normalized(it.text).isNotBlank()})return -1
+ val labels=tail.filter{it.button}.map{actionLabel(it.text)}
+ if(labels.firstOrNull() !in setOf("добавить файлы и другое","add files and more"))return -1
+ val dictate=labels.indexOfFirst{it in setOf("диктовать","dictate")}
+ if(dictate !in 1..2 || !sendName(labels.getOrNull(dictate+1).orEmpty()))return -1
+ if(labels.count(::sendName)!=1)return -1
+ return index
+}
 // Merge only adjacent role aliases. A separated heading may mark a different turn.
 private fun compactRoles(raw:List<WebPart>):List<WebPart> {
  val out=ArrayList<WebPart>(raw.size)
@@ -76,7 +92,7 @@ private fun matchesPrompt(parts:List<String>,expected:String):Boolean {
   parts[1].length<expected.length
 }
 
-fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
+fun parseWebReply(parts:List<WebPart>,command:String,freshAndClear:Boolean=false):ReplyInspection {
  val compact=compactRoles(parts)
  if(command.isBlank())return ReplyInspection(null,"нет отправленной команды")
  val lastUser=compact.indexOfLast{it.role() in userHeadings}
@@ -138,10 +154,11 @@ fun parseWebReply(parts:List<WebPart>,command:String):ReplyInspection {
   actionLabel(body[i].text) in shareLabels && body[i-1].button && body[i-1].actionable &&
   actionLabel(body[i-1].text) in copyLabels &&
   body.drop(i+1).none{it.role() in botHeadings || it.role() in userHeadings}}?.minus(1) ?: -1
- val end=if(direct>=0)direct else if(copy>=0)copy else shared
+ val standard=if(direct>=0)direct else if(copy>=0)copy else shared
+ val end=if(standard<0 && freshAndClear)compactEnd(body) else standard
  if(end<1)return ReplyInspection(null,"не найдены действия завершённого ответа")
  val answer=body.take(end).filterNot{it.button}.joinToString("\n"){it.text}.takeIf{it.isNotBlank()}
- return ReplyInspection(answer,if(answer==null)"пустой ответ" else "ответ найден")
+ return ReplyInspection(answer,if(answer==null)"пустой ответ" else "ответ найден",compact=standard<0 && answer!=null)
 }
 
 fun userTurns(parts:List<WebPart>)=compactRoles(parts).count{
