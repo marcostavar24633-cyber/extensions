@@ -263,8 +263,9 @@ class OverlayService : Service() {
     restorePanel=false
    }
    if(!running)runCatching{AutomationAccessibility.instance?.clearSession()}.onFailure{trace.record(now,"Ошибка очистки сессии: "+it.javaClass.simpleName)}
-   status.text=if(running) "СТОП" else "ПУСК"
-   status.background=surface(if(running) 0xff15803d.toInt() else 0xffb91c1c.toInt(),14)
+   val mainActive=engine?.mainRunning()==true
+   status.text=if(mainActive) "СТОП" else if(running) "ОЧЕРЕДЬ" else "ПУСК"
+   status.background=surface(if(mainActive) 0xff15803d.toInt() else 0xffb91c1c.toInt(),14)
    summary.text=mode()+" · Подтверждено: "+state.completed+" "+state.reason+if(state.remainingSeconds>0) " · "+state.remainingSeconds+" с" else ""
    if(running)diagnostic.text="Окно · "+(service?.bound ?: "—")
    if(!running && root.isAttachedToWindow)diagnostic.text=runCatching{service?.report()}.getOrNull() ?: "Служба отключена"
