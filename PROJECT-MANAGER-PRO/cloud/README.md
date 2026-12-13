@@ -10,3 +10,9 @@ Cloud mode is independent of Android accessibility and existing ChatGPT sessions
 5. Android/PWA dashboard and signed update distribution.
 
 Deployment requires a Cloudflare account, authentication configuration and scoped credentials. No secrets belong in Git. Cloud mode must not claim to control existing ChatGPT chats.
+
+## Progress snapshots
+
+Authenticated GET /sessions/{id}/progress reads the configured GitHub branch and checks. The response retains head, observedAt, checks and truncated, and adds assessment. Each session stores its latest observation per repository and branch in Durable Object storage. Polling counts at most once per minute while all reported checks are successful. Three unchanged observations suggest review and five suggest another approved direction. This is advisory only. No jobs, writes to GitHub or changes of project are triggered. Missing, incomplete or running checks wait for evidence. A failed or cancelled check requires review.
+
+Run node --test and node --check src/index.js locally. These tests use injected responses and do not verify deployment or live Cloudflare credentials.

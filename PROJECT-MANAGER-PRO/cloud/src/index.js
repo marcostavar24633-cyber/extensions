@@ -1,4 +1,5 @@
 import { DurableObject } from "cloudflare:workers";
+import { assessSnapshot } from "./anti-stuck.js";
 import { inspectProgress } from "./progress.js";
 const json = (value,status=200) => Response.json(value,{status,headers:{"Cache-Control":"no-store"}});
 export default {
@@ -9,7 +10,7 @@ export default {
   if(new URL(request.url).pathname.endsWith("/progress")){
    if(request.method!=="GET")return json({error:"Method not allowed"},405);
    if(!env.GITHUB_REPOSITORY || !env.GITHUB_BRANCH || !env.GITHUB_TOKEN)return json({error:"GitHub not configured"},503);
-   try{return json(await inspectProgress(env.GITHUB_REPOSITORY,env.GITHUB_BRANCH,env.GITHUB_TOKEN));}catch{return json({error:"GitHub inspection failed"},502);}
+
   }
   return env.SESSIONS.get(env.SESSIONS.idFromName(match[1])).fetch(request);
  }
@@ -17,6 +18,20 @@ export default {
 export class Session extends DurableObject {
  async fetch(request){
   const storage=this.ctx.storage;
+  if(new URL(request.url).pathname.endsWith("/progress") && request.method==="GET"){
+   const {GITHUB_REPOSITORY:repo,GITHUB_BRANCH:branch,GITHUB_TOKEN:token}=this.env;
+   const key="progress:"+JSON.stringify([repo,branch]);
+   const started=Date.now();
+   try{
+    const snapshot=await inspectProgress(repo,branch,token);
+    return await storage.transaction(async tx=>{
+     const prior=await tx.get(key);
+     const record=assessSnapshot(prior,snapshot,started);
+     if(record!==prior)await tx.put(key,record);
+     return json({...record.snapshot,assessment:record.assessment});
+    });
+   }catch{return json({error:"GitHub inspection failed"},502);}
+  }
   if(request.method==="GET") return json(await storage.get("state") ?? {status:"stopped",revision:0,completed:0,command:"",interval:5});
   if(request.method!=="PATCH") return json({error:"Method not allowed"},405);
   let input;
