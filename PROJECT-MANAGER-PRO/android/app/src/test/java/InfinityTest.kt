@@ -179,6 +179,21 @@ class InfinityTest {
    assertEquals(2000,seen.size)
   }
  }
+ @Test fun deferredFailureSurvivesJournalEviction(){
+  val search=Recovery.Search()
+  search.guidance(1)
+  search.recordOutcome(false)
+  repeat(3998){search.guidance(1)}
+  assertTrue(search.recentAttempts().none{it.number==1L})
+  val retry=search.guidance(1)
+  assertTrue(retry.contains("поиск №1)"))
+  search.recordOutcome(true)
+  val next=search.guidance(1)
+  assertTrue(next.contains("основной сценарий"))
+  assertFalse(next.contains("Комбинация уже не дала"))
+  search.clear()
+  assertFalse(search.guidance(1).contains("Комбинация уже не дала"))
+ }
  @Test fun allUnverifiedCombinationsStillAllowNextCycle(){
   val search=Recovery.Search()
   repeat(2000){search.guidance(1);search.recordOutcome(false)}
