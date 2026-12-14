@@ -1,0 +1,26 @@
+name: Project Manager Cloud
+on:
+  push:
+    branches: [feature/autoclicker-safe-sessions, main]
+    paths:
+      - 'PROJECT-MANAGER-PRO/cloud/**'
+      - '.github/workflows/project-manager-cloud.yml'
+  pull_request:
+    paths:
+      - 'PROJECT-MANAGER-PRO/cloud/**'
+      - '.github/workflows/project-manager-cloud.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: PROJECT-MANAGER-PRO/cloud
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node --check src/index.js
+      - run: node --test

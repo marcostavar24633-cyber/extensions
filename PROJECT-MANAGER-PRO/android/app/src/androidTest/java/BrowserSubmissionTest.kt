@@ -1,0 +1,213 @@
+package com.projectmanagerpro
+
+import android.os.SystemClock
+import android.view.MotionEvent
+import android.view.InputDevice
+import android.accessibilityservice.AccessibilityServiceInfo
+import android.view.accessibility.AccessibilityNodeInfo as Node
+import android.webkit.WebView
+import androidx.test.core.app.ActivityScenario
+import androidx.test.platform.app.InstrumentationRegistry
+import org.junit.Test
+
+class BrowserSubmissionTest {
+ private val automation=InstrumentationRegistry.getInstrumentation().uiAutomation
+ private fun awaitNode(description:String,setup:(()->Unit)?=null,match:(Node)->Boolean):Node {
+  val deadline=SystemClock.elapsedRealtime()+15000
+  while(SystemClock.elapsedRealtime()<deadline){
+   setup?.invoke()
+   if(android.os.Build.VERSION.SDK_INT>=33)automation.clearCache()
+   val root=automation.rootInActiveWindow
+   if(root!=null && root.packageName.toString()=="com.projectmanagerpro.compat"){
+    nodes(root).singleOrNull(match)?.let{return it}
+   }
+   SystemClock.sleep(200)
+  }
+  val root=automation.rootInActiveWindow
+  val dump=if(root?.packageName?.toString()=="com.projectmanagerpro.compat")
+   nodes(root).joinToString{"${it.className} ${it.label()} visible=${it.isVisibleToUser} click=${it.canClick()}"} else "lost window"
+  error("Timed out waiting for $description | $dump")
+ }
+
+ @Test fun setupScreen(){
+  ActivityScenario.launch(MainActivity::class.java).use{scenario->
+   scenario.onActivity{activity->
+    val labels=mutableListOf<String>()
+    fun visit(v:android.view.View){
+     if(v is android.widget.Button && v.isShown)labels.add(v.text.toString())
+     if(v is android.view.ViewGroup)for(i in 0 until v.childCount)visit(v.getChildAt(i))
+    }
+    visit(activity.window.decorView)
+    check("Настроить всё" in labels && "Специальные возможности" in labels && "Поверх других приложений" in labels)
+   }
+  }
+ }
+
+ // A cold WebView may expose only the two container nodes. Recreate the
+ // local test document once before interaction, never replay a click.
+ private fun scrollFixture(scenario:ActivityScenario<MainActivity>,install:(MainActivity)->Unit,
+  name:String,match:(Node)->Boolean):Node {
+  scenario.onActivity{install(it)}
+  val deadline=SystemClock.elapsedRealtime()+8000
+  var restored=false
+  return awaitNode(name,{
+   if(!restored && SystemClock.elapsedRealtime()>=deadline){
+    restored=true
+    scenario.onActivity{install(it)}
+   }
+  },match)
+ }
+ @Test fun scrollToLatest(){
+  val instrumentation=InstrumentationRegistry.getInstrumentation()
+  instrumentation.runOnMainSync{WebView(instrumentation.targetContext.applicationContext).destroy()}
+  ActivityScenario.launch(MainActivity::class.java).use{scenario->
+   fun install(activity:MainActivity){
+    val page=WebView(activity)
+    activity.setContentView(page)
+    page.settings.blockNetworkLoads=true
+    page.settings.javaScriptEnabled=true
+    page.loadDataWithBaseURL(null,"""
+     <meta name="viewport" content="width=device-width, initial-scale=1">
+     <button onclick="window.scrollTo(0,document.body.scrollHeight)">Scroll to bottom</button>
+     <button>Send message</button>
+     <div style="height:500vh"></div><button>Latest reply</button>
+    ""","text/html","UTF-8",null)
+   }
+   val arrow=scrollFixture(scenario,::install,"scroll arrow"){n->n.isVisibleToUser && n.isClickable &&
+    ScrollControl.matches(listOfNotNull(n.contentDescription?.toString(),n.text?.toString()),null)}
+   check(arrow.performAction(Node.ACTION_CLICK))
+   awaitNode("visible reply after scroll"){it.isVisibleToUser && it.isClickable && it.label().contains("latest reply",true)}
+  }
+ }
+ @Test fun fixedArrowFallback(){
+  val instrumentation=InstrumentationRegistry.getInstrumentation()
+  instrumentation.runOnMainSync{WebView(instrumentation.targetContext.applicationContext).destroy()}
+  ActivityScenario.launch(MainActivity::class.java).use{scenario->
+   fun install(activity:MainActivity){
+    val page=WebView(activity)
+    activity.setContentView(page)
+    page.settings.blockNetworkLoads=true
+    page.settings.javaScriptEnabled=true
+    page.loadDataWithBaseURL(null,"""
+     <meta name="viewport" content="width=device-width, initial-scale=1">
+     <button style="position:fixed;top:10px" onclick="this.textContent='Still here'">Scroll to bottom</button>
+     <div style="height:130vh"></div><button>Reached footer</button>
+    ""","text/html","UTF-8",null)
+   }
+   val arrow=scrollFixture(scenario,::install,"stationary arrow"){it.isVisibleToUser && it.isClickable && it.label()=="scroll to bottom"}
+   check(arrow.performAction(Node.ACTION_CLICK))
+   awaitNode("ineffective click"){it.isVisibleToUser && it.isClickable && it.label()=="still here"}
+   val area=awaitNode("web scroll area"){it.isVisibleToUser && it.isScrollable &&
+    it.actionList.any{a->a.id==Node.ACTION_SCROLL_FORWARD || a.id==Node.AccessibilityAction.ACTION_SCROLL_DOWN.id}}
+   check(!area.scrollConversation(arrow.windowId+1))
+   check(area.scrollConversation(arrow.windowId))
+   awaitNode("footer after semantic scroll"){it.isVisibleToUser && it.isClickable && it.label()=="reached footer"}
+  }
+ }
+ @Test fun delayedWebSend()=exercise(false)
+ @Test fun keepComposerFocused()=exercise(true)
+
+ @Test fun rejectedOnBlurIsNotDelivery()=exercise(true,true)
+
+ @Test fun ctrlEnterWithoutBlur()=exercise(true,true,true)
+
+ @Test fun touchConfirmedArrow()=exercise(true,touch=true)
+
+ private fun exercise(requireFocus:Boolean,rejectOnBlur:Boolean=false,shortcut:Boolean=false,touch:Boolean=false){
+  // Cold WebView initialization can recreate the launcher. Initialize the
+  // provider before launching and restore the fixture on every new instance.
+  val instrumentation=InstrumentationRegistry.getInstrumentation()
+  val app=instrumentation.targetContext.applicationContext as android.app.Application
+  instrumentation.runOnMainSync{WebView(app).destroy()}
+  ActivityScenario.launch(MainActivity::class.java).use{scenario->
+   lateinit var page:WebView
+   lateinit var connection:android.view.inputmethod.InputConnection
+   fun install(activity:MainActivity){
+    page=WebView(activity)
+    activity.setContentView(page)
+    page.settings.blockNetworkLoads=true
+    page.settings.javaScriptEnabled=true
+    page.loadDataWithBaseURL(null,"""
+     <meta name="viewport" content="width=device-width, initial-scale=1">
+     <div role="textbox" aria-label="Ask anything" contenteditable="true" id="box"
+          style="padding:20px;border:1px solid black"></div>
+     <button hidden id="submitBtn" aria-label="Send message">Send message</button>
+     <p id="receipt"></p>
+     <script>
+      const editor=document.querySelector('#box'), btn=document.querySelector('#submitBtn');
+      let sent=0, touches=0;
+      btn.addEventListener('touchstart',()=>touches++);
+      editor.oninput=()=>{document.querySelector('#receipt').innerText='Input event';setTimeout(()=>btn.hidden=false,400);};
+      let enters=0;
+      // Model a mobile composer that invalidates a prepared control on early blur.
+      if($rejectOnBlur){
+       editor.onblur=()=>{btn.disabled=true;document.querySelector('#receipt').innerText='Blur rejected';};
+       btn.onmousedown=e=>e.preventDefault();
+      }
+      editor.onkeydown=e=>{
+       if(e.key!=='Enter')return;
+       if($shortcut && e.ctrlKey && !e.repeat && document.activeElement===editor){
+        e.preventDefault();
+        deliver();
+       }else enters++;
+      };
+      btn.onclick=()=>{if(!$shortcut)deliver();};
+      function deliver(){
+       if(($touch && touches!==1) || enters || editor.innerText.trim()!=='Continue')return;
+       document.querySelector('#receipt').innerText='Delivered '+(++sent);
+       editor.textContent='';
+       btn.disabled=true;
+      }
+     </script>
+    """.trimIndent(),"text/html","UTF-8",null)
+   }
+   scenario.onActivity{install(it)}
+   // Only the pre-input setup can be repeated, never a command or a click.
+   val input=awaitNode("editable",{
+    scenario.onActivity{if(page.context!==it && !page.isAttachedToWindow)install(it)}
+   }){it.editor()}
+   if(!input.isFocused)input.performAction(Node.ACTION_FOCUS)
+   SystemClock.sleep(1000)
+   check(input.refresh())
+   check(input.isFocused)
+   scenario.onActivity{
+    connection=checkNotNull(page.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+    check(connection.commitText("Continue",1))
+   }
+   val send=awaitNode("enabled send"){it.sendButton() && it.isEnabled}
+   check(!send.submitOnce(input,"Changed",true))
+   if(requireFocus){
+    SystemClock.sleep(1000)
+    val refreshed=awaitNode("same send with editor focused"){it.sendButton() && it.isEnabled}
+    check(refreshed==send && input.refresh() && input.isFocused)
+    if(touch){
+     val info=automation.serviceInfo
+     info.flags=info.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+     automation.serviceInfo=info
+     val stable=send.screenBox()
+     val point=checkNotNull(verifiedCenter(refreshed,input,stable,automation.windows,null,app.resources.displayMetrics.density))
+     val now=SystemClock.uptimeMillis()
+     for(action in listOf(MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP)){
+      val event=MotionEvent.obtain(now,SystemClock.uptimeMillis(),action,point.x.toFloat(),point.y.toFloat(),0)
+      event.source=InputDevice.SOURCE_TOUCHSCREEN
+      try{check(automation.injectInputEvent(event,true))}finally{event.recycle()}
+      SystemClock.sleep(65)
+     }
+    }else if(shortcut){
+     scenario.onActivity{ctrlEnter{event->check(connection.sendKeyEvent(event))}}
+    }else check(refreshed.submitOnce(input,"Continue",true))
+   }else check(send.submitOnce(input,"Continue",true))
+   if(rejectOnBlur && !shortcut){
+    awaitNode("rejected on blur"){it.text?.toString()=="Blur rejected" && it.childCount==0}
+    check(input.refresh())
+    val retained=input.text.toString().trimEnd('\n')=="Continue"
+    check(retained && receipt(1000,retained,false)==Receipt.WAIT_TEXT)
+    check(receipt(20000,retained,false)==Receipt.TIMEOUT_TEXT)
+    return@use
+   }
+   awaitNode("DOM receipt"){it.text?.toString()=="Delivered 1" && it.childCount==0}
+   check(input.refresh() && input.text.isNullOrBlank())
+   check(!send.submitOnce(input,"Continue",true))
+  }
+ }
+}

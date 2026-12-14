@@ -1,0 +1,616 @@
+package com.projectmanagerpro
+import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.GestureDescription
+import android.view.inputmethod.EditorInfo
+import android.view.accessibility.AccessibilityEvent
+
+import android.view.accessibility.AccessibilityNodeInfo as Node
+import android.view.accessibility.AccessibilityWindowInfo as Win
+
+class AutomationAccessibility : AccessibilityService() {
+ companion object {
+  var instance: AutomationAccessibility? = null
+   private set
+ }
+ override fun onServiceConnected(){super.onServiceConnected();instance=this}
+ private var recent:Target?=null
+ var bound:Target?=null
+  private set
+ private fun Node.key()=Target(packageName.toString(),windowId)
+ override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+  if(event?.eventType==AccessibilityEvent.TYPE_VIEW_CLICKED && !manual && pendingWindow==event.windowId &&
+    event.packageName?.toString()==bound?.pkg && event.eventTime>=dispatchTime && event.source==preparedButton)
+   clickObserved=true
+  if(event?.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && event.packageName?.toString()!=packageName)
+   recent=Target(event.packageName.toString(),event.windowId)
+ }
+ private fun foreground():Node? {
+  val active=rootInActiveWindow
+  if(active!=null && active.packageName?.toString()!=packageName)return active
+  if(active==null)return windows.singleOrNull{it.type==Win.TYPE_APPLICATION && it.isActive}?.root
+  val apps=windows.filter{it.type==Win.TYPE_APPLICATION}
+  val focused=apps.filter{it.isActive || it.isFocused}
+  return (if(focused.isEmpty())apps else focused).singleOrNull()?.root
+ }
+ fun discover():Target?=foreground()?.key()?.takeIf{it.supported}
+ fun bindForegroundForAction():Boolean {
+  val root=foreground() ?: return false
+  val target=root.key() ?: return false
+  if(!target.supported || !trusted(root) || preparingSend || awaitingDelivery)return false
+  if(foreground()?.key()!=target)return false
+  return bind(target)
+ }
+ fun bind(target:Target):Boolean {
+  if(discover()!=target)return false
+  bound=target
+  return true
+ }
+ fun inspectReplyOnly():String {
+  if(preparingSend || awaitingDelivery)return "Проверка недоступна во время отправки"
+  val state=inspectChat()
+  if(!state.ready || state.generating)return "Проверка: "+state.reason
+  val found=answer(state.inputClear,baselineOnly=true)!=null
+  return "Проверка без отправки · завершённый ответ="+found+" · "+replyDiagnostic
+ }
+ fun report():String {
+  val current=foreground()
+  val list=windows.take(8).joinToString{"#${it.id}/${it.type}"+(if(it.isActive)" A" else "")+(if(it.isFocused)" F" else "")}
+  return "Выбрано: ${bound ?: "—"}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+scrollDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.joinToString("\n---\n")
+ }
+ override fun onInterrupt() {}
+ override fun onDestroy(){if(instance===this)instance=null;super.onDestroy()}
+ private fun trusted(root:android.view.accessibility.AccessibilityNodeInfo):Boolean {
+  val pkg=root.packageName?.toString()
+  if(pkg=="com.openai.chatgpt")return true
+  if(pkg!="com.android.chrome")return false
+  val address=root.findAccessibilityNodeInfosByViewId("com.android.chrome:id/url_bar").singleOrNull() ?: return false
+  return address.isVisibleToUser && !address.isFocused && chatOrigin(address.text?.toString() ?: "")
+ }
+ private fun targetRoot():Node? = rootInActiveWindow?.takeIf{it.key()==bound && trusted(it)}
+ private fun Node.snapshot()=Composer(text?.toString().orEmpty(),hintText?.toString(),isShowingHintText,
+  bound?.pkg=="com.android.chrome",textSelectionStart,textSelectionEnd)
+ private fun Node.composerHint():Boolean {
+  val id=viewIdResourceName?.substringAfterLast('/')
+  val hint=(hintText ?: contentDescription ?: if(isShowingHintText)text else null)?.toString()?.lowercase(java.util.Locale.ROOT)
+  return id in setOf("prompt-textarea","composer","message_input") ||
+   knownHint(hint)
+ }
+ data class ChatState(val ready:Boolean,val reason:String,val transientFocus:Boolean=false,val commandPresent:Boolean=false,val generating:Boolean=false,val inputClear:Boolean=false)
+ private var refreshAfterAction=false
+ fun inspectChat():ChatState {
+  if(refreshAfterAction){
+   refreshAfterAction=false
+   if(android.os.Build.VERSION.SDK_INT>=33)clearCache()
+  }
+  val root=rootInActiveWindow
+  if(root==null || root.packageName?.toString()==packageName ||
+    windows.any{it.type==Win.TYPE_INPUT_METHOD && it.id==root.windowId}){
+   val otherApp=windows.any{it.type==Win.TYPE_APPLICATION && (it.isActive || it.isFocused) && it.id!=bound?.id}
+   return ChatState(false,"Ждём возврата фокуса в выбранное окно",!otherApp && bound!=null)
+  }
+  if(root.key()!=bound){
+   val snapshot=windows
+   val overlay=snapshot.singleOrNull{it.id==root.windowId}
+   val app=snapshot.singleOrNull{it.type==Win.TYPE_APPLICATION && (it.isActive || it.isFocused)}
+   if(bound!=null && app?.id==bound?.id && app?.root?.key()==bound &&
+     (overlay?.type==Win.TYPE_SYSTEM || overlay?.type==Win.TYPE_ACCESSIBILITY_OVERLAY))
+    return ChatState(false,"Системная панель поверх чата · ждём возврата фокуса",transientFocus=true)
+   return ChatState(false,"Вернитесь в выбранное окно или привяжите его")
+  }
+  if(!trusted(root))return ChatState(false,"Адрес не подтверждён. Откройте chatgpt.com в Chrome с видимой строкой адреса")
+  val tree=nodes(root)
+  if(tree.isEmpty())return ChatState(false,"Дерево окна неполное или слишком большое",transientFocus=true)
+  var editors=0
+  var knownComposer=false
+  var editorStructure=""
+  var sends=0
+  var busy=false
+  var field:Composer?=null
+  var disabled=false
+  for(node in tree){
+   if(node.isVisibleToUser){
+    val label=node.label()
+    if(node.canClick() && (label in setOf("stop generating response","остановить создание ответа","остановить генерацию ответа","stop","остановить","stop generating","stop response","остановить генерацию","остановить ответ","остановить потоковую передачу","stop streaming","stop streaming response") || node.viewIdResourceName?.substringAfterLast('/')=="stop-button"))busy=true
+    if(node.editor()){
+     editors++;knownComposer=node.composerHint()
+     field=node.snapshot()
+     editorStructure="класс=${node.className} · фокус=${node.isFocused} · редактируемый=${node.isEditable} · известный редактор=$knownComposer"
+    }
+    if(node.sendControl()){sends++;disabled=!node.isEnabled}
+   }
+
+  }
+  return when {
+   busy && staged!=null->ChatState(false,"Генерация началась до отправки")
+   pendingWindow!=null && editors==1 && field?.matchesInput(clickedText.orEmpty())==true->
+    ChatState(true,"Команда ещё в поле · повтор отключён",commandPresent=true)
+   pendingWindow!=null && editors==0->ChatState(true,"Ждём обновления поля")
+   busy && (pendingWindow==null || (editors==1 && field?.empty(true)==true))->ChatState(false,"Ответ генерируется",generating=true)
+   staged!=null && editors==0 && age()<10000->ChatState(true,"Ожидание поля")
+   editors==0 && bound?.pkg=="com.android.chrome" && staged==null && pendingWindow==null->{
+    refreshAfterAction=true
+    recordReplySnapshot("Редактор Chrome временно отсутствует · запрошено свежее дерево")
+    ChatState(false,"Редактор Chrome временно отсутствует · ждём восстановления",transientFocus=true)
+   }
+   editors!=1->ChatState(false,"Найдено полей: $editors · требуется одно")
+   sends>1->ChatState(false,"Несколько кнопок отправки")
+   staged!=null && field?.matchesInput(staged.orEmpty())==true->ChatState(true,"Ожидание кнопки отправки")
+   staged!=null->ChatState(false,"После ввода текст изменился · "+field?.diagnostic())
+   field?.canPrepare(sends,disabled,knownComposer)==true->ChatState(true,
+    (if(sends==0)"Поле готово · ждём кнопку после ввода" else "Поле готово")+" · "+field.diagnostic(),inputClear=true)
+   field?.empty(sends==1 && disabled)!=true->{
+    recordReplySnapshot("Редактор: $editorStructure · ${field?.diagnostic()} · отправка=$sends · отключена=$disabled")
+    ChatState(false,"Возможный черновик · ${field?.diagnostic()} · отправка: $sends, отключена: $disabled")
+   }
+   else->ChatState(false,"Поле чата не подтверждено")
+  }
+ }
+ private val gate=ResponseGate()
+ private val replyRefresh=ReplyRefresh()
+ fun interruptObservation()=gate.interruptObservation()
+ private val fastReply=FastReply()
+ private var observedGeneration=false
+ private var compactReply=false
+ private var webTurns:Int?=null
+ fun clearSession(){
+  resetPending()
+  sentCommand=null;acceptedAnswer=null;acceptedTurns=null;gate.begin(null);fastReply.begin(null)
+ }
+ private var sentCommand:String?=null
+ private var acceptedAnswer:String?=null
+ private var acceptedTurns:Int?=null
+ fun intervalProblem():String? {
+  val accepted=acceptedAnswer ?: return "Нет подтверждённого ответа"
+  val current=answer(inspectChat().inputClear)
+  return when { current==null -> "Ответ временно недоступен"; webTurns!=acceptedTurns -> "Изменилось число сообщений. Проверьте чат"; current==accepted -> null; else -> "Последний ответ изменился. Проверьте чат" }
+ }
+ private var lastFollowScroll=-3000L
+ private var scrollDiagnostic="Прокрутка ещё не проверена"
+ private val scrollPlan=ScrollPlan()
+ private fun Node.scrollArrow():Node? {
+  if(!isVisibleToUser || isEditable || isPassword)return null
+  val names=listOfNotNull(contentDescription?.toString(),text?.toString())
+  if(!ScrollControl.matches(names,viewIdResourceName?.substringAfterLast('/')))return null
+  var node=this
+  repeat(5){
+   if(node.windowId!=windowId || !node.isEnabled || !node.isVisibleToUser || node.isEditable || node.isPassword)return null
+   if(node.isClickable){
+    if(node!=this && node.className?.toString() !in setOf("android.widget.Button","android.widget.ImageButton"))return null
+    return node.takeUnless{it.sendControl()}
+   }
+   node=node.parent ?: return null
+  }
+  return null
+ }
+ private fun followResponse():Boolean {
+  val now=android.os.SystemClock.elapsedRealtime()
+  if(now-lastFollowScroll<2500)return false
+  val root=targetRoot() ?: return false
+  if(root.packageName?.toString()!="com.android.chrome")return false
+  val tree=nodes(root)
+  if(tree.isEmpty()){scrollDiagnostic="Прокрутка: дерево недоступно";lastFollowScroll=now;return false}
+  val buttons=linkedMapOf<Node,Node>()
+  val scrolls=mutableListOf<Node>()
+  val webScrolls=mutableListOf<Node>()
+  for(n in tree){
+   if(n.isEditable || n.isPassword)continue
+   if(n.isVisibleToUser){
+    n.scrollArrow()?.let{buttons[it]=n}
+    if(n.isScrollable && n.actionList.any{it.id==Node.ACTION_SCROLL_FORWARD || it.id==Node.AccessibilityAction.ACTION_SCROLL_DOWN.id}){
+     scrolls.add(n)
+     if(n.className?.toString()=="android.webkit.WebView")webScrolls.add(n)
+    }
+   }
+
+  }
+  lastFollowScroll=now
+  scrollDiagnostic="Прокрутка: стрелок ${buttons.size}, областей ${scrolls.size}, WebView ${webScrolls.size}"
+  val scroller=webScrolls.singleOrNull() ?: scrolls.singleOrNull()
+  val action=scrollPlan.next(buttons.size,scroller!=null)
+  if(action==ScrollPlan.Action.NONE){
+   scrollDiagnostic+=" · нет однозначной цели"
+   return false
+  }
+  if(action==ScrollPlan.Action.ARROW){
+   val (button,label)=buttons.entries.single()
+   if(!label.refresh() || !button.refresh() || label.scrollArrow()!=button ||
+      button.windowId!=root.windowId || targetRoot()?.key()!=root.key())return false
+   if(button.performAction(Node.ACTION_CLICK)){
+    scrollDiagnostic+=" · нажатие принято"
+    refreshAfterAction=true
+    return true
+   }
+   scrollDiagnostic+=" · нажатие отклонено"
+  }
+  if(scroller==null || !scroller.refresh() || targetRoot()?.key()!=root.key())return false
+  val moved=scroller.scrollConversation(root.windowId)
+  if(moved)refreshAfterAction=true
+  scrollDiagnostic+=if(moved)" · прокрутка принята" else " · прокрутка отклонена"
+  return moved
+ }
+ fun completedResponse(strict:Boolean):String? {
+  val state=inspectChat()
+  if(state.generating){observedGeneration=true;recordReplySnapshot("Этап: генерация ответа")}
+  val candidate=if(state.ready)answer(state.inputClear) else null
+  val virtualized=bound?.pkg=="com.android.chrome" && observedGeneration && state.ready && state.inputClear
+  val eligible=gate.eligible(candidate,webTurns,virtualized)
+  recordReplySnapshot(gate.diagnostic(candidate,webTurns,virtualized,android.os.SystemClock.elapsedRealtime())+" · готовность="+state.ready+" · пустое поле="+state.inputClear+" · генерация="+observedGeneration)
+  if(!eligible && state.ready && state.inputClear && observedGeneration){
+   val snapshot=gate.diagnostic(candidate,webTurns,virtualized,android.os.SystemClock.elapsedRealtime())+" · "+replyDiagnostic
+   if(firstReplyBlock.isEmpty())firstReplyBlock=snapshot
+   lastReplyBlock=snapshot
+  }
+  val refresh=android.os.Build.VERSION.SDK_INT>=33 && replyRefresh.due(
+   android.os.SystemClock.elapsedRealtime(),
+   !eligible && state.ready && state.inputClear && bound?.pkg=="com.android.chrome")
+  // The next poll starts with a fresh root and revalidates the origin and editor.
+  if(refresh)refreshAfterAction=true
+  val following=!refresh && !eligible && (state.ready || state.generating) && followResponse()
+  progress=when {
+   refresh->"Обновляем дерево Chrome · "+replyDiagnostic
+   following->"Прокручиваем к последнему ответу"
+   state.generating->"Ответ генерируется"
+   candidate==null->"Ожидаем конец ответа · "+replyDiagnostic+" · "+scrollDiagnostic
+   !eligible->"Ждём новый ответ · сообщений: "+(webTurns ?: "—")+" · "+scrollDiagnostic
+   compactReply->"Проверяем ответ · компактная панель · 5 с"
+   else->"Проверяем стабильность ответа"
+  }
+  return gate.observe(candidate,!state.ready,android.os.SystemClock.elapsedRealtime(),strict || compactReply,webTurns,virtualized)?.also{acceptedAnswer=it;acceptedTurns=webTurns}
+ }
+ val preparingSend get()=staged!=null
+ val awaitingDelivery get()=pendingWindow!=null
+ private var manual=false
+ private var route="Кнопка"
+ private var requestedFocus:Node?=null
+ private var preparedButton:Node?=null
+ private var preparedBounds:TapBounds?=null
+ private var gestureToken=0L
+ private var cancelled=false
+ private var clickObserved=false
+ private var dispatchTime=Long.MAX_VALUE
+ private fun actionStatus()=when {
+  route!="Стрелка"->route
+  clickObserved->"Стрелка · событие получено"
+  else->"Стрелка · нет события нажатия"
+ }
+ private var pendingWindow:Int?=null
+ private var pendingSince=0L
+ private var staged:String?=null
+ private var stagedEditor:Node?=null
+ private var clickedText:String?=null
+ var progress:String?=null
+  private set
+ private fun age()=android.os.SystemClock.elapsedRealtime()-pendingSince
+ private fun fail(reason:String):SessionEngine.Result {
+  progress=reason
+  return SessionEngine.Result.UNCERTAIN
+ }
+ fun resetPending(){replyRefresh.reset();scrollPlan.reset();gestureToken++;cancelled=false;preparedBounds=null;route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
+ internal fun attempt(command:String,manualSend:Boolean=false,shortcut:Boolean=false,panel:TapBounds?=null):SessionEngine.Result {
+  progress=null
+  pendingWindow?.let { window ->
+   if(cancelled)return fail("Android отменил касание. Повтор отключён")
+   val current=targetRoot() ?: return SessionEngine.Result.UNCERTAIN
+   if(current.windowId!=window || !trusted(current)){resetPending();return SessionEngine.Result.UNCERTAIN}
+   val snapshot=inspectChat()
+   if(!snapshot.ready && !snapshot.generating && !snapshot.transientFocus)return fail(snapshot.reason)
+   if(current.packageName?.toString()=="com.android.chrome" && !snapshot.generating){
+    val empty=snapshot.inputClear
+    val candidate=if(empty)answer(true) else null
+    if(fastReply.observe(webTurns,candidate,empty)){
+     // Keep the original turn baseline through the stability check.
+     resetPending()
+     return SessionEngine.Result.CONFIRMED
+    }
+   }
+   if(manual && !snapshot.generating){
+    if(age()>=60000L)return fail("Ручная отправка не подтверждена за минуту")
+    progress=if(snapshot.commandPresent)"Нажмите стрелку отправки в чате" else "Ждём ответ после ручной отправки"
+    return SessionEngine.Result.WAIT
+   }
+   progress=when(receipt(if(manual)0L else age(),snapshot.commandPresent,snapshot.generating)){
+    Receipt.CONFIRMED->{observedGeneration=snapshot.generating;resetPending();return SessionEngine.Result.CONFIRMED}
+    Receipt.TIMEOUT_TEXT->return fail("${actionStatus()} · текст остался в поле. Проверьте историю. Повтор отменён")
+    Receipt.TIMEOUT_RESPONSE->return fail("${actionStatus()} · ответ не подтверждён за 20 с. Проверьте историю. Повтор отменён")
+    Receipt.WAIT_TEXT->"${actionStatus()} · текст ещё в поле"
+    Receipt.WAIT_RESPONSE->"$route · ждём подтверждение ответа"
+   }
+   return SessionEngine.Result.WAIT
+  }
+  val state=inspectChat()
+  if(!state.ready)return if(state.reason=="Ответ генерируется") SessionEngine.Result.WAIT else SessionEngine.Result.BLOCKED
+  val root=targetRoot() ?: return SessionEngine.Result.BLOCKED
+  if(!trusted(root))return SessionEngine.Result.BLOCKED
+  val current=nodes(root)
+  if(current.isEmpty())return fail("Неполное дерево перед вводом · отправка отменена")
+  val editor=current.singleOrNull{it.editor()} ?: run {
+   if(staged!=null && current.isNotEmpty() && current.none{it.editor()} && age()<10000){
+    progress="Ожидание поля после ввода";return SessionEngine.Result.WAIT
+   }
+   return fail("Поле ввода потеряно или неоднозначно")
+  }
+  val expected=staged
+  if(expected==null){
+   recordReplySnapshot("Этап: подготовка отправки · длина команды "+command.length)
+   observedGeneration=false
+   val previousAnswer=answer(baselineOnly=true)
+   sentCommand=command;acceptedAnswer=null;acceptedTurns=null
+   firstReplyBlock="";lastReplyBlock=""
+   gate.begin(previousAnswer,webTurns)
+   promptEvidence="";completionEvidence=""
+   fastReply.begin(webTurns)
+   recordReplySnapshot("Этап: до ввода · сообщений "+webTurns)
+   val controls=current.filter{it.sendControl()}
+   val control=controls.singleOrNull()
+   val disabled=control!=null && control.refresh() && control.sendControl() && !control.isEnabled
+   if(targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.editor() ||
+     !editor.snapshot().canPrepare(controls.size,disabled,editor.composerHint()))return SessionEngine.Result.BLOCKED
+   if(bound?.pkg=="com.android.chrome" && !editor.isFocused && requestedFocus==null &&
+     editor.actionList.any{it.id==Node.ACTION_FOCUS}){
+    requestedFocus=editor
+    editor.performAction(Node.ACTION_FOCUS)
+    progress="Фокусируем поле Chrome · проверяем повторно"
+    return SessionEngine.Result.WAIT
+   }
+   if(requestedFocus!=null && editor!=requestedFocus && !editor.composerHint())return fail("После фокусировки изменилось поле")
+   // Select exactly one insertion method before writing. Never fall back after commitText.
+   val connection=if(android.os.Build.VERSION.SDK_INT>=33 && bound?.pkg=="com.android.chrome" &&
+     editor.isFocused && editor.textSelectionStart==0 && editor.textSelectionEnd==0 &&
+     inputMethod?.currentInputStarted==true && inputMethod?.currentInputEditorInfo?.packageName==bound?.pkg &&
+     root.findFocus(Node.FOCUS_INPUT)==editor)inputMethod?.currentInputConnection else null
+   if(shortcut && (android.os.Build.VERSION.SDK_INT<33 || connection==null))
+    return fail("Ctrl+Enter недоступен. Откройте клавиатуру в пустом поле Chrome")
+   if(android.os.Build.VERSION.SDK_INT>=33 && connection!=null){
+    if(targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.isFocused ||
+      !editor.snapshot().canPrepare(controls.size,disabled,editor.composerHint()))return fail("Поле изменилось перед вводом")
+    connection.commitText(command,1,null)
+    progress="Ввод через редактор Chrome · ждём кнопку"
+   }else{
+    if(!editor.enterCommand(command))return fail("Android не подтвердил ввод текста")
+    progress="Ввод через Android · ждём кнопку"
+   }
+   refreshAfterAction=true
+   manual=manualSend
+   staged=command;stagedEditor=editor;pendingSince=android.os.SystemClock.elapsedRealtime()
+   return SessionEngine.Result.WAIT
+  }
+  // Wait for Chrome to render the enabled control without repeating SET_TEXT.
+  if(command!=expected)return fail("Команда изменена до отправки")
+  if(editor!=stagedEditor && !editor.composerHint())return fail("После ввода изменилось поле чата")
+  if(!editor.snapshot().matchesInput(expected))return fail("Текст изменился до отправки")
+  if(manual){
+   clickedText=expected
+   staged=null;stagedEditor=null
+   pendingWindow=root.windowId
+   pendingSince=android.os.SystemClock.elapsedRealtime()
+   progress="Нажмите стрелку отправки в чате"
+   return SessionEngine.Result.WAIT
+  }
+  // Chrome can reflow its virtual controls while the IME is opening.
+  // Never send Back or press a second time. Re-read everything on the next tick.
+  val chrome=bound?.pkg=="com.android.chrome"
+  val controls=current.filter{it.sendControl()}
+  val send=controls.singleOrNull()
+  val elapsed=age()
+  val imeSend=android.os.Build.VERSION.SDK_INT>=33 && inputMethod?.currentInputEditorInfo?.let{
+   explicitSend(it.packageName,it.imeOptions,it.actionId)
+  }==true
+  val editorOnly=chrome && editorOnlyAllowed(elapsed,controls.size,editor.isFocused,shortcut,imeSend,editor.hasSendAction())
+  if(!editorOnly){
+   val status=sendReady(elapsed,controls.size,send!=null && send.isEnabled && send.sendButton())
+   if(status!=null){
+    preparedButton=null
+    if(elapsed>=10000 || controls.size>1)return fail(status+" · "+current.buttonReport())
+    progress="$status · ${elapsed/1000}/10 с"
+    return SessionEngine.Result.WAIT
+   }
+   if(send==null || targetRoot()?.key()!=root.key() || !editor.refresh() || !editor.editor() ||
+     !editor.snapshot().matchesInput(expected) || !send.refresh() || !send.isEnabled || !send.sendButton())
+    return fail("Перед нажатием изменились окно, поле или кнопка")
+   if(preparedButton!=send){
+    preparedButton=send
+    preparedBounds=send.screenBox()
+    // Do not move focus off the editor: blur can hide the IME and replace the button.
+    refreshAfterAction=true
+    progress="Проверяем стрелку без смены фокуса"
+    return SessionEngine.Result.WAIT
+   }
+  }
+  val active=targetRoot() ?: return fail("Фокус изменился до отправки")
+  if(active.key()!=root.key())return fail("Окно изменилось до отправки")
+  if(chrome && !shortcut && !editorOnly){
+   val button=send ?: return fail("Стрелка исчезла")
+   val livePanel=panel ?: return fail("Не определены границы панели")
+   if(preparedBounds!=button.screenBox())return fail("Стрелка сместилась. Касание отменено")
+   if(!inspectChat().ready || targetRoot()?.key()!=active.key() || !editor.refresh() ||
+     !editor.editor() || !editor.snapshot().matchesInput(expected))
+    return fail("Перед касанием изменились чат или текст")
+   val point=verifiedCenter(button,editor,preparedBounds,windows,livePanel,resources.displayMetrics.density)
+    ?: return fail("Стрелка перекрыта или вышла за границы окна. Касание отменено")
+   if(targetRoot()?.key()!=active.key())return fail("Перед касанием изменилось окно")
+   return tapOnce(point,expected,root.windowId)
+  }
+  // Pin the attempt before dispatch. A late response cannot trigger a second path.
+  staged=null;stagedEditor=null
+  clickedText=expected
+  pendingWindow=root.windowId
+  pendingSince=android.os.SystemClock.elapsedRealtime()
+  dispatchTime=android.os.SystemClock.uptimeMillis()
+  if(android.os.Build.VERSION.SDK_INT>=33 && chrome && editor.isFocused &&
+    active.findFocus(Node.FOCUS_INPUT)==editor && inputMethod?.currentInputStarted==true){
+   val ime=inputMethod
+   val info=ime?.currentInputEditorInfo
+   val connection=ime?.currentInputConnection
+   if(info!=null && connection!=null && info.packageName==bound?.pkg &&
+     (shortcut || explicitSend(info.packageName,info.imeOptions,info.actionId))){
+    if(!editor.refresh() || !editor.editor() || !editor.isFocused || !editor.snapshot().matchesInput(expected) ||
+      (!editorOnly && (send==null || !send.refresh() || !send.isEnabled || !send.sendButton())) || targetRoot()?.findFocus(Node.FOCUS_INPUT)!=editor)
+     return fail("Изменился редактор перед отправкой")
+    if(shortcut){
+     route="Ctrl+Enter"
+     ctrlEnter{connection.sendKeyEvent(it)}
+    }else{
+     route="Действие «Отправить»"
+     connection.performEditorAction(EditorInfo.IME_ACTION_SEND)
+    }
+    refreshAfterAction=true
+    progress="$route · ждём подтверждение"
+    return SessionEngine.Result.WAIT
+   }
+  }
+  if(!shortcut && chrome && android.os.Build.VERSION.SDK_INT>=30 && editor.hasSendAction()){
+   if(!editor.refresh() || !editor.hasSendAction() || !editor.snapshot().matchesInput(expected) ||
+     targetRoot()?.findFocus(Node.FOCUS_INPUT)!=editor)return fail("Изменилось действие редактора")
+   route="Редактор · Отправить"
+   if(!editor.performAction(Node.AccessibilityAction.ACTION_IME_ENTER.id))return fail("Редактор отклонил отправку. Повтор отменён")
+   refreshAfterAction=true
+   progress="$route · ждём подтверждение"
+   return SessionEngine.Result.WAIT
+  }
+  if(send==null)return fail("Редактор не подтвердил действие отправки")
+  if(shortcut)return fail("Фокус Chrome потерян. Ctrl+Enter отменён")
+  route="Стрелка"
+  if(targetRoot()?.key()!=root.key() || !send.submitOnce(editor,expected,chrome))
+   return fail("Android не подтвердил нажатие. Повтор отменён")
+  refreshAfterAction=true
+  progress="$route · отправка не подтверждена"
+  return SessionEngine.Result.WAIT
+ }
+ private fun tapOnce(point:TapBounds,expected:String,window:Int):SessionEngine.Result {
+  val path=android.graphics.Path().apply{moveTo(point.x.toFloat(),point.y.toFloat())}
+  val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,65)).build()
+  val token=++gestureToken
+  // Mark in flight before dispatch. Neither callback is a delivery receipt.
+  staged=null;stagedEditor=null;clickedText=expected
+  pendingWindow=window;pendingSince=android.os.SystemClock.elapsedRealtime()
+  dispatchTime=android.os.SystemClock.uptimeMillis()
+  route="Касание запрошено"
+  val accepted=dispatchGesture(gesture,object:GestureResultCallback(){
+   override fun onCompleted(gestureDescription:GestureDescription){
+    if(gestureToken==token){route="Касание выполнено";refreshAfterAction=true}
+   }
+   override fun onCancelled(gestureDescription:GestureDescription){
+    if(gestureToken==token)cancelled=true
+   }
+  },null)
+  if(!accepted)return fail("Android отклонил касание. Проверьте службу специальных возможностей")
+  progress="Одно касание · ждём подтверждение"
+  return SessionEngine.Result.WAIT
+ }
+ private var replyDiagnostic="Ответ ещё не проверен"
+ private var replyStructure=""
+ private val replyHistory=ArrayDeque<String>()
+ private var lastReplySnapshot=""
+ fun clearDiagnosticHistory(){
+  replyHistory.clear();firstReplyBlock="";lastReplyBlock="";lastReplySnapshot="";replyStructure="";promptEvidence="";completionEvidence=""
+  replyDiagnostic="Ответ ещё не проверен"
+  scrollDiagnostic="Прокрутка ещё не проверена"
+ }
+ private fun recordReplySnapshot(value:String){
+  if(value==lastReplySnapshot)return
+  lastReplySnapshot=value
+  if(replyHistory.size>=40)replyHistory.removeFirst()
+  replyHistory.addLast(android.os.SystemClock.elapsedRealtime().toString()+" ms · "+value)
+ }
+ private var firstReplyBlock=""
+ private var lastReplyBlock=""
+ private var promptEvidence=""
+ private var completionEvidence=""
+ var capturePromptEvidence=true
+  set(value){field=value;if(!value){promptEvidence="";completionEvidence=""}}
+ fun diagnosticEvidence()=if(capturePromptEvidence)listOf(completionEvidence,promptEvidence).filter{it.isNotBlank()}.joinToString("\n---\n") else ""
+ private fun answer(clearComposer:Boolean=false,baselineOnly:Boolean=false):String? {
+  compactReply=false
+  replyDiagnostic="Дерево ответа недоступно"
+  webTurns=null
+  val root=targetRoot() ?: return null
+  if(!trusted(root)||inspectChat().reason=="Ответ генерируется")return null
+  val q=java.util.ArrayDeque<android.view.accessibility.AccessibilityNodeInfo>();q.add(root)
+  val web=root.packageName?.toString()=="com.android.chrome"
+  val parts=mutableListOf<WebPart>()
+  val structure=mutableListOf<String>()
+  val answers=mutableListOf<String>();val visited=hashSetOf<Node>()
+  while(q.isNotEmpty()){
+   val n=q.removeFirst()
+   if(!visited.add(n))continue
+   if(visited.size>TREE_LIMIT){replyDiagnostic="Превышен предел дерева";return null}
+   val id=n.viewIdResourceName?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
+   if(n.isEditable || n.isPassword)continue
+   if(web){
+    val names=listOfNotNull(n.contentDescription?.toString(),n.text?.toString(),
+     if(android.os.Build.VERSION.SDK_INT>=28)n.tooltipText?.toString() else null,
+     n.actionList.firstOrNull{it.id==Node.ACTION_CLICK}?.label?.toString())
+    val actionable=n.canClick()
+    // Chrome sometimes exposes the accessible label only on the sole
+    // unclickable icon child of an otherwise unnamed clickable control.
+    val composerLabel=if(actionable || n.childCount==0 || n.className=="android.widget.Button")names.firstOrNull{it.length<100 && composerAction(it)} else null
+    val iconAction=!actionable && n.childCount==0 && (isPromptControl(names,true,null) || composerLabel!=null) &&
+     n.parent?.let{it.windowId==root.windowId && it.childCount==1 && it.canClick() &&
+      !it.isEditable && it.label().isBlank()}==true
+    val button=n.className?.toString() in setOf("android.widget.Button","android.widget.ImageButton") ||
+     isPromptControl(names,actionable || iconAction,id) || (actionable && names.any(::isReplyAction)) ||
+     ((actionable || iconAction) && composerLabel!=null)
+    val heading=(android.os.Build.VERSION.SDK_INT>=28 && n.isHeading) || n.className?.toString()=="android.widget.Heading"
+    val content=if(button)names.firstOrNull(::isReplyAction) ?: composerLabel ?: names.firstOrNull{it.isNotBlank()} else if(heading)n.contentDescription?.takeIf{it.isNotBlank()} ?: n.text else n.text
+    if(content!=null && content.isNotBlank() && (heading || button || n.childCount==0)){
+     val rect=android.graphics.Rect();n.getBoundsInScreen(rect)
+     val parent=n.parent
+     structure.add("#"+parts.size+" class="+n.className+" parent="+parent?.className+" siblings="+parent?.childCount+" visible="+n.isVisibleToUser+" bounds="+rect.toShortString()+" length="+content.length+" heading="+heading+" button="+button+" click="+actionable)
+     parts.add(WebPart(content.toString(),heading,button,actionable || iconAction,
+      when{
+       id=="copy-turn-action-button"->"кнопка ответа"
+       id=="edit-turn-action-button"->"управление"
+       n.parent?.canClick()==true->"дочерний узел действия"
+       n.parent?.childCount==1->"единственный дочерний"
+       n.parent!=null->"соседний текст"
+       else->"без родителя"
+      }))
+    }
+    if(button)continue
+   }
+   if(n.isVisibleToUser&&id in setOf("assistant_message","assistant_response","assistant_message_text")){
+    n.text?.toString()?.takeIf{it.isNotBlank()}?.let{answers.add(it)}
+   }
+   for(i in n.childCount-1 downTo 0)q.addFirst(n.getChild(i) ?: return null)
+  }
+  if(web){
+   webTurns=userTurns(parts)
+   val fresh=gate.newUserTurn(webTurns)
+   val parsed=parseWebReply(parts,sentCommand.orEmpty(),clearComposer && fresh,observedGeneration,baselineOnly)
+   if(!baselineOnly){
+    // Shadow inspection never supplies a candidate to the sending gate.
+    val shadow=parseWebReply(parts,sentCommand.orEmpty(),clearComposer && observedGeneration,observedGeneration,false)
+    val comparison=when {
+     parsed.answer==null && shadow.answer!=null->"только наблюдатель"
+     parsed.answer!=null && shadow.answer==null->"только основной"
+     parsed.answer==null->"оба не распознали"
+     parsed.answer==shadow.answer->"совпадение"
+     else->"различие"
+    }
+    recordReplySnapshot("Наблюдатель: "+comparison+" · основной="+(parsed.answer!=null)+" · альтернативный="+(shadow.answer!=null)+" · компактный="+shadow.compact)
+   }
+   compactReply=parsed.compact
+   // Never combine old prompt text with controls from a later poll.
+   promptEvidence="";completionEvidence=""
+   replyDiagnostic=parsed.reason+" · ход "+gate.turnDiagnostic(webTurns)+
+    " · поле "+(if(clearComposer)"пустое" else "не подтверждено")+" · генерация "+(if(observedGeneration)"была" else "не замечена")+
+    " · элементов управления: "+parts.count{it.button}
+   if(parsed.answer==null){
+    if(parsed.reason.startsWith("не найдены действия"))replyDiagnostic+=" · "+toolbarSummary(parts)
+    val last=parts.indexOfLast{it.heading && it.text.trim().trimEnd(':').lowercase(java.util.Locale.ROOT) in setOf("you said","вы сказали","вы написали","вы")}
+    if(capturePromptEvidence && fresh && last>=0 && parsed.reason.startsWith("команда не совпадает")){
+     val candidates=parts.drop(last+1).takeWhile{!it.heading}.filterNot{it.button}
+     promptEvidence=candidates.take(8).mapIndexed{i,part->"Узел "+(i+1)+": "+part.text.take(256)}.joinToString("\n")
+    }
+    if(capturePromptEvidence && fresh && last>=0 && parsed.reason.startsWith("не найдены действия завершённого ответа")){
+     completionEvidence=parts.drop(last+1).dropWhile{!it.heading}.filter{it.button}
+      .take(16).mapIndexed{i,part->"Кнопка "+(i+1)+": "+part.text.take(120)}.joinToString("\n")
+    }
+    replyStructure="Версия "+runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull()+" · сообщений "+webTurns+"\n"+replyDiagnostic+"\n"+structure.drop(last.coerceAtLeast(0)).take(40).joinToString("\n")
+   }
+   recordReplySnapshot(if(parsed.answer==null)replyStructure else "Ответ найден · сообщений "+webTurns+" · элементов управления "+parts.count{it.button})
+   return parsed.answer
+  }
+  return answers.lastOrNull()
+ }
+}

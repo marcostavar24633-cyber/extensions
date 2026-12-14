@@ -252,6 +252,8 @@
     return 'keyboard-enter';
   }
   async function sendText(text){
+    const page=location.href;
+    if(location.origin!=="https://chatgpt.com")return {ok:false,error:"Сайт не подтверждён."};
     const command=String(text||'').trim();
     if(!command)return {ok:false,error:'Команда для отправки пуста.'};
     const composer=findComposer();
@@ -259,6 +261,8 @@
       const candidates=[...document.querySelectorAll('main [contenteditable], main textarea, main [role="textbox"]')];
       return {ok:false,error:`Видимое поле ввода ChatGPT не найдено. Кандидатов в main: ${candidates.length}. Обновите вкладку ChatGPT и убедитесь, что чат открыт.`};
     }
+    if(stopGeneratingButton())return {ok:false,error:'Ответ ещё генерируется.'};
+    if(composerText(composer).trim())return {ok:false,error:'В редакторе есть черновик. Автоматическая отправка отменена.'};
     const beforeCount=userMessages().length;
     const beforeAssistantCount=assistantMessages().length;
     let actual='';
@@ -267,6 +271,7 @@
 
     await sleep(150);
     let button=await waitForSendButton(composer);
+    if(location.href!==page || composer!==findComposer() || stopGeneratingButton() || composerText(composer)!==actual || userMessages().length!==beforeCount)return {ok:false,error:"Окно, черновик или состояние чата изменились. Отправка отменена."};
     let method='button-click';
     lastSendAttempt={at:Date.now(),beforeCount,beforeAssistantCount,text:command,attempts:1};
     if(button && !button.disabled && button.getAttribute('aria-disabled')!=='true') button.click();
@@ -283,14 +288,9 @@
     }
     if(remaining!==command)return {ok:false,error:`После первой попытки в редакторе неожиданное содержимое: «${remaining}». Повтор отменён.`};
 
-    await sleep(700);
-    button=await waitForSendButton(composer);
-    lastSendAttempt={at:Date.now(),beforeCount,beforeAssistantCount,text:command,attempts:2};
-    if(button && !button.disabled && button.getAttribute('aria-disabled')!=='true') { button.click(); method='automatic-retry-after-2s'; }
-    else method=submitByKeyboard(composer);
-    confirmation=await waitForSubmitted(beforeCount,composer,5000,command);
-    if(confirmation.ok)return {ok:true,submitted:true,method,attempts:2,text:command};
-    return {ok:false,error:`ChatGPT не подтвердил отправку после двух попыток. Поле ввода: ${composer.tagName}#${composer.id||'-'}, текст в поле: ${composerText(composer).slice(0,180)||'(пусто)'}, кнопка отправки: ${sendButtonFor(composer)?'найдена':'не найдена'}.`};
+    confirmation=await waitForSubmitted(beforeCount,composer,10000,command);
+    if(confirmation.ok)return {ok:true,submitted:true,method,attempts:1,text:command};
+    return {ok:false,error:'Отправка не подтверждена. Автоматический повтор запрещён во избежание дубликатов.'};
   }
   async function sendNext(){return sendText('далее');}
   function buildNextAction(){
