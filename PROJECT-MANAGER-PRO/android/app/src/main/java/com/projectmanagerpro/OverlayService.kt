@@ -93,6 +93,7 @@ class OverlayService : Service() {
   root.addView(bar,LinearLayout.LayoutParams(-1,-2))
   val installedVersion=runCatching{packageManager.getPackageInfo(packageName,0).versionName}.getOrNull()?.takeIf{it.isNotBlank()} ?: "неизвестна"
   bar.addView(TextView(this).apply{
+   maxLines=1;ellipsize=android.text.TextUtils.TruncateAt.END
    text="v"+installedVersion
    contentDescription="Установленная версия "+installedVersion
    textSize=10f
@@ -101,6 +102,15 @@ class OverlayService : Service() {
    setPadding(dp(4),0,dp(4),dp(2))
   },LinearLayout.LayoutParams(-2,-2,1f).apply{marginEnd=dp(6)})
   bar.addView(expand)
+  val closePanel=Button(this).apply{
+   text="×";textSize=24f;gravity=Gravity.CENTER;includeFontPadding=false
+   contentDescription="Остановить автоматизацию и закрыть панель"
+   tooltipText="Закрыть панель"
+   setTextColor(ProTheme.red);backgroundTintList=null
+   background=buttonSurface(ProTheme.raised,12)
+   setPadding(0,0,0,0);stateListAnimator=null
+  }
+  bar.addView(closePanel,LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginStart=dp(6)})
   val stallLine=TextView(this).apply{
    visibility=View.GONE;textSize=14f;setTextColor(ProTheme.amber)
   }
@@ -595,6 +605,13 @@ class OverlayService : Service() {
    return true
   }
   beforeFold={ !editing || save() }
+  closePanel.setOnClickListener {
+   restorePanel=false
+   if(running)engine?.stop()
+   if(!beforeFold())return@setOnClickListener
+   closePanel.isEnabled=false
+   stopSelf()
+  }
   apply.setOnClickListener{save()}
   root.viewTreeObserver.addOnWindowFocusChangeListener{hasFocus->
    if(!hasFocus && editing){root.post{if(editing && !root.hasWindowFocus() && root.isAttachedToWindow)save()}}
@@ -837,5 +854,5 @@ class OverlayService : Service() {
   }
   wm.addView(root,params);panel=root;panelAvailable=true;refreshTile()
  }
- override fun onDestroy(){githubMonitor?.close();githubMonitor=null;panelAvailable=false;tileToggle=null;engine?.stop();automationRunning=false;refreshTile();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
+ override fun onDestroy(){githubMonitor?.close();githubMonitor=null;panelAvailable=false;tileToggle=null;engine?.stop("");automationRunning=false;refreshTile();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
 }
