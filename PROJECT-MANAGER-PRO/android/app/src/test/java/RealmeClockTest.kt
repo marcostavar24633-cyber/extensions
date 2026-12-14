@@ -64,7 +64,7 @@ class RealmeClockTest {
   val session=SessionEngine(object:SessionEngine.Adapter{
    override fun attempt(command:String):SessionEngine.Result{sent.add(command);return SessionEngine.Result.CONFIRMED}
    override fun completedResponse()="Работа выполнена"
-  },{SessionEngine.Config(command,3,5,antiStuck=false)},{state=it},{now},{r,d->tasks.add(r to d)})
+  },{SessionEngine.Config(command,3,5,antiStuck=false,ciWaitSeconds=60)},{state=it},{now},{r,d->tasks.add(r to d)})
   fun tick(){val(r,d)=tasks.removeFirst();now+=d;r.run()}
   session.start();tick()
   val ci=VerifiedProgress.Snapshot("owner/repo","main","a".repeat(40),1,null,"in_progress")
