@@ -10,6 +10,8 @@ import android.provider.Settings
 import android.widget.*
 
 class MainActivity:Activity(){
+ private val pilot get()=packageName.endsWith(".pilot")
+ private val appLabel get()=if(pilot)"AutoClick Pro PILOT" else "Project Manager Pro"
  private val prefs by lazy{getSharedPreferences("overlay",MODE_PRIVATE)}
  private val packageUri by lazy{Uri.fromParts("package",packageName,null)}
  private val serviceId by lazy{ComponentName(this,AutomationAccessibility::class.java).flattenToString()}
@@ -44,7 +46,8 @@ class MainActivity:Activity(){
   fun button(value:String,action:()->Unit)=Button(this).apply{
    text=value;isAllCaps=false;setOnClickListener{action()};ProTheme.button(this);column.addView(this)
   }
-  ProTheme.header(column,"AutoClick Pro")
+  ProTheme.header(column,if(pilot)"AutoClick Pro PILOT" else "AutoClick Pro")
+  if(pilot)label("Тестовая версия. Остановите основную панель и отключите её службу перед включением PILOT. Автообновление и запуск после перезагрузки отключены.")
   status=label("",17f)
   label("Панель отображается поверх чата. Служба специальных возможностей читает интерфейс и вводит команды после нажатия «ПУСК». Разрешения подтверждаете вы. После каждого шага вернитесь назад.")
   primary=button("Настроить всё"){
@@ -61,14 +64,14 @@ class MainActivity:Activity(){
   infoButton=button("Открыть сведения о приложении · ⋮"){appInfo(step()!=SetupStep.READY)}
   button("Поверх других приложений"){overlayMenu()}
   button("Специальные возможности"){accessMenu()}
-  column.addView(Switch(this).apply{
+  if(!pilot)column.addView(Switch(this).apply{
    ProTheme.tint(this)
    text="Показывать панель после перезагрузки и обновления"
    setPadding(0,dp(14),0,dp(14))
    isChecked=prefs.getBoolean("restorePanel",false)
    setOnCheckedChangeListener{_,on->prefs.edit().putBoolean("restorePanel",on).apply()}
   })
-  label("Восстанавливается только панель. Для отправки нужно выбрать окно и нажать «ПУСК».")
+  if(!pilot)label("Восстанавливается только панель. Для отправки нужно выбрать окно и нажать «ПУСК».")
   label("Работа в фоне",19f)
   health=label("")
   button("Экономия заряда"){launchMenu(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))}
@@ -104,7 +107,7 @@ class MainActivity:Activity(){
    .putExtra(Intent.EXTRA_COMPONENT_NAME,serviceId)
   val list=Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)
    .putExtra(":settings:fragment_args_key",serviceId)
-  Toast.makeText(this,"Установленные службы → Project Manager Pro — автоматизация",Toast.LENGTH_LONG).show()
+  Toast.makeText(this,"Установленные службы → $appLabel — автоматизация",Toast.LENGTH_LONG).show()
   launchMenu(details,list)
  }
  override fun onSaveInstanceState(outState:Bundle){
@@ -129,8 +132,8 @@ class MainActivity:Activity(){
   val actual=step()
   waiting=false
   status.text=when(actual){
-   SetupStep.OVERLAY->"Шаг 1 из 2 · Разрешите показ поверх окон для Project Manager Pro"
-   SetupStep.ACCESS->"Шаг 2 из 2 · Включите «Project Manager Pro — автоматизация» в установленных службах"
+   SetupStep.OVERLAY->"Шаг 1 из 2 · Разрешите показ поверх окон для $appLabel"
+   SetupStep.ACCESS->"Шаг 2 из 2 · Включите «$appLabel — автоматизация» в установленных службах"
    SetupStep.CONNECTING->"Доступ включён · ждём подключения службы"
    SetupStep.READY->"Оба разрешения получены · служба подключена"
   }
