@@ -227,6 +227,23 @@ class OverlayService : Service() {
   inspect.setOnClickListener{refreshTarget()}
   permissions.addView(TextView(this).apply{text="Последнее приложение: "+prefs.getString("lastPackage","—")})
   session.addView(target)
+  val modelStatus=TextView(this).apply{text="Модель: остановите сессию и откройте меню 6.2 Sol"}
+  val modelSection=section(0,"Выбор модели ChatGPT")
+  modelSection.addView(modelStatus)
+  SolLevel.values().forEach{level->
+   modelSection.addView(Button(this).apply{
+    text="6.2 Sol "+level.title
+    setOnClickListener {
+     if(running){modelStatus.text="Сначала остановите сессию";return@setOnClickListener}
+     val service=AutomationAccessibility.instance
+     if(service==null){modelStatus.text="Служба не подключена";return@setOnClickListener}
+     service.selectSolLevel(level){result->
+      modelStatus.text=result
+      Toast.makeText(this@OverlayService,result,Toast.LENGTH_LONG).show()
+     }
+    }
+   })
+  }
   refreshTarget()
   permissions.addView(Button(this).apply{
    text="Открыть ChatGPT в Chrome"
