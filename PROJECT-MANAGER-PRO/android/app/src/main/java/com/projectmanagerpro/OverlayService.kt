@@ -638,7 +638,11 @@ class OverlayService : Service() {
   }
   var updateRequested=false
   var installReady=false
-  val update=Button(this).apply{text="Обновить приложение"}
+  val pilot=packageName.endsWith(".pilot")
+  val update=Button(this).apply{
+   text=if(pilot)"PILOT · обновления отключены" else "Обновить приложение"
+   isEnabled=!pilot
+  }
   pages[0].addView(update,0)
   fun openProject(create:Boolean){
    if(!beforeFold())return
@@ -677,7 +681,7 @@ class OverlayService : Service() {
    }catch(_:Exception){Toast.makeText(this,"Откройте установщик повторно",Toast.LENGTH_LONG).show()}
   }
   update.setOnClickListener{
-   if(!update.isEnabled)return@setOnClickListener
+   if(pilot || !update.isEnabled)return@setOnClickListener
    updateRequested=true
    if(running)engine?.stop("Проверка обновления")
    if(installReady && Updates.ready()!=null){openInstaller();return@setOnClickListener}
@@ -715,7 +719,7 @@ class OverlayService : Service() {
     }
    }.start()
   }
-  Thread{
+  if(!pilot)Thread{
    runCatching{Updates.latest(applicationContext)}.getOrNull()?.let{release->
     update.post{if(!updateRequested)update.text="Обновить приложение · "+release.code}
    }

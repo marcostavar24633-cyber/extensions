@@ -8,6 +8,13 @@ android {
  compileSdk = 35
  defaultConfig { applicationId = "com.projectmanagerpro.compat"; minSdk = 26; targetSdk = 35; versionCode = providers.environmentVariable("APK_VERSION_CODE").orNull?.toInt() ?: 2; versionName = providers.environmentVariable("APK_VERSION_NAME").orNull ?: "0.1.1-compat" }
  buildTypes {
+  // Separate, debug-signed APK; never replaces the installed release.
+  create("pilot") {
+   initWith(getByName("debug"))
+   applicationIdSuffix = ".pilot"
+   versionNameSuffix = "-pilot"
+   matchingFallbacks += listOf("debug")
+  }
   release {
    isMinifyEnabled = false
   }

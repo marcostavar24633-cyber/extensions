@@ -60,6 +60,13 @@ jobs:
           cp app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/lower-release.apk"
           cp app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/previous.apk"
       - run: gradle --no-daemon testDebugUnitTest assembleDebugAndroidTest assembleDebug lintDebug assembleRelease
+      - name: Build isolated pilot APK
+        if: github.event_name == 'pull_request'
+        run: |
+          gradle --no-daemon assemblePilot lintPilot
+          APK=app/build/outputs/apk/pilot/app-pilot.apk
+          test -f "$APK"
+          "$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)" verify --verbose "$APK"
       - name: Show all Android lint errors
         if: failure()
         run: |
@@ -128,6 +135,7 @@ jobs:
             adb install -t PROJECT-MANAGER-PRO/android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w com.projectmanagerpro.compat.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/browser-test.log"
             grep -F "OK (11 tests)" "$RUNNER_TEMP/browser-test.log"
+            if [ "$GITHUB_EVENT_NAME" = pull_request ]; then adb install PROJECT-MANAGER-PRO/android/app/build/outputs/apk/pilot/app-pilot.apk && adb shell pm path com.projectmanagerpro.compat.pilot && adb shell pm path com.projectmanagerpro.compat && adb shell run-as com.projectmanagerpro.compat test -f shared_prefs/upgrade-marker && adb uninstall com.projectmanagerpro.compat.pilot; fi
             adb uninstall com.projectmanagerpro.compat.test
             adb uninstall com.projectmanagerpro.compat
             if [ -f "$RUNNER_TEMP/upgrade-source.apk" ]; then adb install "$RUNNER_TEMP/upgrade-source.apk"; else adb install "$RUNNER_TEMP/previous-release.apk"; fi
@@ -137,6 +145,12 @@ jobs:
         with:
           name: AutoClick-Signing-Setup
           path: PROJECT-MANAGER-PRO/android/signing/AutoClick-Signing.html
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request'
+        with:
+          name: project-manager-pro-android-pilot
+          path: PROJECT-MANAGER-PRO/android/app/build/outputs/apk/pilot/app-pilot.apk
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         if: steps.release.outputs.mode == 'test'
