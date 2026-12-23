@@ -55,17 +55,37 @@ if "$check"; then exit 0; fi
 signer=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
 aapt=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
 [[ -x "$signer" && -x "$aapt" ]] || fail "Android apksigner or aapt not found."
+signer_dir=$(dirname "$signer")
+apkjar="$signer_dir/lib/apksigner.jar"
+[[ -f "$apkjar" ]] || fail "Android apksigner library not found."
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+[[ -f "$script_dir/VerifyPilotSigner.java" ]] || fail "PILOT APK verifier source not found."
+# Compile once with the same SDK library used by apksigner. Never use text-report
+# labels to determine the identity of the verified signer.
+mkdir "$tmp/classes"
+javac -cp "$apkjar" -d "$tmp/classes" "$script_dir/VerifyPilotSigner.java" || fail "PILOT verifier compilation failed."
+verify_pin(){ java -cp "$apkjar:$tmp/classes" VerifyPilotSigner "$1" "$2"; }
 sign_one(){
  local src="$1" dst="$2"
- local pkg actual
+ local pkg
  [[ -f "$src" ]] || fail "Unsigned PILOT APK not found."
  pkg=$("$aapt" dump badging "$src" | sed -n "s/^package: name='\([^']*\)'.*/\1/p") || fail "Could not read APK package."
  [[ "$pkg" == "com.projectmanagerpro.compat.pilot" ]] || fail "Refusing to sign non-PILOT package."
  "$signer" sign --key "$tmp/key.der" --cert "$tmp/cert.der" --out "$dst" "$src" || fail "Android apksigner failed."
- "$signer" verify --verbose --print-certs "$dst" > "$tmp/verify" || fail "Android APK signature verification failed."
- actual=$(awk '/^Signer #[0-9]+ certificate SHA-256 digest:/{print $NF}' "$tmp/verify")
- [[ "$actual" == "$PILOT_CERT_SHA256" ]] || fail "PILOT APK signer mismatch or unexpected signer count."
+ "$signer" verify "$dst" || fail "Android APK signature verification failed."
+ verify_pin "$dst" "$PILOT_CERT_SHA256" || fail "PILOT APK pinned signer verification failed."
 }
 sign_one "$1" "$2"
 sign_one "$3" "$4"
+# Negative controls exercise the real verifier: a valid APK with a different
+# expected pin, and the original unsigned APK, must fail for specific reasons.
+wrong_pin=$(printf '0%.0s' {1..64})
+if [[ "$wrong_pin" == "$PILOT_CERT_SHA256" ]]; then wrong_pin=$(printf '1%.0s' {1..64}); fi
+status=0
+verify_pin "$4" "$wrong_pin" > "$tmp/negative" 2>&1 || status=$?
+[[ "$status" == 3 ]] || fail "Wrong-pin negative verification test failed."
+status=0
+verify_pin "$3" "$PILOT_CERT_SHA256" > "$tmp/negative" 2>&1 || status=$?
+[[ "$status" == 5 ]] || fail "Unsigned APK negative verification test failed."
+echo "Verifier negative controls passed (wrong pin and unsigned APK)."
 echo "PILOT certificate SHA-256: $PILOT_CERT_SHA256"
