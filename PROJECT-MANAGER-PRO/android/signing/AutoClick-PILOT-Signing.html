@@ -5,8 +5,8 @@
 <title>AutoClick PILOT · Отдельная подпись</title>
 <style>
 body{font:17px/1.5 system-ui;background:#101827;color:#eef6ff;max-width:38rem;margin:5vh auto;padding:0 18px}
-h1{font-size:1.55rem}small,output{color:#bbd2eb}input,button,a{display:block;font:inherit;box-sizing:border-box;width:100%;margin:12px 0;padding:12px;border-radius:12px;border:0}
-input{background:#243449;color:white}button,a{background:#6ce3c6;color:#102537;text-align:center;font-weight:600;cursor:pointer}button:disabled{opacity:.45}output{overflow-wrap:anywhere}code{color:#6ce3c6}
+[hidden]{display:none!important}h1{font-size:1.55rem}small,output{color:#bbd2eb}input,button,a{display:block;font:inherit;box-sizing:border-box;width:100%;margin:12px 0;padding:12px;border-radius:12px;border:0}
+input,textarea{background:#243449;color:white}textarea{font:inherit;box-sizing:border-box;width:100%;user-select:text;-webkit-user-select:text}button,a{background:#6ce3c6;color:#102537;text-align:center;font-weight:600;cursor:pointer}button:disabled{opacity:.45}output{overflow-wrap:anywhere}code{color:#6ce3c6}
 </style>
 <h1>AutoClick PILOT · Отдельная подпись</h1>
 <p>Откройте скачанный файл на личном устройстве в Chrome. Ключ создаётся локально. Если у вас уже есть ключ, восстановите копию ниже.</p>
@@ -26,7 +26,14 @@ input{background:#243449;color:white}button,a{background:#6ce3c6;color:#102537;t
 <p>Это отдельный ключ только для com.projectmanagerpro.compat.pilot. Не используйте ключ основной версии.</p>
 <p>В GitHub создайте секрет Actions с именем <code>PILOT_SIGNING_BUNDLE</code>. Вставьте скопированное значение только в поле Secret. Не публикуйте его и не отправляйте в чат.</p>
 <button id="copy" disabled>Скопировать значение секрета</button>
+<button id="manualCopy" disabled>Выделить секрет вручную (если копирование не работает)</button>
+<section id="manualSecretPanel" hidden>
+<p>Закрытые данные! Только для поля Secret в GitHub. Нажмите и удерживайте текст, выберите «Выделить всё» → «Копировать». Не присылайте это поле или его скриншот в чат.</p>
+<textarea id="manualSecret" readonly rows="5" spellcheck="false" autocomplete="off" autocapitalize="off" aria-label="Закрытое значение PILOT_SIGNING_BUNDLE"></textarea>
+<button id="hideSecret">Скрыть секрет</button>
+</section>
 <p>Создайте также переменную Actions <code>PILOT_CERT_SHA256</code> (отпечаток публичного сертификата).</p>
+<input id="publicFingerprint" readonly hidden aria-label="Публичный отпечаток SHA-256" spellcheck="false" style="font-size:14px">
 <button id="copyFingerprint" disabled>Скопировать отпечаток сертификата</button>
 <a href="https://github.com/marcostavar24633-cyber/extensions/settings/variables/actions/new" target="_blank" rel="noopener noreferrer">Открыть GitHub Variables</a>
 <a href="https://github.com/marcostavar24633-cyber/extensions/settings/secrets/actions/new" target="_blank" rel="noopener noreferrer">Открыть GitHub Secrets</a>
@@ -77,6 +84,21 @@ async function unlock(file,password){
 <script>
 const el=id=>document.getElementById(id);
 let bundle=null,expected=null;
+function hideSecret(){
+ el("manualSecret").value="";
+ el("manualSecretPanel").hidden=true;
+}
+function showSecret(){
+ if(!bundle)return;
+ el("manualSecretPanel").hidden=false;
+ const field=el("manualSecret");
+ field.value=JSON.stringify(bundle);
+ field.focus();field.select();field.setSelectionRange(0,field.value.length);
+ el("report").value="Секрет выделен. Скопируйте всё и вставьте только в GitHub Secrets.";
+}
+el("manualCopy").onclick=showSecret;
+el("hideSecret").onclick=hideSecret;
+document.addEventListener("visibilitychange",()=>{if(document.hidden)hideSecret()});
 el("create").onclick=async()=>{
  const password=el("pass").value;
  if(password.length<16 || password!==el("confirmPass").value){el("report").value="Проверьте длину и совпадение паролей.";return}
@@ -104,22 +126,25 @@ el("restore").onchange=async e=>{
  await restore(file);e.target.value="";
 };
 async function restore(file){
- el("copy").disabled=true;el("copyFingerprint").disabled=true;bundle=null;
+ hideSecret();el("publicFingerprint").value="";el("publicFingerprint").hidden=true;
+ el("copy").disabled=true;el("manualCopy").disabled=true;el("copyFingerprint").disabled=true;bundle=null;
  try{
   if(file.size>32768)throw Error();
   const restored=await unlock(JSON.parse(await file.text()),el("pass").value);
   if(expected && expected!==restored.sha256)throw Error();
-  bundle=restored;el("create").disabled=true;el("copy").disabled=false;el("copyFingerprint").disabled=false;
+  bundle=restored;el("create").disabled=true;el("copy").disabled=false;el("manualCopy").disabled=false;el("copyFingerprint").disabled=false;
+  el("publicFingerprint").value=bundle.sha256;el("publicFingerprint").hidden=false;
   el("report").value="Копия проверена. SHA-256 "+bundle.sha256;
  }catch{el("report").value="Проверьте пароль и файл копии."}
 }
 el("copy").onclick=async()=>{
- try{await navigator.clipboard.writeText(JSON.stringify(bundle));el("report").value="Значение скопировано. Сохраните его в GitHub Secrets."}
- catch{el("report").value="Браузер запретил копирование. Разрешите буфер обмена для локального файла."}
+ if(!bundle)return;
+ try{await navigator.clipboard.writeText(JSON.stringify(bundle));hideSecret();el("report").value="Значение скопировано. Сохраните его в GitHub Secrets."}
+ catch{showSecret()}
 };
 el("copyFingerprint").onclick=async()=>{
  if(!bundle)return;
  try{await navigator.clipboard.writeText(bundle.sha256);el("report").value="Публичный отпечаток скопирован."}
- catch{el("report").value="SHA-256 "+bundle.sha256}
+ catch{const field=el("publicFingerprint");field.focus();field.select();field.setSelectionRange(0,field.value.length);el("report").value="SHA-256 "+bundle.sha256}
 };
 </script></html>

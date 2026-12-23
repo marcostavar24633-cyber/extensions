@@ -32,5 +32,25 @@ const {generate,backup,unlock}=new Function(lib+';return {generate,backup,unlock
  reject(JSON.stringify({...bundle,cert:'not base64'}),bundle.sha256,/invalid base64/);
  reject(JSON.stringify({...bundle,cert:Buffer.from('bad cert').toString('base64')}),bundle.sha256,/certificate bytes/);
  reject(JSON.stringify({...bundle,key:(await generate()).key}),bundle.sha256,/do not form/);
- console.log('Temporary certificate, key, fingerprint, backup and signer preflight verified');
+ const elements=new Map();
+ const get=id=>{
+   if(!elements.has(id))elements.set(id,{value:'',hidden:true,disabled:true,focus(){},select(){},setSelectionRange(a,b){this.range=[a,b]}});
+   return elements.get(id);
+ };
+ const doc={getElementById:get,addEventListener(_,fn){this.hide=fn},hidden:false};
+ const uiLib=html.split('<script>')[2].split('</script>')[0];
+ const ui=new Function('document','navigator','unlock',uiLib+';return {restore,showSecret}')(doc,{clipboard:{writeText:async()=>{throw Error('denied')}}},async()=>bundle);
+ ui.showSecret();assert.equal(get('manualSecret').value,'');
+ await ui.restore(new Blob(['{}']));
+ assert.equal(get('publicFingerprint').value,bundle.sha256);
+ assert.equal(get('manualSecret').value,'');
+ await get('copy').onclick();
+ assert.deepEqual(JSON.parse(get('manualSecret').value),bundle);
+ assert.deepEqual(get('manualSecret').range,[0,JSON.stringify(bundle).length]);
+ doc.hidden=true;doc.hide();
+ assert.equal(get('manualSecret').value,'');
+ assert.equal(get('manualSecretPanel').hidden,true);
+ await get('copyFingerprint').onclick();
+ assert.deepEqual(get('publicFingerprint').range,[0,64]);
+ console.log('Temporary certificate, key, fingerprint, backup, signer preflight and clipboard fallback verified');
 })();
