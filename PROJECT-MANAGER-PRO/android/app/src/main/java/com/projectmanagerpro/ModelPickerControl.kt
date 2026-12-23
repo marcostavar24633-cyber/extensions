@@ -6,9 +6,31 @@ import android.view.accessibility.AccessibilityNodeInfo as Node
 /** Read only a unique visible model label and its adjacent semantic slider. */
 internal object ModelPickerControl {
  data class Snapshot(val slider:Node,val level:SolLevel,val min:Float,val max:Float,val current:Float)
+ private fun visible(root:Node)=nodes(root).filter{it.isVisibleToUser && it.isEnabled && !it.isEditable && !it.isPassword && it.windowId==root.windowId}
+ // Only an explicitly labelled semantic button, plus a unique known Sol label.
+ // If a slider already exists, never click the opener to toggle an ambiguous menu.
+ fun opener(root:Node):Node? {
+  val visible=visible(root)
+  if(visible.any{it.className?.toString()=="android.widget.SeekBar" || it.rangeInfo!=null})return null
+  val label=visible.filter{SolLevel.parse(it.label())!=null}.singleOrNull() ?: return null
+  val explicit=visible.filter{
+   it.className?.toString()=="android.widget.Button" && it.canClick() && ModelPickerPolicy.isOpener(it.label())
+  }
+  if(explicit.size>1)return null
+  val button=explicit.singleOrNull() ?: label.takeIf{
+   it.className?.toString()=="android.widget.Button" && it.canClick()
+  } ?: return null
+  // Anchor the model control to the confirmed composer, never to message content.
+  val editor=nodes(root).filter{it.isVisibleToUser && it.windowId==root.windowId && it.editor()}.singleOrNull() ?: return null
+  val group=generateSequence(button.parent){it.parent}.take(3).firstOrNull{p->
+   p!=root && p.windowId==root.windowId && p.childCount in 2..8 &&
+    nodes(p).let{children->children.any{it==label} && children.any{it==editor}}
+  } ?: return null
+  return button.takeIf{group.windowId==root.windowId}
+ }
  fun inspect(root:Node):Snapshot? {
-  val visible=nodes(root).filter{it.isVisibleToUser && it.isEnabled && !it.isEditable && !it.isPassword && it.windowId==root.windowId}
-  val opener=visible.filter{it.canClick() && it.label() in setOf("выбрать модель","select model","choose model")}
+  val visible=visible(root)
+  val opener=visible.filter{it.canClick() && ModelPickerPolicy.isOpener(it.label())}
   if(opener.size!=1)return null
   val label=visible.filter{SolLevel.parse(it.label())!=null}.singleOrNull() ?: return null
   val level=SolLevel.parse(label.label()) ?: return null

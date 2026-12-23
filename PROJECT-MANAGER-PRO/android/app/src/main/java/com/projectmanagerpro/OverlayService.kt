@@ -233,12 +233,13 @@ class OverlayService : Service() {
   inspect.setOnClickListener{refreshTarget()}
   permissions.addView(TextView(this).apply{text="Последнее приложение: "+prefs.getString("lastPackage","—")})
   session.addView(target)
-  val modelStatus=TextView(this).apply{text="Модель: остановите сессию и откройте меню 6.2 Sol"}
+  val modelStatus=TextView(this).apply{text="Модель: остановите сессию и выберите нужный уровень"}
   val modelSection=section(0,"Выбор модели ChatGPT")
   modelSection.addView(modelStatus)
   val modelHandler=android.os.Handler(mainLooper)
   var pendingModel:Runnable?=null
   fun cancelModel(){
+   if(AutomationAccessibility.instance?.cancelModelSelection()==true)modelStatus.text="Выбор отменён · проверьте текущую модель"
    pendingModel?.let{
     modelHandler.removeCallbacks(it)
     pendingModel=null
@@ -247,7 +248,7 @@ class OverlayService : Service() {
   }
   cancelDeferredModel={cancelModel()}
   val delayedModel=Switch(this).apply{
-   text="Выбрать через 5 секунд"
+   text="Ручное открытие меню · задержка 5 с"
    isChecked=global.getBoolean("delayModelSelection",false)
    setOnCheckedChangeListener{_,checked->
     cancelModel()
@@ -256,7 +257,7 @@ class OverlayService : Service() {
   }
   modelSection.addView(delayedModel)
   modelSection.addView(Button(this).apply{
-   text="Отменить отложенный выбор"
+   text="Отменить выбор модели"
    setOnClickListener{cancelModel()}
   })
   SolLevel.values().forEach{level->
@@ -288,7 +289,7 @@ class OverlayService : Service() {
       if(!DeferredModelPolicy.permits(root.isAttachedToWindow,running,editing,
        AutomationAccessibility.instance===service,service.bound==bound,service.discover()==bound)){
        result("Выбор отменён: окно или сессия изменились")
-      }else service.selectSolLevel(level,::result)
+      }else service.selectSolLevel(level,::result,openMenu=false)
      }
      pendingModel=action
      result("Выбор "+level.title+" через 5 с · откройте меню 6.2 Sol")

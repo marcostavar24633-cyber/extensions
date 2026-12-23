@@ -14,6 +14,7 @@ internal enum class SolLevel(val position:Float,val title:String) {
  }
 }
 internal object ModelPickerPolicy {
+ fun isOpener(label:String):Boolean=label.trim().lowercase(Locale.ROOT) in setOf("выбрать модель","select model","choose model")
  fun target(label:String,min:Float,max:Float,current:Float,requested:SolLevel):Float? {
   val selected=SolLevel.parse(label) ?: return null
   return requested.position.takeIf { min==0f && max==4f && current==selected.position }

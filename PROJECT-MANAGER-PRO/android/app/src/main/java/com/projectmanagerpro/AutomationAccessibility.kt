@@ -42,12 +42,20 @@ class AutomationAccessibility : AccessibilityService() {
  }
  fun bind(target:Target):Boolean {
   if(discover()!=target)return false
+  if(bound!=target)cancelModelSelection()
   bound=target
   return true
  }
- /** Explicit one-shot user action. No model clicks during an automation session. */
+ /** One explicit request. Opening and selecting never depend on the overlay staying visible. */
  private var modelSwitchPending=false
- internal fun selectSolLevel(requested:SolLevel,onResult:(String)->Unit) {
+ private var modelEpoch=0L
+ internal fun cancelModelSelection():Boolean {
+  val pending=modelSwitchPending
+  modelEpoch++
+  modelSwitchPending=false
+  return pending
+ }
+ internal fun selectSolLevel(requested:SolLevel,onResult:(String)->Unit,openMenu:Boolean=true) {
   if(modelSwitchPending || preparingSend || awaitingDelivery || OverlayService.automationRunning){
    onResult("Модель: остановите сессию");return
   }
@@ -56,22 +64,57 @@ class AutomationAccessibility : AccessibilityService() {
    onResult("Модель: очистите редактор и дождитесь завершения ответа");return
   }
   val root=targetRoot() ?: run{onResult("Модель: привяжите доверенное окно ChatGPT");return}
-  val initial=ModelPickerControl.inspect(root) ?: run{onResult("Модель: откройте меню 6.2 Sol; ползунок не подтверждён");return}
-  if(initial.level==requested){onResult("Модель уже выбрана: "+requested.title);return}
-  val freshRoot=targetRoot() ?: run{onResult("Модель: окно изменилось");return}
-  val fresh=ModelPickerControl.inspect(freshRoot) ?: run{onResult("Модель: меню изменилось");return}
-  if(fresh.level!=initial.level || fresh.slider!=initial.slider || fresh.current!=initial.current){
-   onResult("Модель: меню изменилось");return
-  }
+  val binding=bound
+  // Chrome navigation in the same window also invalidates a request.
+  fun address(node:Node)=if(binding?.pkg=="com.android.chrome")
+   node.findAccessibilityNodeInfosByViewId("com.android.chrome:id/url_bar").singleOrNull()?.text?.toString()
+   else ""
+  val origin=address(root) ?: run{onResult("Модель: адрес не подтверждён");return}
+  val epoch=++modelEpoch
   modelSwitchPending=true
-  if(!runCatching{ModelPickerControl.change(fresh,requested)}.getOrDefault(false)){
-   modelSwitchPending=false;onResult("Модель: действие не подтверждено; проверьте вручную");return
-  }
-  android.os.Handler(mainLooper).postDelayed({
-   val confirmed=runCatching{targetRoot()?.let{ModelPickerControl.inspect(it)}?.level==requested}.getOrDefault(false)
+  val handler=android.os.Handler(mainLooper)
+  fun valid()=modelSwitchPending && modelEpoch==epoch && instance===this && bound==binding &&
+   !preparingSend && !awaitingDelivery && !OverlayService.automationRunning
+  fun current():Node?=if(valid())targetRoot()?.takeIf{address(it)==origin} else null
+  fun finish(message:String){
+   if(modelEpoch!=epoch)return
    modelSwitchPending=false
-   onResult(if(confirmed)"Модель подтверждена: "+requested.title else "Модель не подтверждена: проверьте вручную")
-  },700L)
+   onResult(message)
+  }
+  fun applyChoice(){
+   val active=current() ?: run{finish("Модель: окно изменилось");return}
+   // Never infer that an obscured editor is empty; require a fresh positive check.
+   val chat=inspectChatInternal()
+   if(!chat.ready || !chat.inputClear || chat.generating){
+    finish("Модель: редактор или завершение ответа не подтверждены");return
+   }
+   val initial=ModelPickerControl.inspect(active) ?: run{finish("Модель: ползунок не подтверждён; выберите вручную");return}
+   val freshRoot=current() ?: run{finish("Модель: окно изменилось");return}
+   val fresh=ModelPickerControl.inspect(freshRoot) ?: run{finish("Модель: меню изменилось");return}
+   if(fresh.level!=initial.level || fresh.slider!=initial.slider || fresh.current!=initial.current){
+    finish("Модель: меню изменилось");return
+   }
+   if(fresh.level==requested){finish("Модель уже выбрана: "+requested.title);return}
+   if(!runCatching{ModelPickerControl.change(fresh,requested)}.getOrDefault(false)){
+    finish("Модель: действие не подтверждено; проверьте вручную");return
+   }
+   handler.postDelayed({
+    if(modelEpoch!=epoch)return@postDelayed
+    val confirmed=runCatching{current()?.let{ModelPickerControl.inspect(it)}?.level==requested}.getOrDefault(false)
+    finish(if(confirmed)"Модель подтверждена: "+requested.title else "Модель не подтверждена: проверьте вручную")
+   },700L)
+  }
+  if(ModelPickerControl.inspect(root)!=null){applyChoice();return}
+  if(!openMenu){finish("Модель: откройте меню 6.2 Sol; ползунок не подтверждён");return}
+  val opener=ModelPickerControl.opener(root) ?: run{finish("Модель: кнопка меню не подтверждена; используйте задержку или ручной выбор");return}
+  val freshRoot=current() ?: run{finish("Модель: окно изменилось");return}
+  val fresh=ModelPickerControl.opener(freshRoot)
+  if(fresh==null || fresh!=opener){finish("Модель: кнопка меню изменилась");return}
+  if(!runCatching{fresh.performAction(Node.ACTION_CLICK)}.getOrDefault(false)){
+   finish("Модель: открытие меню не подтверждено");return
+  }
+  // One bounded wait; no repeated clicks, coordinate input, or forcing overlay visibility.
+  handler.postDelayed({if(modelEpoch==epoch)applyChoice()},900L)
  }
  fun inspectReplyOnly():String {
   if(preparingSend || awaitingDelivery)return "Проверка недоступна во время отправки"
@@ -85,8 +128,8 @@ class AutomationAccessibility : AccessibilityService() {
   val list=windows.take(8).joinToString{"#${it.id}/${it.type}"+(if(it.isActive)" A" else "")+(if(it.isFocused)" F" else "")}
   return "Выбрано: ${bound ?: "—"}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+scrollDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.joinToString("\n---\n")
  }
- override fun onInterrupt() {}
- override fun onDestroy(){if(instance===this)instance=null;super.onDestroy()}
+ override fun onInterrupt() {cancelModelSelection()}
+ override fun onDestroy(){cancelModelSelection();if(instance===this)instance=null;super.onDestroy()}
  private fun trusted(root:android.view.accessibility.AccessibilityNodeInfo):Boolean {
   val pkg=root.packageName?.toString()
   if(pkg=="com.openai.chatgpt")return true
@@ -107,6 +150,9 @@ class AutomationAccessibility : AccessibilityService() {
  private var refreshAfterAction=false
  fun inspectChat():ChatState {
   if(modelSwitchPending)return ChatState(false,"Проверяется смена модели")
+  return inspectChatInternal()
+ }
+ private fun inspectChatInternal():ChatState {
   if(refreshAfterAction){
    refreshAfterAction=false
    if(android.os.Build.VERSION.SDK_INT>=33)clearCache()
