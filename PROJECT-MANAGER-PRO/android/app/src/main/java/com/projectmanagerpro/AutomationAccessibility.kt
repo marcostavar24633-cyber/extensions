@@ -45,6 +45,34 @@ class AutomationAccessibility : AccessibilityService() {
   bound=target
   return true
  }
+ /** Explicit one-shot user action. No model clicks during an automation session. */
+ private var modelSwitchPending=false
+ internal fun selectSolLevel(requested:SolLevel,onResult:(String)->Unit) {
+  if(modelSwitchPending || preparingSend || awaitingDelivery || OverlayService.automationRunning){
+   onResult("Модель: остановите сессию");return
+  }
+  val state=inspectChat()
+  if(!state.ready || !state.inputClear || state.generating){
+   onResult("Модель: очистите редактор и дождитесь завершения ответа");return
+  }
+  val root=targetRoot() ?: run{onResult("Модель: привяжите доверенное окно ChatGPT");return}
+  val initial=ModelPickerControl.inspect(root) ?: run{onResult("Модель: откройте меню 6.2 Sol; ползунок не подтверждён");return}
+  if(initial.level==requested){onResult("Модель уже выбрана: "+requested.title);return}
+  val freshRoot=targetRoot() ?: run{onResult("Модель: окно изменилось");return}
+  val fresh=ModelPickerControl.inspect(freshRoot) ?: run{onResult("Модель: меню изменилось");return}
+  if(fresh.level!=initial.level || fresh.slider!=initial.slider || fresh.current!=initial.current){
+   onResult("Модель: меню изменилось");return
+  }
+  modelSwitchPending=true
+  if(!runCatching{ModelPickerControl.change(fresh,requested)}.getOrDefault(false)){
+   modelSwitchPending=false;onResult("Модель: действие не подтверждено; проверьте вручную");return
+  }
+  android.os.Handler(mainLooper).postDelayed({
+   val confirmed=runCatching{targetRoot()?.let{ModelPickerControl.inspect(it)}?.level==requested}.getOrDefault(false)
+   modelSwitchPending=false
+   onResult(if(confirmed)"Модель подтверждена: "+requested.title else "Модель не подтверждена: проверьте вручную")
+  },700L)
+ }
  fun inspectReplyOnly():String {
   if(preparingSend || awaitingDelivery)return "Проверка недоступна во время отправки"
   val state=inspectChat()
@@ -78,6 +106,7 @@ class AutomationAccessibility : AccessibilityService() {
  data class ChatState(val ready:Boolean,val reason:String,val transientFocus:Boolean=false,val commandPresent:Boolean=false,val generating:Boolean=false,val inputClear:Boolean=false)
  private var refreshAfterAction=false
  fun inspectChat():ChatState {
+  if(modelSwitchPending)return ChatState(false,"Проверяется смена модели")
   if(refreshAfterAction){
    refreshAfterAction=false
    if(android.os.Build.VERSION.SDK_INT>=33)clearCache()
