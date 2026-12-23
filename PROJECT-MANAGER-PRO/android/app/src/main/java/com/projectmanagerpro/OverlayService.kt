@@ -16,6 +16,7 @@ class OverlayService : Service() {
    private set
  }
  private var tileToggle:(()->Unit)?=null
+ private var cancelDeferredModel:(()->Unit)?=null
  private fun refreshTile(){
   android.service.quicksettings.TileService.requestListeningState(this,ComponentName(this,AutoClickTile::class.java))
  }
@@ -48,6 +49,8 @@ class OverlayService : Service() {
  private fun buttonSurface(color:Int,radius:Int=10)=ProTheme.ripple(color,dp(radius))
  private fun surface(color:Int,radius:Int=16)=ProTheme.box(color,dp(radius),ProTheme.line)
  private fun reloadProject(){
+  cancelDeferredModel?.invoke()
+  cancelDeferredModel=null
   engine?.stop("Смена проекта")
   githubMonitor?.close()
   panel?.let{wm.removeViewImmediate(it)}
@@ -82,6 +85,7 @@ class OverlayService : Service() {
   }
   val permission = Button(this).apply { text="Настроить всё · разрешения"
    setOnClickListener {
+    cancelDeferredModel?.invoke()
     if(running)engine?.stop("Открыты настройки")
     startActivity(Intent(this@OverlayService,MainActivity::class.java).setAction("SETUP").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     stopSelf()
@@ -125,6 +129,7 @@ class OverlayService : Service() {
    queueLine.visibility=if(queueLine.text.isEmpty())View.GONE else View.VISIBLE
   }
   var editing=false
+  var keepPanelUnfocused=global.getBoolean("keepPanelUnfocused",false)
   val shortcuts=QuickSettings(prefs)
   val quickBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;visibility=if(shortcuts.visible)View.VISIBLE else View.GONE}
   val quickButtons=QuickCommands.presets.indices.map{index->
@@ -132,6 +137,7 @@ class OverlayService : Service() {
     text=shortcuts.read(index).label;contentDescription=text;isAllCaps=false;textSize=10f;maxLines=2;ellipsize=android.text.TextUtils.TruncateAt.END;stateListAnimator=null;minWidth=0;minimumWidth=0;minHeight=dp(32)
     setPadding(dp(3),0,dp(3),0);setTextColor(ProTheme.text);background=buttonSurface(ProTheme.raised,8)
     setOnClickListener{
+     cancelDeferredModel?.invoke()
      val service=AutomationAccessibility.instance
      val issue=when{
       editing->"Сначала завершите редактирование"
@@ -227,6 +233,70 @@ class OverlayService : Service() {
   inspect.setOnClickListener{refreshTarget()}
   permissions.addView(TextView(this).apply{text="Последнее приложение: "+prefs.getString("lastPackage","—")})
   session.addView(target)
+  val modelStatus=TextView(this).apply{text="Модель: остановите сессию и выберите нужный уровень"}
+  val modelSection=section(0,"Выбор модели ChatGPT")
+  modelSection.addView(modelStatus)
+  val modelHandler=android.os.Handler(mainLooper)
+  var pendingModel:Runnable?=null
+  fun cancelModel(){
+   if(AutomationAccessibility.instance?.cancelModelSelection()==true)modelStatus.text="Выбор отменён · проверьте текущую модель"
+   pendingModel?.let{
+    modelHandler.removeCallbacks(it)
+    pendingModel=null
+    modelStatus.text="Отложенный выбор отменён"
+   }
+  }
+  cancelDeferredModel={cancelModel()}
+  val delayedModel=Switch(this).apply{
+   text="Ручное открытие меню · задержка 5 с"
+   isChecked=global.getBoolean("delayModelSelection",false)
+   setOnCheckedChangeListener{_,checked->
+    cancelModel()
+    global.edit().putBoolean("delayModelSelection",checked).apply()
+   }
+  }
+  modelSection.addView(delayedModel)
+  modelSection.addView(Button(this).apply{
+   text="Отменить выбор модели"
+   setOnClickListener{cancelModel()}
+  })
+  SolLevel.values().forEach{level->
+   modelSection.addView(Button(this).apply{
+    text="6.2 Sol "+level.title
+    setOnClickListener {
+     if(pendingModel!=null){modelStatus.text="Выбор уже ожидается · отмените его сначала";return@setOnClickListener}
+     if(running || editing){modelStatus.text="Остановите сессию и завершите редактирование";return@setOnClickListener}
+     val service=AutomationAccessibility.instance
+     if(service==null){modelStatus.text="Служба не подключена";return@setOnClickListener}
+     fun result(message:String){
+      if(root.isAttachedToWindow){
+       modelStatus.text=message
+       Toast.makeText(this@OverlayService,message,Toast.LENGTH_LONG).show()
+      }
+     }
+     if(!delayedModel.isChecked){
+      service.selectSolLevel(level,::result)
+      return@setOnClickListener
+     }
+     val bound=service.bound
+     val chat=service.inspectChat()
+     if(bound==null || service.discover()!=bound || !chat.ready || !chat.inputClear || chat.generating){
+      result("Откройте привязанный ChatGPT с пустым редактором и завершённым ответом")
+      return@setOnClickListener
+     }
+     val action=Runnable {
+      pendingModel=null
+      if(!DeferredModelPolicy.permits(root.isAttachedToWindow,running,editing,
+       AutomationAccessibility.instance===service,service.bound==bound,service.discover()==bound)){
+       result("Выбор отменён: окно или сессия изменились")
+      }else service.selectSolLevel(level,::result,openMenu=false)
+     }
+     pendingModel=action
+     result("Выбор "+level.title+" через 5 с · откройте меню 6.2 Sol")
+     modelHandler.postDelayed(action,5000L)
+    }
+   })
+  }
   refreshTarget()
   permissions.addView(Button(this).apply{
    text="Открыть ChatGPT в Chrome"
@@ -456,6 +526,7 @@ class OverlayService : Service() {
    if(!running && state.reason.isNotBlank())Toast.makeText(this,state.reason,Toast.LENGTH_SHORT).show()
   })
   status.setOnClickListener {
+   cancelDeferredModel?.invoke()
    if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(prefs.getBoolean("autoBind",true) && AutomationAccessibility.instance?.bindForegroundForAction()!=true)Toast.makeText(this,"Откройте однозначное окно ChatGPT",Toast.LENGTH_LONG).show() else if(AutomationAccessibility.instance?.bound==null || AutomationAccessibility.instance?.discover()!=AutomationAccessibility.instance?.bound)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { Toast.makeText(this,"Отправка · "+mode(),Toast.LENGTH_SHORT).show();sessionLimit=prefs.getInt("maxIterations",1000); if(global.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
   }
   tileToggle={status.performClick()}
@@ -525,7 +596,12 @@ class OverlayService : Service() {
   })
   val apply=Button(this).apply{text="Применить изменения"}
   session.addView(apply)
-  fun focusPanel(on:Boolean){
+  fun focusPanel(on:Boolean):Boolean{
+   if(on && keepPanelUnfocused){
+    Toast.makeText(this,"Для редактирования отключите режим без захвата фокуса во вкладке «Вид»",Toast.LENGTH_SHORT).show()
+    return false
+   }
+   if(on)cancelDeferredModel?.invoke()
    editing=on
    if(!on){
     root.findFocus()?.let{focused->
@@ -535,6 +611,7 @@ class OverlayService : Service() {
    }
    params.flags=if(on) WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL else WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
    wm.updateViewLayout(root,params)
+   return true
   }
   var editorOpen=false
   val quickEditor=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;visibility=View.GONE}
@@ -546,7 +623,7 @@ class OverlayService : Service() {
    quickResetFields.add(name to payload)
    for(field in listOf(name,payload)){
     field.setOnTouchListener{_,event->
-     if(event.actionMasked==MotionEvent.ACTION_DOWN){focusPanel(true);field.requestFocus();field.post{getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(field,0)}}
+     if(event.actionMasked==MotionEvent.ACTION_DOWN){if(!focusPanel(true))return@setOnTouchListener true;field.requestFocus();field.post{getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(field,0)}}
      false
     }
    }
@@ -583,7 +660,8 @@ class OverlayService : Service() {
   for(field in inputs)field.setOnTouchListener{_,event->
    if(event.actionMasked==MotionEvent.ACTION_DOWN){
     if(field===limit)limitEdited=true
-    focusPanel(true);field.requestFocus()
+    if(!focusPanel(true))return@setOnTouchListener true
+    field.requestFocus()
     field.post{getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(field,0)}
    }
    false
@@ -606,6 +684,7 @@ class OverlayService : Service() {
   }
   beforeFold={ !editing || save() }
   closePanel.setOnClickListener {
+   cancelDeferredModel?.invoke()
    restorePanel=false
    if(running)engine?.stop()
    if(!beforeFold())return@setOnClickListener
@@ -624,6 +703,7 @@ class OverlayService : Service() {
   val update=Button(this).apply{text="Обновить приложение"}
   pages[0].addView(update,0)
   fun openProject(create:Boolean){
+   cancelDeferredModel?.invoke()
    if(!beforeFold())return
    if(running)engine?.stop("Настройка проекта")
    if(scroll.visibility==View.VISIBLE)expand.performClick()
@@ -761,6 +841,34 @@ class OverlayService : Service() {
   history.addView(decisions)
   val autoCollapse=Switch(this).apply{text="Сворачивать при запуске";isChecked=global.getBoolean("autoCollapse",true);setOnCheckedChangeListener{_,checked->global.edit().putBoolean("autoCollapse",checked).apply()}}
   behavior.addView(autoCollapse)
+  fun applyFocusPreference(){
+   (inputs+quickResetFields.flatMap{listOf(it.first,it.second)}).forEach{field->
+    field.isFocusable=!keepPanelUnfocused
+    field.isFocusableInTouchMode=!keepPanelUnfocused
+    field.showSoftInputOnFocus=!keepPanelUnfocused
+   }
+  }
+  val persistentPanel=Switch(this).apply{
+   text="Панель без захвата фокуса"
+   isChecked=keepPanelUnfocused
+   setOnCheckedChangeListener{button,checked->
+    if(editing && !save()){
+     button.isChecked=keepPanelUnfocused
+     return@setOnCheckedChangeListener
+    }
+    cancelDeferredModel?.invoke()
+    keepPanelUnfocused=checked
+    global.edit().putBoolean("keepPanelUnfocused",checked).apply()
+    focusPanel(false)
+    applyFocusPreference()
+   }
+  }
+  behavior.addView(persistentPanel)
+  behavior.addView(TextView(this).apply{
+   text="Панель не забирает фокус у приложений; для редактирования выключите режим. Android может скрывать поверхностные окна на защищённых экранах."
+   textSize=11f
+  })
+  applyFocusPreference()
   behavior.addView(Switch(this).apply{text="Автопривязка при запуске и быстрых командах";isChecked=prefs.getBoolean("autoBind",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoBind",checked).apply()}})
   behavior.addView(Switch(this).apply{text="Привязка к краю";isChecked=global.getBoolean("snapEdge",true);setOnCheckedChangeListener{_,checked->global.edit().putBoolean("snapEdge",checked).apply()}})
   fun tab(index:Int){
@@ -854,5 +962,5 @@ class OverlayService : Service() {
   }
   wm.addView(root,params);panel=root;panelAvailable=true;refreshTile()
  }
- override fun onDestroy(){githubMonitor?.close();githubMonitor=null;panelAvailable=false;tileToggle=null;engine?.stop("");automationRunning=false;refreshTile();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
+ override fun onDestroy(){cancelDeferredModel?.invoke();cancelDeferredModel=null;githubMonitor?.close();githubMonitor=null;panelAvailable=false;tileToggle=null;engine?.stop("");automationRunning=false;refreshTile();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
 }
