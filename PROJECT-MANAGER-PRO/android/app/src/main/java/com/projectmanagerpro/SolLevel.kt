@@ -20,3 +20,30 @@ internal object ModelPickerPolicy {
   return requested.position.takeIf { min==0f && max==4f && current==selected.position }
  }
 }
+
+
+/** Geometry derived from the confirmed live horizontal slider, never stored screen coordinates. */
+internal data class ModelBounds(val left:Int,val top:Int,val right:Int,val bottom:Int) {
+ val width get()=right-left
+ val height get()=bottom-top
+ fun contains(other:ModelBounds)=other.width>0 && other.height>0 &&
+  left<=other.left && top<=other.top && right>=other.right && bottom>=other.bottom
+ fun overlaps(other:ModelBounds)=left<other.right && right>other.left && top<other.bottom && bottom>other.top
+}
+internal data class ModelDrag(val startX:Float,val endX:Float,val y:Float)
+internal object ModelDragPolicy {
+ fun plan(bounds:ModelBounds,window:ModelBounds,level:SolLevel,min:Float,max:Float,current:Float,
+          requested:SolLevel,obstacles:List<ModelBounds>):ModelDrag? {
+  val target=ModelPickerPolicy.target("6.2 Sol "+level.title,min,max,current,requested) ?: return null
+  if(target==current || !window.contains(bounds) || bounds.left<0 || bounds.top<0 ||
+     bounds.width<80 || bounds.height<8 || bounds.width.toLong()<4L*bounds.height ||
+     obstacles.any{it.overlaps(bounds)})return null
+  // The actual thumb center is not exposed by Android. Use half the control height
+  // as an endpoint inset, and accept only a wide track with separated positions.
+  val inset=bounds.height/2f
+  val track=bounds.width-2*inset
+  if(track/4f < bounds.height/2f)return null
+  fun x(value:Float)=bounds.left+inset+track*(value-min)/(max-min)
+  return ModelDrag(x(current),x(target),bounds.top+bounds.height/2f)
+ }
+}
