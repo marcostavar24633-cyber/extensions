@@ -268,6 +268,14 @@ class OverlayService : Service() {
      if(running || editing){modelStatus.text="Остановите сессию и завершите редактирование";return@setOnClickListener}
      val service=AutomationAccessibility.instance
      if(service==null){modelStatus.text="Служба не подключена";return@setOnClickListener}
+     // Hidden windows do not cancel the service operation. If the panel still
+     // reports visible bounds, conservatively exclude them from the drag path.
+     fun panelBox():ModelBounds? {
+      if(!root.isAttachedToWindow || !root.isShown || root.width<=0 || root.height<=0)return null
+      val location=IntArray(2)
+      root.getLocationOnScreen(location)
+      return ModelBounds(location[0],location[1],location[0]+root.width,location[1]+root.height)
+     }
      fun result(message:String){
       if(root.isAttachedToWindow){
        modelStatus.text=message
@@ -275,7 +283,7 @@ class OverlayService : Service() {
       }
      }
      if(!delayedModel.isChecked){
-      service.selectSolLevel(level,::result)
+      service.selectSolLevel(level,::result,panelBounds=::panelBox)
       return@setOnClickListener
      }
      val bound=service.bound
@@ -289,7 +297,7 @@ class OverlayService : Service() {
       if(!DeferredModelPolicy.permits(root.isAttachedToWindow,running,editing,
        AutomationAccessibility.instance===service,service.bound==bound,service.discover()==bound)){
        result("Выбор отменён: окно или сессия изменились")
-      }else service.selectSolLevel(level,::result,openMenu=false)
+      }else service.selectSolLevel(level,::result,openMenu=false,panelBounds=::panelBox)
      }
      pendingModel=action
      result("Выбор "+level.title+" через 5 с · откройте меню 6.2 Sol")
@@ -964,3 +972,4 @@ class OverlayService : Service() {
  }
  override fun onDestroy(){cancelDeferredModel?.invoke();cancelDeferredModel=null;githubMonitor?.close();githubMonitor=null;panelAvailable=false;tileToggle=null;engine?.stop("");automationRunning=false;refreshTile();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
 }
+

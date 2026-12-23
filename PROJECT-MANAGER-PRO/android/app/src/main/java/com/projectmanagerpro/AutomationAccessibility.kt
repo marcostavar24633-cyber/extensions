@@ -49,14 +49,16 @@ class AutomationAccessibility : AccessibilityService() {
  /** One explicit request. Opening and selecting never depend on the overlay staying visible. */
  private var modelSwitchPending=false
  private var modelEpoch=0L
+ private var modelGestureInFlight=false
+ private var modelDiagnostic="Модель ещё не проверена"
  internal fun cancelModelSelection():Boolean {
   val pending=modelSwitchPending
   modelEpoch++
   modelSwitchPending=false
   return pending
  }
- internal fun selectSolLevel(requested:SolLevel,onResult:(String)->Unit,openMenu:Boolean=true) {
-  if(modelSwitchPending || preparingSend || awaitingDelivery || OverlayService.automationRunning){
+ internal fun selectSolLevel(requested:SolLevel,onResult:(String)->Unit,openMenu:Boolean=true,panelBounds:()->ModelBounds?={null}) {
+  if(modelSwitchPending || modelGestureInFlight || preparingSend || awaitingDelivery || OverlayService.automationRunning){
    onResult("Модель: остановите сессию");return
   }
   val state=inspectChat()
@@ -79,6 +81,7 @@ class AutomationAccessibility : AccessibilityService() {
   fun finish(message:String){
    if(modelEpoch!=epoch)return
    modelSwitchPending=false
+   modelDiagnostic=message
    onResult(message)
   }
   fun applyChoice(){
@@ -88,21 +91,70 @@ class AutomationAccessibility : AccessibilityService() {
    if(!chat.ready || !chat.inputClear || chat.generating){
     finish("Модель: редактор или завершение ответа не подтверждены");return
    }
-   val initial=ModelPickerControl.inspect(active) ?: run{finish("Модель: ползунок не подтверждён; выберите вручную");return}
+   val initial=ModelPickerControl.inspect(active) ?: run{finish("Модель: "+ModelPickerControl.diagnostic(active)+"; выберите вручную");return}
    val freshRoot=current() ?: run{finish("Модель: окно изменилось");return}
    val fresh=ModelPickerControl.inspect(freshRoot) ?: run{finish("Модель: меню изменилось");return}
-   if(fresh.level!=initial.level || fresh.slider!=initial.slider || fresh.current!=initial.current){
+   if(fresh!=initial){
     finish("Модель: меню изменилось");return
    }
    if(fresh.level==requested){finish("Модель уже выбрана: "+requested.title);return}
-   if(!runCatching{ModelPickerControl.change(fresh,requested)}.getOrDefault(false)){
-    finish("Модель: действие не подтверждено; проверьте вручную");return
+   // Only the active trusted app window; reject overlays, IME or other windows
+   // intersecting the full slider (including any unreported own panel).
+   val allWindows=windows
+   val app=allWindows.singleOrNull{it.id==freshRoot.windowId && it.type==Win.TYPE_APPLICATION && it.isActive}
+    ?: run{finish("Модель: активное окно не подтверждено");return}
+   if(android.os.Build.VERSION.SDK_INT>=30 && app.displayId!=android.view.Display.DEFAULT_DISPLAY){
+    finish("Модель: другой экран");return
    }
-   handler.postDelayed({
-    if(modelEpoch!=epoch)return@postDelayed
-    val confirmed=runCatching{current()?.let{ModelPickerControl.inspect(it)}?.level==requested}.getOrDefault(false)
-    finish(if(confirmed)"Модель подтверждена: "+requested.title else "Модель не подтверждена: проверьте вручную")
-   },700L)
+   if(getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked ||
+      !getSystemService(android.os.PowerManager::class.java).isInteractive){
+    finish("Модель: экран заблокирован");return
+   }
+   fun box(w:Win):ModelBounds {
+    val r=android.graphics.Rect().also{w.getBoundsInScreen(it)}
+    return ModelBounds(r.left,r.top,r.right,r.bottom)
+   }
+   val obstacles=allWindows.filter{it.id!=app.id && it.layer>=app.layer}.map{box(it)}+listOfNotNull(panelBounds())
+   val drag=ModelDragPolicy.plan(fresh.bounds,box(app),fresh.level,fresh.min,fresh.max,fresh.current,requested,obstacles)
+    ?: run{finish("Модель: геометрия ползунка не подтверждена или он перекрыт (MODEL_BOUNDS)");return}
+   if(!fresh.slider.refresh() || current()?.let{ModelPickerControl.inspect(it)}!=fresh ||
+      !inspectChatInternal().let{it.ready && it.inputClear && !it.generating}){
+    finish("Модель: окно, редактор или ползунок изменились перед жестом");return
+   }
+   val finalWindows=windows
+   val finalApp=finalWindows.singleOrNull{it.id==app.id && it.isActive && it.type==Win.TYPE_APPLICATION}
+   if(finalApp==null || box(finalApp)!=box(app) ||
+      ModelDragPolicy.plan(fresh.bounds,box(finalApp),fresh.level,fresh.min,fresh.max,fresh.current,requested,
+       finalWindows.filter{it.id!=finalApp.id && it.layer>=finalApp.layer}.map{box(it)}+listOfNotNull(panelBounds()))!=drag ||
+      current()==null){
+    finish("Модель: окно или перекрытие изменилось перед жестом");return
+   }
+   val path=android.graphics.Path().apply{moveTo(drag.startX,drag.y);lineTo(drag.endX,drag.y)}
+   val gesture=GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path,0,450)).build()
+   modelGestureInFlight=true
+   modelDiagnostic="Модель: выполняется один жест"
+   val accepted=runCatching{dispatchGesture(gesture,object:GestureResultCallback(){
+    override fun onCompleted(gestureDescription:GestureDescription){
+     modelGestureInFlight=false
+     if(!valid())return
+     handler.postDelayed({
+      if(!valid())return@postDelayed
+      if(android.os.Build.VERSION.SDK_INT>=33)clearCache()
+      val confirmed=runCatching{current()?.let{ModelPickerControl.inspect(it)}?.level==requested}.getOrDefault(false)
+      finish(if(confirmed)"Модель подтверждена: "+requested.title else "Модель не подтверждена после жеста: проверьте вручную")
+     },700L)
+    }
+    override fun onCancelled(gestureDescription:GestureDescription){
+     modelGestureInFlight=false
+     finish("Модель: Android отменил жест; повтор отключён")
+    }
+   },handler)}.getOrDefault(false)
+   if(!accepted){
+    modelGestureInFlight=false
+    finish("Модель: Android отклонил жест; повтор отключён")
+   }else handler.postDelayed({
+    if(valid() && modelGestureInFlight)finish("Модель: нет подтверждения жеста; повтор отключён")
+   },3000L)
   }
   if(ModelPickerControl.inspect(root)!=null){applyChoice();return}
   if(!openMenu){finish("Модель: откройте меню 6.2 Sol; ползунок не подтверждён");return}
@@ -113,7 +165,7 @@ class AutomationAccessibility : AccessibilityService() {
   if(!runCatching{fresh.performAction(Node.ACTION_CLICK)}.getOrDefault(false)){
    finish("Модель: открытие меню не подтверждено");return
   }
-  // One bounded wait; no repeated clicks, coordinate input, or forcing overlay visibility.
+  // One bounded wait; no repeated clicks or forcing overlay visibility.
   handler.postDelayed({if(modelEpoch==epoch)applyChoice()},900L)
  }
  fun inspectReplyOnly():String {
@@ -126,7 +178,7 @@ class AutomationAccessibility : AccessibilityService() {
  fun report():String {
   val current=foreground()
   val list=windows.take(8).joinToString{"#${it.id}/${it.type}"+(if(it.isActive)" A" else "")+(if(it.isFocused)" F" else "")}
-  return "Выбрано: ${bound ?: "—"}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+scrollDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.joinToString("\n---\n")
+  return "Выбрано: ${bound ?: "—"}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+modelDiagnostic+"\n"+scrollDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.joinToString("\n---\n")
  }
  override fun onInterrupt() {cancelModelSelection()}
  override fun onDestroy(){cancelModelSelection();if(instance===this)instance=null;super.onDestroy()}
@@ -149,7 +201,7 @@ class AutomationAccessibility : AccessibilityService() {
  data class ChatState(val ready:Boolean,val reason:String,val transientFocus:Boolean=false,val commandPresent:Boolean=false,val generating:Boolean=false,val inputClear:Boolean=false)
  private var refreshAfterAction=false
  fun inspectChat():ChatState {
-  if(modelSwitchPending)return ChatState(false,"Проверяется смена модели")
+  if(modelSwitchPending || modelGestureInFlight)return ChatState(false,"Проверяется смена модели")
   return inspectChatInternal()
  }
  private fun inspectChatInternal():ChatState {
@@ -689,3 +741,4 @@ class AutomationAccessibility : AccessibilityService() {
   return answers.lastOrNull()
  }
 }
+
