@@ -18,6 +18,21 @@ class AutomationAccessibility : AccessibilityService() {
   private set
  private fun Node.key()=Target(packageName.toString(),windowId)
  override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+  if(modelSwitchPending && event!=null){
+   val type=event.eventType
+   val fromTarget=event.packageName?.toString()==bound?.pkg && event.windowId==bound?.id
+   if(type==AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED && fromTarget &&
+      event.source?.let{it.isEditable || it.editor() || it.viewIdResourceName=="com.android.chrome:id/url_bar"}!=false)
+    modelContextInvalidated=true
+   if(type==AccessibilityEvent.TYPE_VIEW_FOCUSED && fromTarget &&
+      event.source?.let{it.isEditable || it.editor()}==true)
+    modelContextInvalidated=true
+   if(type==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || type==AccessibilityEvent.TYPE_WINDOWS_CHANGED){
+    val active=targetRoot()
+    if(active==null || modelAddress!=modelOrigin(active) ||
+       windows.any{it.type==Win.TYPE_INPUT_METHOD})modelContextInvalidated=true
+   }
+  }
   if(event?.eventType==AccessibilityEvent.TYPE_VIEW_CLICKED && !manual && pendingWindow==event.windowId &&
     event.packageName?.toString()==bound?.pkg && event.eventTime>=dispatchTime && event.source==preparedButton)
    clickObserved=true
@@ -49,49 +64,77 @@ class AutomationAccessibility : AccessibilityService() {
  /** One explicit request. Opening and selecting never depend on the overlay staying visible. */
  private var modelSwitchPending=false
  private var modelEpoch=0L
+ private var modelContextInvalidated=false
+ private var modelAddress:String?=null
  private var modelGestureInFlight=false
  private var modelDiagnostic="Модель ещё не проверена"
  internal fun cancelModelSelection():Boolean {
   val pending=modelSwitchPending
   modelEpoch++
   modelSwitchPending=false
+  modelAddress=null
+  if(pending)modelDiagnostic="Модель: запрос отменён"
   return pending
  }
- internal fun selectSolLevel(requested:SolLevel,onResult:(String)->Unit,openMenu:Boolean=true,panelBounds:()->ModelBounds?={null}) {
+ internal fun selectSolLevel(requested:SolLevel,onResult:(String)->Unit,openMenu:Boolean=true,panelBounds:()->ModelBounds?={null},requestAllowed:()->Boolean={true}) {
+  fun reject(message:String){modelDiagnostic=message;onResult(message)}
   if(modelSwitchPending || modelGestureInFlight || preparingSend || awaitingDelivery || OverlayService.automationRunning){
-   onResult("Модель: остановите сессию");return
+   reject("Модель: остановите сессию или отмените ожидающий выбор");return
   }
   val state=inspectChat()
   if(!state.ready || !state.inputClear || state.generating){
-   onResult("Модель: очистите редактор и дождитесь завершения ответа");return
+   reject("MODEL_PREFLIGHT: откройте чат с пустым редактором и завершённым ответом");return
   }
-  val root=targetRoot() ?: run{onResult("Модель: привяжите доверенное окно ChatGPT");return}
+  val root=targetRoot() ?: run{reject("MODEL_ORIGIN: привяжите доверенное окно ChatGPT");return}
   val binding=bound
   // Chrome navigation in the same window also invalidates a request.
-  fun address(node:Node)=if(binding?.pkg=="com.android.chrome")
-   node.findAccessibilityNodeInfosByViewId("com.android.chrome:id/url_bar").singleOrNull()?.text?.toString()
-   else ""
-  val origin=address(root) ?: run{onResult("Модель: адрес не подтверждён");return}
+  val origin=modelOrigin(root) ?: run{reject("MODEL_ORIGIN: адрес не подтверждён");return}
+  if(ModelPickerControl.inspect(root)!=null){
+   reject("MODEL_PREFLIGHT: закройте меню перед началом выбора");return
+  }
+  if(windows.any{it.type==Win.TYPE_INPUT_METHOD}){
+   reject("MODEL_PREFLIGHT: закройте клавиатуру");return
+  }
+  val started=android.os.SystemClock.elapsedRealtime()
   val epoch=++modelEpoch
+  modelContextInvalidated=false
+  modelAddress=origin
   modelSwitchPending=true
   val handler=android.os.Handler(mainLooper)
   fun valid()=modelSwitchPending && modelEpoch==epoch && instance===this && bound==binding &&
-   !preparingSend && !awaitingDelivery && !OverlayService.automationRunning
-  fun current():Node?=if(valid())targetRoot()?.takeIf{address(it)==origin} else null
+   !preparingSend && !awaitingDelivery && !OverlayService.automationRunning && requestAllowed()
+  fun current():Node?=if(valid() && !modelContextInvalidated &&
+   android.os.SystemClock.elapsedRealtime()-started<=ModelMenuSafety.MAX_AGE_MS)
+   targetRoot()?.takeIf{modelOrigin(it)==origin} else null
+  // Only for an explicit model request. The normal send path still requires a
+  // freshly visible and empty composer; this check never authorizes sending.
+  fun menuSafe(node:Node):Boolean {
+   val tree=nodes(node)
+   if(tree.isEmpty())return false
+   val visible=tree.filter{it.isVisibleToUser}
+   val editors=visible.count{it.editor() || (it.isEditable &&
+    it.viewIdResourceName!="com.android.chrome:id/url_bar")}
+   // Native navigation has no stable URL anchor: keep its original editor requirement.
+   if(editors==0 && binding?.pkg!="com.android.chrome")return false
+   val busy=visible.any{it.generationControl()}
+   val ready=if(editors>0)inspectChatInternal().let{it.ready && it.inputClear && !it.generating} else false
+   return ModelMenuSafety.permits(android.os.SystemClock.elapsedRealtime()-started,
+    !modelContextInvalidated,editors,ready,busy,windows.any{it.type==Win.TYPE_INPUT_METHOD},
+    ModelPickerControl.inspect(node)!=null)
+  }
   fun finish(message:String){
    if(modelEpoch!=epoch)return
    modelSwitchPending=false
+   modelAddress=null
    modelDiagnostic=message
    onResult(message)
   }
   fun applyChoice(){
-   val active=current() ?: run{finish("Модель: окно изменилось");return}
-   // Never infer that an obscured editor is empty; require a fresh positive check.
-   val chat=inspectChatInternal()
-   if(!chat.ready || !chat.inputClear || chat.generating){
-    finish("Модель: редактор или завершение ответа не подтверждены");return
-   }
+   val active=current() ?: run{finish("MODEL_CONTEXT: окно, адрес или редактор изменились либо истекло время");return}
    val initial=ModelPickerControl.inspect(active) ?: run{finish("Модель: "+ModelPickerControl.diagnostic(active)+"; выберите вручную");return}
+   if(!menuSafe(active)){
+    finish("MODEL_EDITOR: изменился редактор, открыта клавиатура или обнаружена генерация");return
+   }
    val freshRoot=current() ?: run{finish("Модель: окно изменилось");return}
    val fresh=ModelPickerControl.inspect(freshRoot) ?: run{finish("Модель: меню изменилось");return}
    if(fresh!=initial){
@@ -118,7 +161,7 @@ class AutomationAccessibility : AccessibilityService() {
    val drag=ModelDragPolicy.plan(fresh.bounds,box(app),fresh.level,fresh.min,fresh.max,fresh.current,requested,obstacles)
     ?: run{finish("Модель: геометрия ползунка не подтверждена или он перекрыт (MODEL_BOUNDS)");return}
    if(!fresh.slider.refresh() || current()?.let{ModelPickerControl.inspect(it)}!=fresh ||
-      !inspectChatInternal().let{it.ready && it.inputClear && !it.generating}){
+      current()?.let{menuSafe(it)}!=true){
     finish("Модель: окно, редактор или ползунок изменились перед жестом");return
    }
    val finalWindows=windows
@@ -126,7 +169,7 @@ class AutomationAccessibility : AccessibilityService() {
    if(finalApp==null || box(finalApp)!=box(app) ||
       ModelDragPolicy.plan(fresh.bounds,box(finalApp),fresh.level,fresh.min,fresh.max,fresh.current,requested,
        finalWindows.filter{it.id!=finalApp.id && it.layer>=finalApp.layer}.map{box(it)}+listOfNotNull(panelBounds()))!=drag ||
-      current()==null){
+      current()?.let{ModelPickerControl.inspect(it)==fresh && menuSafe(it)}!=true){
     finish("Модель: окно или перекрытие изменилось перед жестом");return
    }
    val path=android.graphics.Path().apply{moveTo(drag.startX,drag.y);lineTo(drag.endX,drag.y)}
@@ -136,9 +179,9 @@ class AutomationAccessibility : AccessibilityService() {
    val accepted=runCatching{dispatchGesture(gesture,object:GestureResultCallback(){
     override fun onCompleted(gestureDescription:GestureDescription){
      modelGestureInFlight=false
-     if(!valid())return
+     if(!valid()){finish("MODEL_CONTEXT: подтверждение отменено");return}
      handler.postDelayed({
-      if(!valid())return@postDelayed
+      if(!valid()){finish("MODEL_CONTEXT: подтверждение отменено");return@postDelayed}
       if(android.os.Build.VERSION.SDK_INT>=33)clearCache()
       val confirmed=runCatching{current()?.let{ModelPickerControl.inspect(it)}?.level==requested}.getOrDefault(false)
       finish(if(confirmed)"Модель подтверждена: "+requested.title else "Модель не подтверждена после жеста: проверьте вручную")
@@ -153,11 +196,15 @@ class AutomationAccessibility : AccessibilityService() {
     modelGestureInFlight=false
     finish("Модель: Android отклонил жест; повтор отключён")
    }else handler.postDelayed({
-    if(valid() && modelGestureInFlight)finish("Модель: нет подтверждения жеста; повтор отключён")
+    if(modelEpoch==epoch && modelSwitchPending && modelGestureInFlight)finish("Модель: нет подтверждения жеста; повтор отключён")
    },3000L)
   }
-  if(ModelPickerControl.inspect(root)!=null){applyChoice();return}
-  if(!openMenu){finish("Модель: откройте меню 6.2 Sol; ползунок не подтверждён");return}
+  if(!openMenu){
+   modelDiagnostic="Модель: откройте меню 6.2 Sol в течение 5 с"
+   onResult(modelDiagnostic)
+   handler.postDelayed({if(modelEpoch==epoch)applyChoice()},5000L)
+   return
+  }
   val opener=ModelPickerControl.opener(root) ?: run{finish("Модель: кнопка меню не подтверждена; используйте задержку или ручной выбор");return}
   val freshRoot=current() ?: run{finish("Модель: окно изменилось");return}
   val fresh=ModelPickerControl.opener(freshRoot)
@@ -189,7 +236,16 @@ class AutomationAccessibility : AccessibilityService() {
   val address=root.findAccessibilityNodeInfosByViewId("com.android.chrome:id/url_bar").singleOrNull() ?: return false
   return address.isVisibleToUser && !address.isFocused && chatOrigin(address.text?.toString() ?: "")
  }
+ private fun modelOrigin(node:Node):String? =
+  if(node.packageName?.toString()=="com.android.chrome")
+   node.findAccessibilityNodeInfosByViewId("com.android.chrome:id/url_bar").singleOrNull()
+    ?.takeIf{it.isVisibleToUser && !it.isFocused}?.text?.toString()
+  else ""
  private fun targetRoot():Node? = rootInActiveWindow?.takeIf{it.key()==bound && trusted(it)}
+ private fun Node.generationControl():Boolean {
+  val label=label()
+  return canClick() && (label in setOf("stop generating response","остановить создание ответа","остановить генерацию ответа","stop","остановить","stop generating","stop response","остановить генерацию","остановить ответ","остановить потоковую передачу","stop streaming","stop streaming response") || viewIdResourceName?.substringAfterLast('/')=="stop-button")
+ }
  private fun Node.snapshot()=Composer(text?.toString().orEmpty(),hintText?.toString(),isShowingHintText,
   bound?.pkg=="com.android.chrome",textSelectionStart,textSelectionEnd)
  private fun Node.composerHint():Boolean {
@@ -236,8 +292,7 @@ class AutomationAccessibility : AccessibilityService() {
   var disabled=false
   for(node in tree){
    if(node.isVisibleToUser){
-    val label=node.label()
-    if(node.canClick() && (label in setOf("stop generating response","остановить создание ответа","остановить генерацию ответа","stop","остановить","stop generating","stop response","остановить генерацию","остановить ответ","остановить потоковую передачу","stop streaming","stop streaming response") || node.viewIdResourceName?.substringAfterLast('/')=="stop-button"))busy=true
+    if(node.generationControl())busy=true
     if(node.editor()){
      editors++;knownComposer=node.composerHint()
      field=node.snapshot()
@@ -741,4 +796,5 @@ class AutomationAccessibility : AccessibilityService() {
   return answers.lastOrNull()
  }
 }
+
 

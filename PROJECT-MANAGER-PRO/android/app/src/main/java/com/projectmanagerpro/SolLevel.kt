@@ -47,3 +47,13 @@ internal object ModelDragPolicy {
   return ModelDrag(x(current),x(target),bounds.top+bounds.height/2f)
  }
 }
+
+
+/** A short-lived preflight permits only one verified menu operation, not a send. */
+internal object ModelMenuSafety {
+ const val MAX_AGE_MS=10000L
+ fun permits(ageMs:Long,unchanged:Boolean,visibleEditors:Int,emptyEditorConfirmed:Boolean,
+             generating:Boolean,keyboard:Boolean,verifiedMenu:Boolean):Boolean =
+  ageMs in 0L..MAX_AGE_MS && unchanged && verifiedMenu && !generating && !keyboard &&
+   (visibleEditors==0 || (visibleEditors==1 && emptyEditorConfirmed))
+}

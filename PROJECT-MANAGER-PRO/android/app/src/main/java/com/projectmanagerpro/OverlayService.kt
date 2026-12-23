@@ -236,15 +236,8 @@ class OverlayService : Service() {
   val modelStatus=TextView(this).apply{text="Модель: остановите сессию и выберите нужный уровень"}
   val modelSection=section(0,"Выбор модели ChatGPT")
   modelSection.addView(modelStatus)
-  val modelHandler=android.os.Handler(mainLooper)
-  var pendingModel:Runnable?=null
   fun cancelModel(){
    if(AutomationAccessibility.instance?.cancelModelSelection()==true)modelStatus.text="Выбор отменён · проверьте текущую модель"
-   pendingModel?.let{
-    modelHandler.removeCallbacks(it)
-    pendingModel=null
-    modelStatus.text="Отложенный выбор отменён"
-   }
   }
   cancelDeferredModel={cancelModel()}
   val delayedModel=Switch(this).apply{
@@ -264,7 +257,6 @@ class OverlayService : Service() {
    modelSection.addView(Button(this).apply{
     text="6.2 Sol "+level.title
     setOnClickListener {
-     if(pendingModel!=null){modelStatus.text="Выбор уже ожидается · отмените его сначала";return@setOnClickListener}
      if(running || editing){modelStatus.text="Остановите сессию и завершите редактирование";return@setOnClickListener}
      val service=AutomationAccessibility.instance
      if(service==null){modelStatus.text="Служба не подключена";return@setOnClickListener}
@@ -282,26 +274,10 @@ class OverlayService : Service() {
        Toast.makeText(this@OverlayService,message,Toast.LENGTH_LONG).show()
       }
      }
-     if(!delayedModel.isChecked){
-      service.selectSolLevel(level,::result,panelBounds=::panelBox)
-      return@setOnClickListener
-     }
      val bound=service.bound
-     val chat=service.inspectChat()
-     if(bound==null || service.discover()!=bound || !chat.ready || !chat.inputClear || chat.generating){
-      result("Откройте привязанный ChatGPT с пустым редактором и завершённым ответом")
-      return@setOnClickListener
-     }
-     val action=Runnable {
-      pendingModel=null
-      if(!DeferredModelPolicy.permits(root.isAttachedToWindow,running,editing,
-       AutomationAccessibility.instance===service,service.bound==bound,service.discover()==bound)){
-       result("Выбор отменён: окно или сессия изменились")
-      }else service.selectSolLevel(level,::result,openMenu=false,panelBounds=::panelBox)
-     }
-     pendingModel=action
-     result("Выбор "+level.title+" через 5 с · откройте меню 6.2 Sol")
-     modelHandler.postDelayed(action,5000L)
+     service.selectSolLevel(level,::result,openMenu=!delayedModel.isChecked,panelBounds=::panelBox,
+      requestAllowed={DeferredModelPolicy.permits(root.isAttachedToWindow,running,editing,
+       AutomationAccessibility.instance===service,service.bound==bound,service.discover()==bound)})
     }
    })
   }
@@ -972,4 +948,5 @@ class OverlayService : Service() {
  }
  override fun onDestroy(){cancelDeferredModel?.invoke();cancelDeferredModel=null;githubMonitor?.close();githubMonitor=null;panelAvailable=false;tileToggle=null;engine?.stop("");automationRunning=false;refreshTile();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
 }
+
 
