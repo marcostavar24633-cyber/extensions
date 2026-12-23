@@ -10,6 +10,36 @@ fun chatOrigin(raw:String):Boolean = runCatching {
  uri.scheme=="https" && uri.rawAuthority=="chatgpt.com"
 }.getOrDefault(false)
 
+/** Volatile, session-only authorization. Never persist URLs or log conversation IDs. */
+internal data class ChatBinding(val target:Target,val address:String?) {
+ fun matches(candidate:Target,liveAddress:String?):Boolean =
+  target==candidate && (target.pkg!="com.android.chrome" ||
+   address!=null && address==canonicalAddress(liveAddress))
+
+ fun restore(candidate:Target,liveAddress:String?,idle:Boolean):ChatBinding? {
+  if(!idle || candidate.pkg!="com.android.chrome" || target.pkg!=candidate.pkg ||
+     !candidate.supported || address==null || address!=canonicalAddress(liveAddress) ||
+     !stableConversation(address))return null
+  return copy(target=candidate)
+ }
+
+ companion object {
+  fun capture(target:Target,raw:String?):ChatBinding? {
+   if(!target.supported || target.pkg.startsWith("org.chromium.webapk."))return null
+   val address=if(target.pkg=="com.android.chrome")canonicalAddress(raw) ?: return null else null
+   return ChatBinding(target,address)
+  }
+  private fun canonicalAddress(raw:String?):String? =
+   raw?.takeIf{chatOrigin(it)}?.let{if("://" in it)it else "https://$it"}
+  private fun stableConversation(address:String):Boolean = runCatching {
+   val path=java.net.URI(address).rawPath
+   // Only existing conversation URLs can identify the same chat across window IDs.
+   val id="[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}"
+   path.matches(Regex("/(?:g/[^/]+/)?c/"+id+"/?"))
+  }.getOrDefault(false)
+ }
+}
+
 class ResponseGate {
  private var before:String?=null
  private var sample:String?=null
@@ -64,3 +94,4 @@ internal class ReplyRefresh {
   return true
  }
 }
+

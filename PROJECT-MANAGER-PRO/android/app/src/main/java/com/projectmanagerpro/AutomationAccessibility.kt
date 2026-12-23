@@ -14,8 +14,8 @@ class AutomationAccessibility : AccessibilityService() {
  }
  override fun onServiceConnected(){super.onServiceConnected();instance=this}
  private var recent:Target?=null
- var bound:Target?=null
-  private set
+ private var binding:ChatBinding?=null
+ val bound:Target? get()=binding?.target
  private fun Node.key()=Target(packageName.toString(),windowId)
  override fun onAccessibilityEvent(event: AccessibilityEvent?) {
   if(modelSwitchPending && event!=null){
@@ -33,6 +33,10 @@ class AutomationAccessibility : AccessibilityService() {
        windows.any{it.type==Win.TYPE_INPUT_METHOD})modelContextInvalidated=true
    }
   }
+  if(bound!=null && !modelSwitchPending && !modelGestureInFlight && !OverlayService.automationRunning &&
+     !preparingSend && !awaitingDelivery &&
+     (event?.eventType==AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || event?.eventType==AccessibilityEvent.TYPE_WINDOWS_CHANGED))
+   ensureBoundForAction(false)
   if(event?.eventType==AccessibilityEvent.TYPE_VIEW_CLICKED && !manual && pendingWindow==event.windowId &&
     event.packageName?.toString()==bound?.pkg && event.eventTime>=dispatchTime && event.source==preparedButton)
    clickObserved=true
@@ -48,18 +52,43 @@ class AutomationAccessibility : AccessibilityService() {
   return (if(focused.isEmpty())apps else focused).singleOrNull()?.root
  }
  fun discover():Target?=foreground()?.key()?.takeIf{it.supported}
- fun bindForegroundForAction():Boolean {
+ /** On first explicit action only; an existing selection is never silently replaced. */
+ fun bindForegroundForAction():Boolean=ensureBoundForAction(true)
+ fun ensureBoundForAction(autoBind:Boolean):Boolean {
   val root=foreground() ?: return false
-  val target=root.key() ?: return false
-  if(!target.supported || !trusted(root) || preparingSend || awaitingDelivery)return false
-  if(foreground()?.key()!=target)return false
-  return bind(target)
+  if(!trusted(root))return false
+  val target=root.key()
+  val previous=binding ?: return autoBind && bind(target)
+  if(previous.matches(target,modelOrigin(root)))return true
+  // Rebind a recreated window only while idle, never during a staged/uncertain send.
+  val restored=previous.restore(target,modelOrigin(root),
+   !OverlayService.automationRunning && !preparingSend && !awaitingDelivery &&
+    !modelSwitchPending && !modelGestureInFlight) ?: return false
+  if(foreground()?.let{it.key()==target && trusted(it) && restored.matches(target,modelOrigin(it))}!=true)return false
+  binding=restored
+  return true
  }
  fun bind(target:Target):Boolean {
-  if(discover()!=target)return false
-  if(bound!=target)cancelModelSelection()
-  bound=target
+  if(OverlayService.automationRunning || preparingSend || awaitingDelivery || modelGestureInFlight)return false
+  val root=foreground() ?: return false
+  if(root.key()!=target || !trusted(root))return false
+  val selected=ChatBinding.capture(target,modelOrigin(root)) ?: return false
+  if(foreground()?.let{it.key()==target && trusted(it) && selected.matches(target,modelOrigin(it))}!=true)return false
+  cancelModelSelection()
+  binding=selected
   return true
+ }
+ fun unbind(){
+  cancelModelSelection()
+  binding=null
+ }
+ fun bindingActive():Boolean = foreground()?.let{
+  trusted(it) && binding?.matches(it.key(),modelOrigin(it))==true
+ }==true
+ fun bindingStatus():String = when {
+  binding==null->"Окно не привязано"
+  bindingActive()->"Привязка активна"
+  else->"Привязка сохранена · вернитесь к выбранному чату"
  }
  /** One explicit request. Opening and selecting never depend on the overlay staying visible. */
  private var modelSwitchPending=false
@@ -225,10 +254,10 @@ class AutomationAccessibility : AccessibilityService() {
  fun report():String {
   val current=foreground()
   val list=windows.take(8).joinToString{"#${it.id}/${it.type}"+(if(it.isActive)" A" else "")+(if(it.isFocused)" F" else "")}
-  return "Выбрано: ${bound ?: "—"}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+modelDiagnostic+"\n"+scrollDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.joinToString("\n---\n")
+  return "Выбрано: ${bound ?: "—"}\nПривязка: ${bindingStatus()}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+modelDiagnostic+"\n"+scrollDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.joinToString("\n---\n")
  }
  override fun onInterrupt() {cancelModelSelection()}
- override fun onDestroy(){cancelModelSelection();if(instance===this)instance=null;super.onDestroy()}
+ override fun onDestroy(){unbind();if(instance===this)instance=null;super.onDestroy()}
  private fun trusted(root:android.view.accessibility.AccessibilityNodeInfo):Boolean {
   val pkg=root.packageName?.toString()
   if(pkg=="com.openai.chatgpt")return true
@@ -241,7 +270,7 @@ class AutomationAccessibility : AccessibilityService() {
    node.findAccessibilityNodeInfosByViewId("com.android.chrome:id/url_bar").singleOrNull()
     ?.takeIf{it.isVisibleToUser && !it.isFocused}?.text?.toString()
   else ""
- private fun targetRoot():Node? = rootInActiveWindow?.takeIf{it.key()==bound && trusted(it)}
+ private fun targetRoot():Node? = rootInActiveWindow?.takeIf{trusted(it) && binding?.matches(it.key(),modelOrigin(it))==true}
  private fun Node.generationControl():Boolean {
   val label=label()
   return canClick() && (label in setOf("stop generating response","остановить создание ответа","остановить генерацию ответа","stop","остановить","stop generating","stop response","остановить генерацию","остановить ответ","остановить потоковую передачу","stop streaming","stop streaming response") || viewIdResourceName?.substringAfterLast('/')=="stop-button")
@@ -269,7 +298,8 @@ class AutomationAccessibility : AccessibilityService() {
   if(root==null || root.packageName?.toString()==packageName ||
     windows.any{it.type==Win.TYPE_INPUT_METHOD && it.id==root.windowId}){
    val otherApp=windows.any{it.type==Win.TYPE_APPLICATION && (it.isActive || it.isFocused) && it.id!=bound?.id}
-   return ChatState(false,"Ждём возврата фокуса в выбранное окно",!otherApp && bound!=null)
+   return ChatState(false,"Ждём возврата фокуса в выбранное окно",
+    bound!=null && (!otherApp || !preparingSend && !awaitingDelivery))
   }
   if(root.key()!=bound){
    val snapshot=windows
@@ -278,9 +308,15 @@ class AutomationAccessibility : AccessibilityService() {
    if(bound!=null && app?.id==bound?.id && app?.root?.key()==bound &&
      (overlay?.type==Win.TYPE_SYSTEM || overlay?.type==Win.TYPE_ACCESSIBILITY_OVERLAY))
     return ChatState(false,"Системная панель поверх чата · ждём возврата фокуса",transientFocus=true)
-   return ChatState(false,"Вернитесь в выбранное окно или привяжите его")
+   // A focus gap never clears the selection. An in-flight send cannot be resumed
+   // across a different window; a safe idle wait can use the existing bounded pause.
+   val paused=bound!=null && !preparingSend && !awaitingDelivery &&
+    root.packageName?.toString()!=bound?.pkg
+   return ChatState(false,"Вернитесь в привязанный чат",transientFocus=paused)
   }
   if(!trusted(root))return ChatState(false,"Адрес не подтверждён. Откройте chatgpt.com в Chrome с видимой строкой адреса")
+  if(binding?.matches(root.key(),modelOrigin(root))!=true)
+   return ChatState(false,"Открыта другая вкладка или чат · привязка сохранена")
   val tree=nodes(root)
   if(tree.isEmpty())return ChatState(false,"Дерево окна неполное или слишком большое",transientFocus=true)
   var editors=0
@@ -796,5 +832,6 @@ class AutomationAccessibility : AccessibilityService() {
   return answers.lastOrNull()
  }
 }
+
 
 
