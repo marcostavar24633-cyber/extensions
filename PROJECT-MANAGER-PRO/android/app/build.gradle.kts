@@ -13,6 +13,8 @@ android {
    initWith(getByName("debug"))
    applicationIdSuffix = ".pilot"
    versionNameSuffix = "-pilot"
+   // The trusted pilot workflow signs the unsigned APK after compilation.
+   if (providers.environmentVariable("PILOT_UNSIGNED").orNull == "true") signingConfig = null
    matchingFallbacks += listOf("debug")
   }
   release {

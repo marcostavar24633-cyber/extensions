@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AutoClick PILOT · Отдельная подпись</title>
+<style>
+body{font:17px/1.5 system-ui;background:#101827;color:#eef6ff;max-width:38rem;margin:5vh auto;padding:0 18px}
+h1{font-size:1.55rem}small,output{color:#bbd2eb}input,button,a{display:block;font:inherit;box-sizing:border-box;width:100%;margin:12px 0;padding:12px;border-radius:12px;border:0}
+input{background:#243449;color:white}button,a{background:#6ce3c6;color:#102537;text-align:center;font-weight:600;cursor:pointer}button:disabled{opacity:.45}output{overflow-wrap:anywhere}code{color:#6ce3c6}
+</style>
+<h1>AutoClick PILOT · Отдельная подпись</h1>
+<p>Откройте скачанный файл на личном устройстве в Chrome. Ключ создаётся локально. Если у вас уже есть ключ, восстановите копию ниже.</p>
+<label>Пароль для резервной копии · от 16 символов<input id="pass" type="password" autocomplete="new-password"></label>
+<label>Повторите пароль<input id="confirmPass" type="password" autocomplete="new-password"></label>
+<button id="create">Создать ключ и зашифровать копию</button>
+<small>Сохраните файл и пароль отдельно. Проверьте копию перед переносом секрета в GitHub.</small>
+<button id="download" disabled>Скачать зашифрованную копию</button>
+<details><summary>Если скачивание не работает</summary>
+<p>Скопируйте весь зашифрованный текст в защищённую заметку. Затем вставьте сохранённую копию в нижнее поле для проверки.</p>
+<textarea id="encrypted" readonly rows="4" style="width:100%" aria-label="Зашифрованная копия"></textarea>
+<textarea id="pasted" rows="4" style="width:100%" spellcheck="false" placeholder="Вставьте сохранённую копию"></textarea>
+<button id="verify">Проверить текст копии</button>
+</details>
+<label><input id="restore" type="file" accept=".json,application/json">Выберите сохранённую копию для проверки или восстановления</label>
+<p><output id="report" aria-live="polite"></output></p>
+<p>Это отдельный ключ только для com.projectmanagerpro.compat.pilot. Не используйте ключ основной версии.</p>
+<p>В GitHub создайте секрет Actions с именем <code>PILOT_SIGNING_BUNDLE</code>. Вставьте скопированное значение только в поле Secret. Не публикуйте его и не отправляйте в чат.</p>
+<button id="copy" disabled>Скопировать значение секрета</button>
+<p>Создайте также переменную Actions <code>PILOT_CERT_SHA256</code> (отпечаток публичного сертификата).</p>
+<button id="copyFingerprint" disabled>Скопировать отпечаток сертификата</button>
+<a href="https://github.com/marcostavar24633-cyber/extensions/settings/variables/actions/new" target="_blank" rel="noopener noreferrer">Открыть GitHub Variables</a>
+<a href="https://github.com/marcostavar24633-cyber/extensions/settings/secrets/actions/new" target="_blank" rel="noopener noreferrer">Открыть GitHub Secrets</a>
+<small>После сохранения очистите буфер обмена, включая историю клавиатуры, и закройте страницу.</small>
+<script>
+"use strict";
+const subtle=crypto.subtle, utf=new TextEncoder(), bytes=(...args)=>new Uint8Array(args.flatMap(x=>typeof x==="number"?[x]:Array.from(x)));
+const b64=x=>btoa(String.fromCharCode(...new Uint8Array(x)));
+const un64=s=>Uint8Array.from(atob(s),x=>x.charCodeAt(0));
+const random=n=>crypto.getRandomValues(new Uint8Array(n));
+async function digest(cert){
+ return Array.from(new Uint8Array(await subtle.digest("SHA-256",cert)),x=>x.toString(16).padStart(2,"0")).join("");
+}
+// DER encoding for the fixed, self-signed Android certificate profile.
+function der(tag,...parts){
+ const body=bytes(...parts), n=body.length;
+ return bytes(tag,n<128?[n]:n<256?[129,n]:[130,n>>8,n&255],body);
+}
+async function generate(){
+ const alg={name:"RSASSA-PKCS1-v1_5",modulusLength:3072,publicExponent:bytes(1,0,1),hash:"SHA-256"};
+ const pair=await subtle.generateKey(alg,true,["sign","verify"]);
+ const spki=new Uint8Array(await subtle.exportKey("spki",pair.publicKey));
+ const sigAlg=der(48,der(6,42,134,72,134,247,13,1,1,11),der(5));
+ const name=der(48,der(49,der(48,der(6,85,4,3),der(12,utf.encode("AutoClick PILOT Android")))));
+ const dates=der(48,der(23,utf.encode("240101000000Z")),der(24,utf.encode("20760101000000Z")));
+ const tbs=der(48,der(2,1,random(16)),sigAlg,name,dates,name,spki);
+ const sig=new Uint8Array(await subtle.sign(alg.name,pair.privateKey,tbs));
+ const cert=der(48,tbs,sigAlg,der(3,0,sig));
+ return {key:b64(await subtle.exportKey("pkcs8",pair.privateKey)),cert:b64(cert),sha256:await digest(cert)};
+}
+async function aes(password,salt){
+ const base=await subtle.importKey("raw",utf.encode(password),"PBKDF2",false,["deriveKey"]);
+ return subtle.deriveKey({name:"PBKDF2",hash:"SHA-256",iterations:600000,salt},base,{name:"AES-GCM",length:256},false,["encrypt","decrypt"]);
+}
+async function backup(bundle,password){
+ const salt=random(16),iv=random(12);
+ const data=await subtle.encrypt({name:"AES-GCM",iv},await aes(password,salt),utf.encode(JSON.stringify(bundle)));
+ return {v:1,salt:b64(salt),iv:b64(iv),data:b64(data)};
+}
+async function unlock(file,password){
+ if(file.v!==1)throw Error();
+ const plain=await subtle.decrypt({name:"AES-GCM",iv:un64(file.iv)},await aes(password,un64(file.salt)),un64(file.data));
+ const bundle=JSON.parse(new TextDecoder().decode(plain));
+ if(await digest(un64(bundle.cert))!==bundle.sha256 || !bundle.key)throw Error();
+ return bundle;
+}
+</script>
+<script>
+const el=id=>document.getElementById(id);
+let bundle=null,expected=null;
+el("create").onclick=async()=>{
+ const password=el("pass").value;
+ if(password.length<16 || password!==el("confirmPass").value){el("report").value="Проверьте длину и совпадение паролей.";return}
+ el("create").disabled=true;el("restore").disabled=true;
+ try{
+  const fresh=await generate();
+  const data=await backup(fresh,password);
+  expected=fresh.sha256;
+  el("encrypted").value=JSON.stringify(data);
+  el("download").disabled=false;
+  el("report").value="Копия готова. Скачайте файл или сохраните зашифрованный текст. SHA-256 "+expected;
+ }catch{el("report").value="Не удалось создать ключ. Откройте локальный файл в Chrome.";el("create").disabled=false}
+ finally{el("restore").disabled=false}
+};
+el("download").onclick=()=>{
+ const link=document.createElement("a");
+ link.href=URL.createObjectURL(new Blob([el("encrypted").value],{type:"application/json"}));
+ link.download="AutoClick-PILOT-"+expected.slice(0,12)+".encrypted.json";
+ document.body.append(link);link.click();link.remove();
+ setTimeout(()=>URL.revokeObjectURL(link.href),60000);
+};
+el("verify").onclick=()=>restore(new Blob([el("pasted").value]));
+el("restore").onchange=async e=>{
+ const file=e.target.files[0];if(!file)return;
+ await restore(file);e.target.value="";
+};
+async function restore(file){
+ el("copy").disabled=true;el("copyFingerprint").disabled=true;bundle=null;
+ try{
+  if(file.size>32768)throw Error();
+  const restored=await unlock(JSON.parse(await file.text()),el("pass").value);
+  if(expected && expected!==restored.sha256)throw Error();
+  bundle=restored;el("create").disabled=true;el("copy").disabled=false;el("copyFingerprint").disabled=false;
+  el("report").value="Копия проверена. SHA-256 "+bundle.sha256;
+ }catch{el("report").value="Проверьте пароль и файл копии."}
+}
+el("copy").onclick=async()=>{
+ try{await navigator.clipboard.writeText(JSON.stringify(bundle));el("report").value="Значение скопировано. Сохраните его в GitHub Secrets."}
+ catch{el("report").value="Браузер запретил копирование. Разрешите буфер обмена для локального файла."}
+};
+el("copyFingerprint").onclick=async()=>{
+ if(!bundle)return;
+ try{await navigator.clipboard.writeText(bundle.sha256);el("report").value="Публичный отпечаток скопирован."}
+ catch{el("report").value="SHA-256 "+bundle.sha256}
+};
+</script></html>
