@@ -38,9 +38,7 @@ jobs:
         env:
           PILOT_SIGNING_BUNDLE: ${{ secrets.PILOT_SIGNING_BUNDLE }}
           PILOT_CERT_SHA256: ${{ vars.PILOT_CERT_SHA256 }}
-        run: |
-          set -euo pipefail
-          [[ -n "$PILOT_SIGNING_BUNDLE" && "$PILOT_CERT_SHA256" =~ ^[0-9a-f]{64}$ ]] || { echo "::error::Configure separate PILOT secret and public fingerprint variable; no fallback APK."; exit 1; }
+        run: bash signing/sign-pilot.sh --check
       - name: Build old and new isolated unsigned versions
         env:
           PILOT_UNSIGNED: 'true'
