@@ -20,6 +20,17 @@ class ModelPickerPolicyTest {
   assertFalse(ModelPickerPolicy.isOpener("Выбрать модель 6.2 Sol"))
   assertFalse(ModelPickerPolicy.isOpener("Отправить"))
  }
+ @Test fun composerButtonNeedsExactAccessibleNameAndClick(){
+  fun button(vararg labels:String)=ModelPickerPolicy.isComposerModelButton(true,true,labels.toList())
+  assertTrue(button("Выбрать модель"))
+  assertTrue(button("Instant","Select model"))
+  assertTrue(button("6.2 Sol Средний"))
+  assertFalse(button("Instant"))
+  assertFalse(button("6.3 Astra"))
+  assertFalse(button("Ответ: Выбрать модель"))
+  assertFalse(ModelPickerPolicy.isComposerModelButton(false,true,listOf("Select model")))
+  assertFalse(ModelPickerPolicy.isComposerModelButton(true,false,listOf("Select model")))
+ }
  @Test fun confirmedFiveLevelSliderOnly(){
   assertEquals(1f,ModelPickerPolicy.target("6.2 Sol Instant",0f,4f,0f,SolLevel.MEDIUM))
   assertEquals(0f,ModelPickerPolicy.target("6.2 Sol Средний",0f,4f,1f,SolLevel.INSTANT))
@@ -53,6 +64,13 @@ class ModelPickerPolicyTest {
   assertNull(plan(current=1f))
   assertNull(plan(max=100f))
   assertNull(plan(requested=SolLevel.INSTANT))
+ }
+ @Test fun menuPollingIsBounded(){
+  assertTrue(ModelMenuSafety.canWait(350,1))
+  assertTrue(ModelMenuSafety.canWait(6650,19))
+  assertFalse(ModelMenuSafety.canWait(7000,19))
+  assertFalse(ModelMenuSafety.canWait(500,20))
+  assertFalse(ModelMenuSafety.canWait(-1,1))
  }
  @Test fun menuCanCoverPreviouslyCheckedEditor(){
   fun allowed(age:Long=5000,unchanged:Boolean=true,editors:Int=0,empty:Boolean=false,
