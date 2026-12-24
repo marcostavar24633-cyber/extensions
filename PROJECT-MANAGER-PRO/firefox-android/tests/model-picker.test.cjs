@@ -1,0 +1,62 @@
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { chromium } = require("playwright");
+const source = path.resolve(__dirname, "../../shared/model-picker.js");
+const url = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
+function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed=false,busy=false,navigate=false}={}) {
+  return `<!doctype html><html><body>
+  <div id="composer" style="position:fixed;bottom:20px;left:20px">
+  <textarea id="prompt-textarea">${draft}</textarea>
+  <button id="model" aria-controls="model-menu" aria-expanded="false">6.2 Sol Instant</button>
+  ${duplicate?'<button>6.2 Sol Instant</button>':''}
+  ${busy?'<button data-testid="stop-button">Stop</button>':''}
+  <button id="send">Send</button></div>
+  <div data-message-author-role="assistant"><button>6.2 Sol Средний</button></div>
+  <div id="model-menu" role="menu" hidden style="position:fixed;left:30px;top:80px">
+    ${slider?'<div role="slider" aria-valuenow="0" aria-valuemin="0" aria-valuemax="4">6.2 Sol</div>':
+    '<button role="menuitemradio" aria-checked="true" id="instant">6.2 Sol Instant</button><button role="menuitemradio" aria-checked="false" id="medium" '+(hidden?'hidden':'')+'>6.2 Sol Средний</button>'}
+  </div>
+  <script>
+  window.clicks={menu:0,option:0,send:0};
+  const b=document.querySelector('#model'),m=document.querySelector('#model-menu');
+  b.onclick=()=>{clicks.menu++;m.hidden=false;b.setAttribute('aria-expanded','true');${navigate?"history.pushState({},'', '/c/other')":""}};
+  document.querySelector('#send').onclick=()=>clicks.send++;
+  for(const opt of m.querySelectorAll('button')) opt.onclick=()=>{
+    clicks.option++;
+    ${unconfirmed?"":"b.textContent=opt.textContent;"} 
+    for(const o of m.querySelectorAll('button'))o.setAttribute('aria-checked',String(o===opt));
+    m.hidden=true;b.setAttribute('aria-expanded','false');
+  };
+  </script></body></html>`;
+}
+(async () => {
+  const browser = await chromium.launch({executablePath:process.env.CHROMIUM_PATH||"/usr/bin/chromium", args:["--no-sandbox"]});
+  try {
+    let count=0;
+    async function run(options, expected, menu, option, target="medium", reverse=false) {
+      const page=await browser.newPage();
+      await page.route("https://chatgpt.com/**", r=>r.fulfill({contentType:"text/html",body:fixture(options)}));
+      await page.goto(url);
+      await page.bringToFront();
+      await page.addScriptTag({path:source});
+      assert.match(await page.evaluate(t=>PMProModelPicker.choose(t), target),expected);
+      assert.deepEqual(await page.evaluate(()=>clicks), {menu,option,send:0});
+      if(reverse) {
+        assert.match(await page.evaluate(()=>PMProModelPicker.choose("instant")),/Подтверждено: instant/);
+        assert.deepEqual(await page.evaluate(()=>clicks),{menu:2,option:2,send:0});
+      }
+      await page.close();
+      count++;
+    }
+    await run({},/Подтверждено: medium/,1,1,"medium",true);
+    await run({},/Уже выбрана/,0,0,"instant");
+    await run({draft:"do not touch"},/пустым редактором/,0,0);
+    await run({busy:true},/пустым редактором/,0,0);
+    await run({duplicate:true},/не распознана/,0,0);
+    await run({hidden:true},/не подтверждены/,1,0);
+    await run({slider:true},/не подтверждены/,1,0);
+    await run({unconfirmed:true},/Результат не подтверждён/,1,1);
+    await run({navigate:true},/не подтверждены/,1,0);
+    console.log(`PASS: ${count} fixture cases; no send clicks`);
+  } finally { await browser.close(); }
+})().catch(err=>{console.error(err);process.exitCode=1;});
