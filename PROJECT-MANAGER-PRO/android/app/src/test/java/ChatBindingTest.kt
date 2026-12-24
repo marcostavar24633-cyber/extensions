@@ -30,6 +30,31 @@ class ChatBindingTest {
   assertNull(ChatBinding.capture(chrome,"evil.example/c/12345678-1234-1234-1234-123456789abc"))
  }
 
+ @Test fun panelLeaseOnlyRestoresAnIdleStableConversationOnce(){
+  val lease=PanelBindingLease()
+  val b=ChatBinding.capture(chrome,url)!!
+  lease.suspend(b,true)
+  assertTrue(lease.pending)
+  assertEquals(b,lease.take(true))
+  assertNull(lease.take(true))
+  lease.suspend(b,false)
+  assertNull(lease.take(true))
+  lease.suspend(b,true)
+  assertNull(lease.take(false))
+  assertNull(lease.take(true))
+  lease.suspend(b,true);lease.clear()
+  assertNull(lease.take(true))
+  lease.suspend(ChatBinding.capture(chrome,"chatgpt.com"),true)
+  assertNull(lease.take(true))
+ }
+ @Test fun panelTraceIsBoundedAndDeduplicated(){
+  val trace=PanelLifecycleTrace()
+  trace.record("attached");trace.record("attached")
+  assertEquals("attached",trace.report())
+  repeat(13){trace.record("event $it")}
+  assertFalse(trace.report().contains("attached"))
+  assertEquals(12,trace.report().split(" → ").size)
+ }
  @Test fun nativeRequiresSameWindowAndWebApkRemainsUntrusted(){
   val native=Target("com.openai.chatgpt",101)
   val b=ChatBinding.capture(native,null)!!

@@ -10,6 +10,7 @@ import android.widget.*
 
 class OverlayService : Service() {
  companion object {
+  internal val panelTrace=PanelLifecycleTrace()
   @Volatile var automationRunning=false
    private set
   @Volatile var panelAvailable=false
@@ -25,10 +26,17 @@ class OverlayService : Service() {
  private var engine: SessionEngine? = null
  private var githubMonitor:GitHubMonitor?=null
  private var running=false
+ private var explicitStop=false
+ private fun closePanelService(){
+  explicitStop=true
+  panelTrace.record("explicit close")
+  cancelDeferredModel?.invoke()
+  stopSelf()
+ }
  private val global by lazy { getSharedPreferences("overlay", MODE_PRIVATE) }
  override fun onBind(intent: Intent?): IBinder? = null
  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-  if (intent?.action == "STOP") { stopSelf(); return START_NOT_STICKY }
+  if (intent?.action == "STOP") { closePanelService(); return START_NOT_STICKY }
   if(intent?.action=="TILE_START" || intent?.action=="TILE_STOP"){
    val desired=intent.action=="TILE_START"
    if(panelAvailable && running!=desired)tileToggle?.invoke()
@@ -39,10 +47,16 @@ class OverlayService : Service() {
   manager.createNotificationChannel(NotificationChannel("overlay", "Плавающая панель", NotificationManager.IMPORTANCE_LOW))
   val stop = PendingIntent.getService(this, 1, Intent(this, OverlayService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
   startForeground(1, Notification.Builder(this,"overlay").setSmallIcon(android.R.drawable.ic_media_pause).setContentTitle("Project Manager Pro").setContentText("Плавающая панель активна").addAction(Notification.Action.Builder(null,"Закрыть",stop).build()).build())
-  if (!Settings.canDrawOverlays(this)) { stopSelf(); return START_NOT_STICKY }
+  if (!Settings.canDrawOverlays(this)) { closePanelService(); return START_NOT_STICKY }
   if(intent?.action=="PROJECT_REFRESH" && panel!=null)reloadProject()
-  if (panel == null) showPanel()
-  // Restore only the panel after process reclamation, never resume sending.
+  if (panel == null){
+   explicitStop=false
+   panelTrace.record(if(intent==null)"sticky start" else "explicit start")
+   showPanel()
+   if(panelAvailable)AutomationAccessibility.instance?.panelStarted(intent==null)
+  }
+  // Restore a saved idle selection only after a sticky restart in the same process;
+  // never resume sending, or override Android overlay visibility.
   return START_STICKY
  }
  private fun dp(value:Int)= (value*resources.displayMetrics.density+0.5f).toInt()
@@ -61,7 +75,14 @@ class OverlayService : Service() {
   val projects=Projects(this)
   val prefs=projects.settings("overlay")
   wm = getSystemService(WINDOW_SERVICE) as WindowManager
-  val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; background=surface(ProTheme.panel,20); setPadding(dp(5),dp(5),dp(5),dp(5)); elevation=dp(8).toFloat() }
+  val root = object:LinearLayout(this){
+   override fun onAttachedToWindow(){super.onAttachedToWindow();panelTrace.record("attached")}
+   override fun onDetachedFromWindow(){panelTrace.record("detached");super.onDetachedFromWindow()}
+   override fun onWindowVisibilityChanged(visibility:Int){
+    super.onWindowVisibilityChanged(visibility)
+    panelTrace.record(when(visibility){View.VISIBLE->"window visible";View.INVISIBLE->"window invisible";else->"window gone"})
+   }
+  }.apply { orientation = LinearLayout.VERTICAL; background=surface(ProTheme.panel,20); setPadding(dp(5),dp(5),dp(5),dp(5)); elevation=dp(8).toFloat() }
   val params = WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=global.getInt("x",0); y=global.getInt("y",100) }
   val bar = LinearLayout(this)
   val handle=TextView(this).also(ProTheme::mark)
@@ -88,7 +109,7 @@ class OverlayService : Service() {
     cancelDeferredModel?.invoke()
     if(running)engine?.stop("Открыты настройки")
     startActivity(Intent(this@OverlayService,MainActivity::class.java).setAction("SETUP").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-    stopSelf()
+    closePanelService()
    } }
   val inspect = Button(this).apply { text="Проверить ChatGPT"; setOnClickListener { diagnostic.text=AutomationAccessibility.instance?.inspectChat()?.reason ?: "Служба не подключена" } }
   handle.contentDescription="Переместить плашку"; handle.visibility=View.VISIBLE; bar.gravity=Gravity.CENTER_VERTICAL
@@ -253,7 +274,7 @@ class OverlayService : Service() {
   }
   cancelDeferredModel={cancelModel()}
   val delayedModel=Switch(this).apply{
-   text="Ручное открытие меню · задержка 5 с"
+   text="Ручное открытие меню · ожидание 7 с"
    isChecked=global.getBoolean("delayModelSelection",false)
    setOnCheckedChangeListener{_,checked->
     cancelModel()
@@ -691,7 +712,7 @@ class OverlayService : Service() {
    if(running)engine?.stop()
    if(!beforeFold())return@setOnClickListener
    closePanel.isEnabled=false
-   stopSelf()
+   closePanelService()
   }
   apply.setOnClickListener{save()}
   root.viewTreeObserver.addOnWindowFocusChangeListener{hasFocus->
@@ -964,8 +985,11 @@ class OverlayService : Service() {
   }
   wm.addView(root,params);panel=root;panelAvailable=true;refreshTile()
  }
- override fun onDestroy(){cancelDeferredModel?.invoke();cancelDeferredModel=null;githubMonitor?.close();githubMonitor=null;panelAvailable=false;tileToggle=null;engine?.stop("");automationRunning=false;AutomationAccessibility.instance?.unbind();refreshTile();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
+ override fun onDestroy(){
+  panelTrace.record("service destroyed")
+  // Snapshot before stopping the engine: a busy or uncertain session must not
+  // accidentally become eligible as a result of teardown.
+  val service=AutomationAccessibility.instance
+  if(explicitStop || !Settings.canDrawOverlays(this))service?.unbind() else service?.suspendPanelBinding()
+  cancelDeferredModel?.invoke();cancelDeferredModel=null;githubMonitor?.close();githubMonitor=null;panelAvailable=false;tileToggle=null;engine?.stop("");automationRunning=false;refreshTile();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
 }
-
-
-
