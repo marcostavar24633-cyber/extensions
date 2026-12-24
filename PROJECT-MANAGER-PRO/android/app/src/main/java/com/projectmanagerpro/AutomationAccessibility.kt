@@ -228,21 +228,38 @@ class AutomationAccessibility : AccessibilityService() {
     if(modelEpoch==epoch && modelSwitchPending && modelGestureInFlight)finish("Модель: нет подтверждения жеста; повтор отключён")
    },3000L)
   }
+  // Observe the menu while it animates or the user opens it. No repeated clicks.
+  // Reserve the remaining preflight lifetime for the one drag and confirmation.
+  var observations=0
+  fun awaitMenu(){
+   if(modelEpoch!=epoch || !modelSwitchPending)return
+   val active=current() ?: run{finish("MODEL_CONTEXT: окно, адрес или редактор изменились либо истекло время");return}
+   observations++
+   val age=android.os.SystemClock.elapsedRealtime()-started
+   if(age in 0L..ModelMenuSafety.WAIT_MS && ModelPickerControl.inspect(active)!=null){applyChoice();return}
+   val summary=ModelPickerControl.diagnostic(active)
+   if(!ModelMenuSafety.canWait(age,observations)){
+    finish("Модель: меню не подтверждено ($observations проверок); $summary; выберите вручную");return
+   }
+   modelDiagnostic="Модель: ожидание меню ($observations); $summary"
+   handler.postDelayed({awaitMenu()},ModelMenuSafety.POLL_MS)
+  }
   if(!openMenu){
-   modelDiagnostic="Модель: откройте меню 6.2 Sol в течение 5 с"
+   modelDiagnostic="Модель: откройте меню 6.2 Sol в течение 7 с"
    onResult(modelDiagnostic)
-   handler.postDelayed({if(modelEpoch==epoch)applyChoice()},5000L)
+   handler.postDelayed({awaitMenu()},ModelMenuSafety.POLL_MS)
    return
   }
-  val opener=ModelPickerControl.opener(root) ?: run{finish("Модель: кнопка меню не подтверждена; используйте задержку или ручной выбор");return}
+  val opener=ModelPickerControl.opener(root) ?: run{
+   finish("Модель: кнопка меню не подтверждена; "+ModelPickerControl.diagnostic(root)+"; используйте задержку или ручной выбор");return
+  }
   val freshRoot=current() ?: run{finish("Модель: окно изменилось");return}
   val fresh=ModelPickerControl.opener(freshRoot)
   if(fresh==null || fresh!=opener){finish("Модель: кнопка меню изменилась");return}
   if(!runCatching{fresh.performAction(Node.ACTION_CLICK)}.getOrDefault(false)){
-   finish("Модель: открытие меню не подтверждено");return
+   finish("Модель: открытие меню не подтверждено; "+ModelPickerControl.diagnostic(freshRoot));return
   }
-  // One bounded wait; no repeated clicks or forcing overlay visibility.
-  handler.postDelayed({if(modelEpoch==epoch)applyChoice()},900L)
+  handler.postDelayed({awaitMenu()},ModelMenuSafety.POLL_MS)
  }
  fun inspectReplyOnly():String {
   if(preparingSend || awaitingDelivery)return "Проверка недоступна во время отправки"

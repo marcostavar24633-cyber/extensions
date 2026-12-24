@@ -15,6 +15,8 @@ internal enum class SolLevel(val position:Float,val title:String) {
 }
 internal object ModelPickerPolicy {
  fun isOpener(label:String):Boolean=label.trim().lowercase(Locale.ROOT) in setOf("выбрать модель","select model","choose model")
+ fun isComposerModelButton(button:Boolean,clickable:Boolean,labels:List<String>):Boolean =
+  button && clickable && labels.any{isOpener(it) || SolLevel.parse(it)!=null}
  fun target(label:String,min:Float,max:Float,current:Float,requested:SolLevel):Float? {
   val selected=SolLevel.parse(label) ?: return null
   return requested.position.takeIf { min==0f && max==4f && current==selected.position }
@@ -52,6 +54,9 @@ internal object ModelDragPolicy {
 /** A short-lived preflight permits only one verified menu operation, not a send. */
 internal object ModelMenuSafety {
  const val MAX_AGE_MS=10000L
+ const val WAIT_MS=7000L
+ const val POLL_MS=350L
+ fun canWait(ageMs:Long,observations:Int):Boolean = ageMs in 0L until WAIT_MS && observations in 1 until 20
  fun permits(ageMs:Long,unchanged:Boolean,visibleEditors:Int,emptyEditorConfirmed:Boolean,
              generating:Boolean,keyboard:Boolean,verifiedMenu:Boolean):Boolean =
   ageMs in 0L..MAX_AGE_MS && unchanged && verifiedMenu && !generating && !keyboard &&
