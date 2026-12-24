@@ -12,9 +12,11 @@ class AutomationAccessibility : AccessibilityService() {
   var instance: AutomationAccessibility? = null
    private set
  }
- override fun onServiceConnected(){super.onServiceConnected();instance=this}
+ override fun onServiceConnected(){super.onServiceConnected();instance=this;OverlayService.panelTrace.record("accessibility connected")}
  private var recent:Target?=null
  private var binding:ChatBinding?=null
+ private val panelLease=PanelBindingLease()
+ private var bindingEvent="нет"
  val bound:Target? get()=binding?.target
  private fun Node.key()=Target(packageName.toString(),windowId)
  override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -66,6 +68,7 @@ class AutomationAccessibility : AccessibilityService() {
     !modelSwitchPending && !modelGestureInFlight) ?: return false
   if(foreground()?.let{it.key()==target && trusted(it) && restored.matches(target,modelOrigin(it))}!=true)return false
   binding=restored
+  bindingEvent="восстановлено прежнее окно"
   return true
  }
  fun bind(target:Target):Boolean {
@@ -75,12 +78,37 @@ class AutomationAccessibility : AccessibilityService() {
   val selected=ChatBinding.capture(target,modelOrigin(root)) ?: return false
   if(foreground()?.let{it.key()==target && trusted(it) && selected.matches(target,modelOrigin(it))}!=true)return false
   cancelModelSelection()
+  panelLease.clear()
   binding=selected
+  bindingEvent="явная привязка"
   return true
  }
  fun unbind(){
   cancelModelSelection()
+  panelLease.clear()
   binding=null
+  bindingEvent="снята"
+ }
+ /** Never retain a staged send or a dispatched gesture. A pending menu request
+  * is cancelled, retaining only an idle conversation identity. The candidate is not active
+  * until the same service receives a sticky panel restart. */
+ internal fun suspendPanelBinding(){
+  val idle=!OverlayService.automationRunning && !preparingSend && !awaitingDelivery &&
+   !modelGestureInFlight
+  panelLease.suspend(binding,idle)
+  cancelModelSelection()
+  binding=null
+  bindingEvent=if(panelLease.pending)"ожидает штатного восстановления панели" else "снята при остановке панели"
+ }
+ internal fun panelStarted(sticky:Boolean){
+  val candidate=panelLease.take(sticky) ?: return
+  // Still only a saved selection. No input until foreground/origin is verified
+  // by the ordinary binding and send guards; no replay of a session.
+  if(binding==null){
+   binding=candidate
+   bindingEvent="восстановлена после перезапуска панели"
+   ensureBoundForAction(false)
+  }
  }
  fun bindingActive():Boolean = foreground()?.let{
   trusted(it) && binding?.matches(it.key(),modelOrigin(it))==true
@@ -231,6 +259,7 @@ class AutomationAccessibility : AccessibilityService() {
   // Observe the menu while it animates or the user opens it. No repeated clicks.
   // Reserve the remaining preflight lifetime for the one drag and confirmation.
   var observations=0
+  val seenTrees=linkedSetOf<String>()
   fun awaitMenu(){
    if(modelEpoch!=epoch || !modelSwitchPending)return
    val active=current() ?: run{finish("MODEL_CONTEXT: окно, адрес или редактор изменились либо истекло время");return}
@@ -238,8 +267,9 @@ class AutomationAccessibility : AccessibilityService() {
    val age=android.os.SystemClock.elapsedRealtime()-started
    if(age in 0L..ModelMenuSafety.WAIT_MS && ModelPickerControl.inspect(active)!=null){applyChoice();return}
    val summary=ModelPickerControl.diagnostic(active)
+   if(seenTrees.size<6)seenTrees.add(summary)
    if(!ModelMenuSafety.canWait(age,observations)){
-    finish("Модель: меню не подтверждено ($observations проверок); $summary; выберите вручную");return
+    finish("Модель: меню не подтверждено ($observations проверок); $summary; наблюдалось: "+seenTrees.joinToString(" | ")+"; выберите вручную");return
    }
    modelDiagnostic="Модель: ожидание меню ($observations); $summary"
    handler.postDelayed({awaitMenu()},ModelMenuSafety.POLL_MS)
@@ -271,10 +301,10 @@ class AutomationAccessibility : AccessibilityService() {
  fun report():String {
   val current=foreground()
   val list=windows.take(8).joinToString{"#${it.id}/${it.type}"+(if(it.isActive)" A" else "")+(if(it.isFocused)" F" else "")}
-  return "Выбрано: ${bound ?: "—"}\nПривязка: ${bindingStatus()}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+modelDiagnostic+"\n"+scrollDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.joinToString("\n---\n")
+  return "Выбрано: ${bound ?: "—"}\nПривязка: ${bindingStatus()}\nСостояние привязки: $bindingEvent\nПанель: ${OverlayService.panelTrace.report()}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+modelDiagnostic+"\n"+scrollDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.joinToString("\n---\n")
  }
  override fun onInterrupt() {cancelModelSelection()}
- override fun onDestroy(){unbind();if(instance===this)instance=null;super.onDestroy()}
+ override fun onDestroy(){OverlayService.panelTrace.record("accessibility destroyed");unbind();if(instance===this)instance=null;super.onDestroy()}
  private fun trusted(root:android.view.accessibility.AccessibilityNodeInfo):Boolean {
   val pkg=root.packageName?.toString()
   if(pkg=="com.openai.chatgpt")return true
@@ -849,6 +879,3 @@ class AutomationAccessibility : AccessibilityService() {
   return answers.lastOrNull()
  }
 }
-
-
-

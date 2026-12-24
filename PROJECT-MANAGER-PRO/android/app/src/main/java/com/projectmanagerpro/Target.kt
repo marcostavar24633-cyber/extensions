@@ -40,6 +40,33 @@ internal data class ChatBinding(val target:Target,val address:String?) {
  }
 }
 
+/** Only an idle, known Chrome conversation may survive a sticky panel restart.
+ * A new explicit panel launch consumes/discards the volatile candidate. */
+internal class PanelBindingLease {
+ private var saved:ChatBinding?=null
+ fun suspend(binding:ChatBinding?,idle:Boolean) {
+  saved=binding?.let{it.restore(it.target,it.address,idle)}
+ }
+ fun take(stickyRestart:Boolean):ChatBinding? {
+  val candidate=saved
+  saved=null
+  return candidate.takeIf{stickyRestart}
+ }
+ fun clear(){saved=null}
+ val pending get()=saved!=null
+}
+
+/** Process-local metadata only: no URL, editor text, chat or clipboard. */
+internal class PanelLifecycleTrace {
+ private val events=ArrayDeque<String>()
+ fun record(event:String){
+  if(events.lastOrNull()==event)return
+  if(events.size==12)events.removeFirst()
+  events.addLast(event)
+ }
+ fun report()=events.joinToString(" → ").ifBlank{"нет событий"}
+}
+
 class ResponseGate {
  private var before:String?=null
  private var sample:String?=null
@@ -94,4 +121,3 @@ internal class ReplyRefresh {
   return true
  }
 }
-
