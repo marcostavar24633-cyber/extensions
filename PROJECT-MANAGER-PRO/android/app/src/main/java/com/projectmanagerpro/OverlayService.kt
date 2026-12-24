@@ -142,9 +142,9 @@ class OverlayService : Service() {
      val issue=when{
       editing->"Сначала завершите редактирование"
       service==null->"Разрешите автоматизацию"
-      !running && prefs.getBoolean("autoBind",true) && !service.bindForegroundForAction()->"Откройте однозначное окно ChatGPT"
+      !running && !service.ensureBoundForAction(prefs.getBoolean("autoBind",true))->"Откройте однозначное окно ChatGPT"
       service.bound==null->"Откройте ChatGPT и привяжите окно"
-      !running && service.discover()!=service.bound->"Вернитесь в привязанный чат"
+      !running && !service.bindingActive()->"Вернитесь в привязанный чат"
       else->null
      }
      if(issue!=null){
@@ -218,33 +218,38 @@ class OverlayService : Service() {
    val service=AutomationAccessibility.instance
    candidate=service?.discover()
    target.text=when{
+    service?.bound!=null->service.bindingStatus()+" · "+service.bound
     candidate==null->"Повторить поиск окна"
-    candidate==service?.bound->"Привязано · "+candidate
     else->"Привязать · "+candidate
    }
    diagnostic.text=service?.report() ?: "Служба не подключена"
   }
   target.setOnClickListener {
    val selected=candidate
-   if(selected!=null && !running && AutomationAccessibility.instance?.bind(selected)==true)
-    prefs.edit().putString("lastPackage",selected.pkg).apply()
+   val service=AutomationAccessibility.instance
+   if(!running && service!=null){
+    if(service.bound!=null)service.ensureBoundForAction(false)
+    else if(selected!=null && service.bind(selected))prefs.edit().putString("lastPackage",selected.pkg).apply()
+   }
    refreshTarget()
   }
   inspect.setOnClickListener{refreshTarget()}
   permissions.addView(TextView(this).apply{text="Последнее приложение: "+prefs.getString("lastPackage","—")})
   session.addView(target)
+  session.addView(Button(this).apply{
+   text="Отвязать окно"
+   setOnClickListener{
+    cancelDeferredModel?.invoke()
+    if(running)engine?.stop("Окно отвязано")
+    AutomationAccessibility.instance?.unbind()
+    refreshTarget()
+   }
+  })
   val modelStatus=TextView(this).apply{text="Модель: остановите сессию и выберите нужный уровень"}
   val modelSection=section(0,"Выбор модели ChatGPT")
   modelSection.addView(modelStatus)
-  val modelHandler=android.os.Handler(mainLooper)
-  var pendingModel:Runnable?=null
   fun cancelModel(){
    if(AutomationAccessibility.instance?.cancelModelSelection()==true)modelStatus.text="Выбор отменён · проверьте текущую модель"
-   pendingModel?.let{
-    modelHandler.removeCallbacks(it)
-    pendingModel=null
-    modelStatus.text="Отложенный выбор отменён"
-   }
   }
   cancelDeferredModel={cancelModel()}
   val delayedModel=Switch(this).apply{
@@ -264,10 +269,15 @@ class OverlayService : Service() {
    modelSection.addView(Button(this).apply{
     text="6.2 Sol "+level.title
     setOnClickListener {
-     if(pendingModel!=null){modelStatus.text="Выбор уже ожидается · отмените его сначала";return@setOnClickListener}
      if(running || editing){modelStatus.text="Остановите сессию и завершите редактирование";return@setOnClickListener}
      val service=AutomationAccessibility.instance
      if(service==null){modelStatus.text="Служба не подключена";return@setOnClickListener}
+     if(!service.ensureBoundForAction(prefs.getBoolean("autoBind",true))){
+      modelStatus.text="Вернитесь в привязанный чат или выберите окно вручную"
+      refreshTarget()
+      return@setOnClickListener
+     }
+     refreshTarget()
      // Hidden windows do not cancel the service operation. If the panel still
      // reports visible bounds, conservatively exclude them from the drag path.
      fun panelBox():ModelBounds? {
@@ -282,26 +292,10 @@ class OverlayService : Service() {
        Toast.makeText(this@OverlayService,message,Toast.LENGTH_LONG).show()
       }
      }
-     if(!delayedModel.isChecked){
-      service.selectSolLevel(level,::result,panelBounds=::panelBox)
-      return@setOnClickListener
-     }
      val bound=service.bound
-     val chat=service.inspectChat()
-     if(bound==null || service.discover()!=bound || !chat.ready || !chat.inputClear || chat.generating){
-      result("Откройте привязанный ChatGPT с пустым редактором и завершённым ответом")
-      return@setOnClickListener
-     }
-     val action=Runnable {
-      pendingModel=null
-      if(!DeferredModelPolicy.permits(root.isAttachedToWindow,running,editing,
-       AutomationAccessibility.instance===service,service.bound==bound,service.discover()==bound)){
-       result("Выбор отменён: окно или сессия изменились")
-      }else service.selectSolLevel(level,::result,openMenu=false,panelBounds=::panelBox)
-     }
-     pendingModel=action
-     result("Выбор "+level.title+" через 5 с · откройте меню 6.2 Sol")
-     modelHandler.postDelayed(action,5000L)
+     service.selectSolLevel(level,::result,openMenu=!delayedModel.isChecked,panelBounds=::panelBox,
+      requestAllowed={DeferredModelPolicy.permits(panelAvailable && panel===root,running,editing,
+       AutomationAccessibility.instance===service,service.bound==bound,service.discover()==bound)})
     }
    })
   }
@@ -357,7 +351,7 @@ class OverlayService : Service() {
     val result=when{
      running->"Сначала остановите сеанс"
      service==null->"Служба отключена"
-     service.bound==null || service.discover()!=service.bound->"Сначала привяжите текущее окно"
+     !service.bindingActive()->"Сначала привяжите текущее окно"
      else->service.inspectReplyOnly()
     }
     diagnostic.text=result
@@ -535,7 +529,7 @@ class OverlayService : Service() {
   })
   status.setOnClickListener {
    cancelDeferredModel?.invoke()
-   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(prefs.getBoolean("autoBind",true) && AutomationAccessibility.instance?.bindForegroundForAction()!=true)Toast.makeText(this,"Откройте однозначное окно ChatGPT",Toast.LENGTH_LONG).show() else if(AutomationAccessibility.instance?.bound==null || AutomationAccessibility.instance?.discover()!=AutomationAccessibility.instance?.bound)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { Toast.makeText(this,"Отправка · "+mode(),Toast.LENGTH_SHORT).show();sessionLimit=prefs.getInt("maxIterations",1000); if(global.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
+   if(running)engine?.stop() else if(AutomationAccessibility.instance==null)Toast.makeText(this,"Разрешите автоматизацию",Toast.LENGTH_SHORT).show() else if(AutomationAccessibility.instance?.ensureBoundForAction(prefs.getBoolean("autoBind",true))!=true)Toast.makeText(this,"Откройте однозначное окно ChatGPT",Toast.LENGTH_LONG).show() else if(AutomationAccessibility.instance?.bound==null || AutomationAccessibility.instance?.discover()!=AutomationAccessibility.instance?.bound)Toast.makeText(this,"Выберите активное приложение",Toast.LENGTH_SHORT).show() else { Toast.makeText(this,"Отправка · "+mode(),Toast.LENGTH_SHORT).show();sessionLimit=prefs.getInt("maxIterations",1000); if(global.getBoolean("autoCollapse",true)&&scroll.visibility==View.VISIBLE)expand.performClick();engine?.start() }
   }
   tileToggle={status.performClick()}
   session.addView(command)
@@ -877,7 +871,7 @@ class OverlayService : Service() {
    textSize=11f
   })
   applyFocusPreference()
-  behavior.addView(Switch(this).apply{text="Автопривязка при запуске и быстрых командах";isChecked=prefs.getBoolean("autoBind",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoBind",checked).apply()}})
+  behavior.addView(Switch(this).apply{text="Автопривязка при первом запуске действия";isChecked=prefs.getBoolean("autoBind",true);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoBind",checked).apply()}})
   behavior.addView(Switch(this).apply{text="Привязка к краю";isChecked=global.getBoolean("snapEdge",true);setOnCheckedChangeListener{_,checked->global.edit().putBoolean("snapEdge",checked).apply()}})
   fun tab(index:Int){
    pages.forEachIndexed{i,page->page.visibility=if(i==index)View.VISIBLE else View.GONE}
@@ -970,6 +964,8 @@ class OverlayService : Service() {
   }
   wm.addView(root,params);panel=root;panelAvailable=true;refreshTile()
  }
- override fun onDestroy(){cancelDeferredModel?.invoke();cancelDeferredModel=null;githubMonitor?.close();githubMonitor=null;panelAvailable=false;tileToggle=null;engine?.stop("");automationRunning=false;refreshTile();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
+ override fun onDestroy(){cancelDeferredModel?.invoke();cancelDeferredModel=null;githubMonitor?.close();githubMonitor=null;panelAvailable=false;tileToggle=null;engine?.stop("");automationRunning=false;AutomationAccessibility.instance?.unbind();refreshTile();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
 }
+
+
 

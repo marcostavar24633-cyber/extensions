@@ -54,4 +54,20 @@ class ModelPickerPolicyTest {
   assertNull(plan(max=100f))
   assertNull(plan(requested=SolLevel.INSTANT))
  }
+ @Test fun menuCanCoverPreviouslyCheckedEditor(){
+  fun allowed(age:Long=5000,unchanged:Boolean=true,editors:Int=0,empty:Boolean=false,
+              busy:Boolean=false,keyboard:Boolean=false,menu:Boolean=true)=
+   ModelMenuSafety.permits(age,unchanged,editors,empty,busy,keyboard,menu)
+  assertTrue(allowed())
+  assertTrue(allowed(editors=1,empty=true))
+  assertFalse(allowed(editors=1))
+  assertFalse(allowed(editors=2,empty=true))
+  assertFalse(allowed(unchanged=false))
+  assertFalse(allowed(age=10001))
+  assertFalse(allowed(age=-1))
+  assertFalse(allowed(busy=true))
+  assertFalse(allowed(keyboard=true))
+  assertFalse(allowed(menu=false))
+ }
 }
+
