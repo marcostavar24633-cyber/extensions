@@ -1,0 +1,61 @@
+/* Dependency-free unit fixture. It does NOT validate a browser's actual DOM. */
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const fs = require("node:fs");
+const path = require("node:path");
+const source = fs.readFileSync(path.resolve(__dirname,"../../shared/model-picker.js"),"utf8");
+const INPUT = "#prompt-textarea,[data-testid='prompt-textarea']";
+const BUTTON = "button,[role='button']", CONTROLS = BUTTON+",[role='menuitemradio'],[role='option']";
+const MENUS = "[role='menu'],[role='listbox'],[role='dialog']";
+function scenario(config={}) {
+  const events={menu:0,option:0};
+  let menuOpen=false, now=0, center=null;
+  const location={origin:"https://chatgpt.com",pathname:"/c/test",href:"https://chatgpt.com/c/test"};
+  function el(name="", attrs={}) {
+    return {innerText:name,isConnected:true,disabled:false,
+      getAttribute:k=>attrs[k]??null,closest:()=>null,matches:()=>false,
+      getBoundingClientRect:()=>({left:0,top:0,width:20,height:20}),
+      contains:h=>h===center,querySelector:()=>null,querySelectorAll:()=>[],
+      setAttribute:(k,v)=>attrs[k]=v};
+  }
+  const input=el(config.draft || ""), opener=el("6.2 Sol Instant",{"aria-controls":"model-menu"});
+  const instant=el("6.2 Sol Instant",{"aria-checked":"true"});
+  const medium=el("6.2 Sol Средний"), menu=el();
+  menu.id="model-menu";
+  menu.querySelectorAll=s=>s===CONTROLS?(config.slider?[el("6.2 Sol")]:[instant,medium]):[];
+  opener.click=()=>{events.menu++;menuOpen=true;center=medium;if(config.navigate)location.href+="2";};
+  medium.click=()=>{events.option++;menuOpen=false;if(!config.unconfirmed)opener.innerText=medium.innerText;};
+  const composer=el();
+  composer.querySelectorAll=s=>s===BUTTON?(config.duplicate?[opener,el("6.2 Sol Instant")]:[opener]):[];
+  input.parentElement=composer;
+  center=opener;
+  const document={visibilityState:"visible",hasFocus:()=>true,
+    querySelectorAll:s=>s===INPUT?[input]:s===MENUS?(menuOpen?[menu]:[]):config.busy?[el("Stop")]:[],
+    elementFromPoint:()=>center,addEventListener(){},removeEventListener(){}};
+  const context={document,location,window:{addEventListener(){},removeEventListener(){}},
+    getComputedStyle:()=>({visibility:"visible",display:"block"}),
+    performance:{now:()=>now},setTimeout:f=>{now+=80;f();}};
+  vm.createContext(context);
+  vm.runInContext(source,context);
+  return {picker:context.PMProModelPicker,events};
+}
+(async()=>{
+  const tests=[
+    [{},/Подтверждено: medium/,1,1],
+    [{draft:"draft"},/пустым редактором/,0,0],
+    [{busy:true},/пустым редактором/,0,0],
+    [{duplicate:true},/не распознана/,0,0],
+    [{slider:true},/не подтверждены/,1,0],
+    [{unconfirmed:true},/Результат не подтверждён/,1,1],
+    [{navigate:true},/не подтверждены/,1,0]
+  ];
+  for (const [cfg,pattern,menu,option] of tests) {
+    const {picker,events}=scenario(cfg);
+    assert.match(await picker.choose("medium"),pattern);
+    assert.deepEqual(events,{menu,option});
+  }
+  const {picker,events}=scenario();
+  assert.match(await picker.choose("instant"),/Уже выбрана/);
+  assert.deepEqual(events,{menu:0,option:0});
+  console.log("PASS: 8 simulated decision cases (not real browser)");
+})().catch(err=>{console.error(err);process.exitCode=1;});
