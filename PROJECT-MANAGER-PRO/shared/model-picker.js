@@ -27,19 +27,31 @@
     return !!h && (h === e || e.contains(h));
   };
   function context() {
-    return location.origin === "https://chatgpt.com" &&
-      /^\/(?:g\/[^/]+\/)?c\/[a-z0-9-]+\/?$/i.test(location.pathname) &&
-      document.visibilityState === "visible" && document.hasFocus();
+    return contextIssue() === null;
+  }
+  function contextIssue() {
+    if (location.origin !== "https://chatgpt.com") return "Откройте активный чат ChatGPT.";
+    if (!/^\/(?:g\/[^/]+\/)?c\/[a-z0-9-]+\/?$/i.test(location.pathname)) return "Не распознан адрес открытого чата.";
+    if (document.visibilityState !== "visible") return "Чат не виден.";
+    if (!document.hasFocus()) return "Чат не в фокусе.";
+    return null;
   }
   function editor() {
     const list = all(document, inputs);
     return list.length === 1 ? list[0] : null;
   }
-  function idle() {
+  function editorIssue() {
     const e = editor();
-    if (!e || clean(e.value ?? e.innerText)) return false;
-    return all(document, "[data-testid='stop-button'],button[aria-label='Stop generating'],button[aria-label='Остановить генерацию']").length === 0;
+    if (!e) return "Редактор не распознан.";
+    const value = e.value ?? e.innerText;
+    if (typeof value !== "string") return "Редактор не распознан.";
+    if (clean(value)) return "Редактор содержит текст.";
+    if (all(document, "[data-testid='stop-button'],button[aria-label='Stop generating'],button[aria-label='Остановить генерацию']").length)
+      return "Ответ генерируется.";
+    return null;
   }
+  function idle() { return editorIssue() === null; }
+  function preflight() { return contextIssue() || editorIssue(); }
   function opener() {
     const e = editor();
     if (!e) return null;
@@ -78,13 +90,14 @@
   }
   let pending = false;
   function inspect() {
-    if (!context()) return "Откройте активный чат ChatGPT.";
-    if (!idle()) return "Редактор занят, содержит текст или не распознан.";
+    const issue = preflight();
+    if (issue) return issue;
     const b = opener();
     return b ? "Модель: " + (level(b) ?? "не подтверждена") : "Кнопка выбора модели не распознана.";
   }
   function diagnose() {
-    if (!context()) return "Откройте активный чат ChatGPT.";
+    const issue = contextIssue();
+    if (issue) return issue;
     const containers = all(document, menus);
     const sliders = all(document, "input[type='range'],[role='slider']");
     const candidates = containers.flatMap(m => all(m, controls)).filter(e => level(e));
@@ -94,7 +107,8 @@
   }
   async function choose(target, allowed = () => true) {
     if (!Object.hasOwn(labels, target) || pending || !allowed()) return "Действие недоступно.";
-    if (!context() || !idle()) return "Нужен открытый чат с пустым редактором.";
+    const issue = preflight();
+    if (issue) return issue;
     const b = opener();
     if (!b) return "Кнопка выбора модели не распознана. Выберите вручную.";
     if (level(b) === target) return "Уже выбрана: " + target;

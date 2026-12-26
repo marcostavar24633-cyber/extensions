@@ -18,6 +18,10 @@ class BrowserModelPolicyTest {
   assertEquals("Подтверждено: medium",BrowserModelPolicy.safeStatus("Подтверждено: medium"))
   assertEquals("DOM: меню=1; ползунки=1; варианты=0; модель=unknown",
    BrowserModelPolicy.safeStatus("DOM: меню=1; ползунки=1; варианты=0; модель=unknown"))
+  listOf("Не распознан адрес открытого чата.","Чат не виден.","Чат не в фокусе.",
+    "Редактор не распознан.","Редактор содержит текст.","Ответ генерируется.").forEach{
+    assertEquals(it,BrowserModelPolicy.safeStatus(it))
+  }
   assertNull(BrowserModelPolicy.safeStatus("Любой текст чата"))
   assertNull(BrowserModelPolicy.safeStatus("DOM: меню=100; ползунки=1; варианты=0; модель=unknown"))
   assertNull(BrowserModelPolicy.safeStatus("https://chatgpt.com/c/private"))

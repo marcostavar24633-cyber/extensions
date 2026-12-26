@@ -59,6 +59,8 @@ class BrowserModelActivity:Activity(){
   status=TextView(this).apply{setTextIsSelectable(true);setTextColor(ProTheme.muted);text="Вход вручную. Старая сессия Chrome не переносится.";setPadding(8,6,8,6)}
   root.addView(status,-1,-2)
   browser=WebView(this).apply{
+   isFocusable=true
+   isFocusableInTouchMode=true
    settings.apply{
     javaScriptEnabled=true
     domStorageEnabled=true
@@ -151,7 +153,8 @@ class BrowserModelActivity:Activity(){
   val stamp=++epoch
   val address=browser.url
   refresh()
-  browser.requestFocus()
+  // Return focus after the native button's click. Chromium observes it asynchronously.
+  if(!browser.requestFocus()){invalidate("Чат не в фокусе.");return}
   // The module exports into a lexical object, NOT the page's global scope.
   // Only an ephemeral, allowlisted status slot is exposed; no native callable bridge.
   val js=BrowserModelPolicy.script(source,command,key)
@@ -159,12 +162,20 @@ class BrowserModelActivity:Activity(){
    if(stamp==epoch && ticket==key)invalidate("Проверка прервана. Проверьте модель вручную.")
   },5500)
   status.text="Проверка…"
-  browser.evaluateJavascript(js){raw->
-   if(stamp!=epoch || ticket!=key)return@evaluateJavascript
-   val result=decode(raw)
-   if(result=="pending")poll(key,stamp,address,30)
-   else complete(key,stamp,BrowserModelPolicy.safeStatus(result))
-  }
+  handler.postDelayed({
+   if(stamp!=epoch || ticket!=key)return@postDelayed
+   if(!foreground || !hasWindowFocus() || !browser.hasFocus() || !browser.isShown ||
+     !ready || blocked || OverlayService.panelAvailable || OverlayService.automationRunning ||
+     browser.url!=address || !BrowserModelPolicy.chat(browser.url)){
+    invalidate("Проверка прервана. Проверьте модель вручную.");return@postDelayed
+   }
+   browser.evaluateJavascript(js){raw->
+    if(stamp!=epoch || ticket!=key)return@evaluateJavascript
+    val result=decode(raw)
+    if(result=="pending")poll(key,stamp,address,30)
+    else complete(key,stamp,BrowserModelPolicy.safeStatus(result))
+   }
+  },150)
  }
  private fun poll(key:String,stamp:Long,address:String?,attempts:Int){
   if(stamp!=epoch || ticket!=key)return

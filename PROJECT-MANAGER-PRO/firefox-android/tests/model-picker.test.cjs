@@ -50,8 +50,8 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     }
     await run({},/Подтверждено: medium/,1,1,"medium",true);
     await run({},/Уже выбрана/,0,0,"instant");
-    await run({draft:"do not touch"},/пустым редактором/,0,0);
-    await run({busy:true},/пустым редактором/,0,0);
+    await run({draft:"do not touch"},/Редактор содержит текст/,0,0);
+    await run({busy:true},/Ответ генерируется/,0,0);
     await run({duplicate:true},/не распознана/,0,0);
     await run({hidden:true},/не подтверждены/,1,0);
     await run({slider:true},/не подтверждены/,1,0);

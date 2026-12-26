@@ -18,6 +18,7 @@ function scenario(config={}) {
       contains:h=>h===center,querySelector:()=>null,querySelectorAll:()=>[],
       setAttribute:(k,v)=>attrs[k]=v};
   }
+  if(config.path) location.pathname=config.path;
   const input=el(config.draft || ""), opener=el("6.2 Sol Instant",{"aria-controls":"model-menu"});
   const instant=el("6.2 Sol Instant",{"aria-checked":"true"});
   const medium=el("6.2 Sol Средний"), menu=el();
@@ -29,8 +30,8 @@ function scenario(config={}) {
   composer.querySelectorAll=s=>s===BUTTON?(config.duplicate?[opener,el("6.2 Sol Instant")]:[opener]):[];
   input.parentElement=composer;
   center=opener;
-  const document={visibilityState:"visible",hasFocus:()=>true,
-    querySelectorAll:s=>s===INPUT?[input]:s===MENUS?(menuOpen?[menu]:[]):config.busy?[el("Stop")]:[],
+  const document={visibilityState:config.hidden?"hidden":"visible",hasFocus:()=>!config.noFocus && !(config.loseFocus && menuOpen),
+    querySelectorAll:s=>s===INPUT?(config.noEditor?[]:[input]):s===MENUS?(menuOpen?[menu]:[]):config.busy?[el("Stop")]:[],
     elementFromPoint:()=>center,addEventListener(){},removeEventListener(){}};
   const context={document,location,window:{addEventListener(){},removeEventListener(){}},
     getComputedStyle:()=>({visibility:"visible",display:"block"}),
@@ -42,8 +43,13 @@ function scenario(config={}) {
 (async()=>{
   const tests=[
     [{},/Подтверждено: medium/,1,1],
-    [{draft:"draft"},/пустым редактором/,0,0],
-    [{busy:true},/пустым редактором/,0,0],
+    [{draft:"draft"},/Редактор содержит текст/,0,0],
+    [{busy:true},/Ответ генерируется/,0,0],
+    [{noEditor:true},/Редактор не распознан/,0,0],
+    [{noFocus:true},/Чат не в фокусе/,0,0],
+    [{loseFocus:true},/не подтверждены/,1,0],
+    [{hidden:true},/Чат не виден/,0,0],
+    [{path:"/"},/Не распознан адрес/,0,0],
     [{duplicate:true},/не распознана/,0,0],
     [{slider:true},/не подтверждены/,1,0],
     [{unconfirmed:true},/Результат не подтверждён/,1,1],
@@ -62,6 +68,6 @@ function scenario(config={}) {
   assert.deepEqual(cancelled.events,{menu:0,option:0});
   assert.equal(cancelled.picker.diagnose(),"DOM: меню=0; ползунки=0; варианты=0; модель=instant");
   assert.deepEqual(cancelled.events,{menu:0,option:0});
-  console.log("PASS: 10 simulated decision/diagnostic cases (not real browser)");
+  console.log("PASS: 15 simulated decision/diagnostic cases (not real browser)");
 })().catch(err=>{console.error(err);process.exitCode=1;});
 
