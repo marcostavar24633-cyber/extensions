@@ -59,6 +59,11 @@ class MainActivity:Activity(){
   ProTheme.button(primary,true)
   infoHint=label("Если Android блокирует включение службы, откройте сведения о приложении → ⋮. Проверьте пункт «Разрешить ограниченные настройки». Подтверждайте только для доверенного APK. Если меню отсутствует, вернитесь к разрешениям.")
   infoButton=button("Открыть сведения о приложении · ⋮"){appInfo(step()!=SetupStep.READY)}
+  button("Встроенный ChatGPT · тест"){ 
+   if(OverlayService.automationRunning || OverlayService.panelAvailable){
+    Toast.makeText(this,"Откройте встроенный чат из раздела выбора модели на панели",Toast.LENGTH_LONG).show()
+   }else startActivity(Intent(this,BrowserModelActivity::class.java))
+  }
   button("Поверх других приложений"){overlayMenu()}
   button("Специальные возможности"){accessMenu()}
   column.addView(Switch(this).apply{
@@ -173,3 +178,4 @@ class MainActivity:Activity(){
   }else status.text="Android отклонил запуск панели. Проверьте ограничения работы в фоне."
  }
 }
+

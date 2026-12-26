@@ -21,3 +21,13 @@ dependencies {
  androidTestImplementation("androidx.test:runner:1.6.2")
  androidTestImplementation("androidx.test.ext:junit:1.2.1")
 }
+
+
+// The same source used by the Firefox target; no copied JS implementation.
+val modelPickerAssets = layout.buildDirectory.dir("generated/model-picker-assets")
+val syncModelPickerAsset by tasks.registering(Sync::class) {
+    from("../../shared/model-picker.js")
+    into(modelPickerAssets)
+}
+android.sourceSets.getByName("main").assets.srcDir(modelPickerAssets)
+tasks.named("preBuild").configure { dependsOn(syncModelPickerAsset) }

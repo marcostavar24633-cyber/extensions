@@ -30,7 +30,13 @@ class BrowserSubmissionTest {
  }
 
  @Test fun setupScreen(){
+  val instrumentation=InstrumentationRegistry.getInstrumentation()
+  instrumentation.runOnMainSync{WebView(instrumentation.targetContext.applicationContext).destroy()}
   ActivityScenario.launch(MainActivity::class.java).use{scenario->
+   lateinit var page:WebView
+   lateinit var module:String
+   val loaded=java.util.concurrent.CountDownLatch(1)
+   val fixtureUrl="https://chatgpt.com/c/00000000-0000-0000-0000-000000000000"
    scenario.onActivity{activity->
     val labels=mutableListOf<String>()
     fun visit(v:android.view.View){
@@ -39,7 +45,101 @@ class BrowserSubmissionTest {
     }
     visit(activity.window.decorView)
     check("Настроить всё" in labels && "Специальные возможности" in labels && "Поверх других приложений" in labels)
+    check("Встроенный ChatGPT · тест" in labels)
+    module=activity.assets.open("model-picker.js").bufferedReader().use{it.readText()}
+    // Offline document at a synthetic origin. Never contact ChatGPT or an account.
+    page=WebView(activity).apply{isFocusable=true;isFocusableInTouchMode=true}
+    activity.setContentView(page)
+    page.settings.blockNetworkLoads=true
+    page.settings.javaScriptEnabled=true
+    page.webViewClient=object:android.webkit.WebViewClient(){
+     override fun onPageFinished(view:WebView,url:String?){loaded.countDown()}
+    }
+    page.loadDataWithBaseURL(fixtureUrl,"""
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <div style="position:fixed;bottom:15px;left:8px">
+       <textarea id="prompt-textarea" style="width:90px;height:40px"></textarea>
+       <button id="model" aria-controls="menu" aria-expanded="false">6.2 Sol Instant</button>
+       <button id="send" onclick="window.sends++">Send</button>
+      </div>
+      <div id="menu" role="menu" hidden style="position:fixed;top:15px;left:8px">
+       <button role="menuitemradio" aria-checked="true">6.2 Sol Instant</button>
+       <button role="menuitemradio" aria-checked="false">6.2 Sol Средний</button>
+      </div>
+      <script>
+       window.sends=0;
+       const b=document.getElementById('model'),m=document.getElementById('menu');
+       b.onclick=()=>{m.hidden=false;b.setAttribute('aria-expanded','true')};
+       for(const opt of m.querySelectorAll('button'))opt.onclick=()=>{
+        b.textContent=opt.textContent;
+        for(const o of m.querySelectorAll('button'))o.setAttribute('aria-checked',String(o===opt));
+        m.hidden=true;b.setAttribute('aria-expanded','false');
+       };
+      </script>
+    """.trimIndent(),"text/html","UTF-8",fixtureUrl)
    }
+   check(loaded.await(15,java.util.concurrent.TimeUnit.SECONDS)){"Offline WebView did not load"}
+   fun eval(js:String):String{
+    var value:String?=null
+    val done=java.util.concurrent.CountDownLatch(1)
+    scenario.onActivity{
+     page.evaluateJavascript(js){raw->value=raw;done.countDown()}
+    }
+    check(done.await(10,java.util.concurrent.TimeUnit.SECONDS)){"Offline JS callback missing"}
+    return value.orEmpty()
+   }
+   // onPageFinished does not imply the renderer is visible or has received focus.
+   val painted=java.util.concurrent.CountDownLatch(1)
+   scenario.onActivity{
+    page.requestFocusFromTouch()
+    page.postVisualStateCallback(1L,object:WebView.VisualStateCallback(){
+     override fun onComplete(requestId:Long){painted.countDown()}
+    })
+   }
+   check(painted.await(10,java.util.concurrent.TimeUnit.SECONDS)){"Offline WebView not rendered"}
+   val preflight="""JSON.stringify({
+    origin:location.origin==='https://chatgpt.com',
+    path:location.pathname==='/c/00000000-0000-0000-0000-000000000000',
+    visible:document.visibilityState==='visible',
+    focus:document.hasFocus(),
+    editor:!!document.querySelector('#prompt-textarea')?.getBoundingClientRect().width,
+    empty:document.querySelector('#prompt-textarea')?.value===''
+   })"""
+   val expected="""{"origin":true,"path":true,"visible":true,"focus":true,"editor":true,"empty":true}"""
+   val readyBy=SystemClock.elapsedRealtime()+10000
+   var readiness=""
+   var nativeReady=false
+   do{
+    scenario.onActivity{activity->
+     nativeReady=activity.hasWindowFocus() && page.isAttachedToWindow && page.isShown
+     if(nativeReady && !page.hasFocus())page.requestFocusFromTouch()
+     nativeReady=nativeReady && page.hasFocus()
+    }
+    readiness=org.json.JSONTokener(eval(preflight)).nextValue() as? String ?: ""
+    if(nativeReady && readiness==expected)break
+    SystemClock.sleep(120)
+   }while(SystemClock.elapsedRealtime()<readyBy)
+   check(nativeReady && readiness==expected){"Offline preflight native=$nativeReady DOM=$readiness"}
+   val key="__pmp_00000000000000000000000000000001"
+   fun select(command:BrowserModelPolicy.Command,expectedStatus:String){
+    check(eval(BrowserModelPolicy.script(module,command,key))=="\"pending\"")
+    val deadline=SystemClock.elapsedRealtime()+5000
+    var result=eval(BrowserModelPolicy.pollScript(key))
+    while(result=="\"pending\"" && SystemClock.elapsedRealtime()<deadline){
+     SystemClock.sleep(120);result=eval(BrowserModelPolicy.pollScript(key))
+    }
+    check(result=="\"$expectedStatus\""){"Offline model selection: "+result}
+    check(eval("window.sends")=="0")
+    eval(BrowserModelPolicy.cancelScript(key))
+    check(eval("typeof window.PMProModelPicker==='undefined'")=="true")
+    check(eval("typeof window['$key']==='undefined'")=="true")
+   }
+   select(BrowserModelPolicy.Command.MEDIUM,"Подтверждено: medium")
+   select(BrowserModelPolicy.Command.INSTANT,"Подтверждено: instant")
+   eval("document.querySelector('#prompt-textarea').value='keep draft'")
+   select(BrowserModelPolicy.Command.MEDIUM,"Редактор содержит текст.")
+   check(eval("document.querySelector('#prompt-textarea').value==='keep draft' && document.querySelector('#model').textContent==='6.2 Sol Instant'")=="true")
+   scenario.onActivity{(page.parent as? android.view.ViewGroup)?.removeView(page);page.destroy()}
   }
  }
 
@@ -211,3 +311,4 @@ class BrowserSubmissionTest {
   }
  }
 }
+

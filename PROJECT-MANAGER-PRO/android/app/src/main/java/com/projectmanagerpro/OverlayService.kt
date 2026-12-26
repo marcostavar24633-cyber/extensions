@@ -269,6 +269,19 @@ class OverlayService : Service() {
   val modelStatus=TextView(this).apply{text="Модель: остановите сессию и выберите нужный уровень"}
   val modelSection=section(0,"Выбор модели ChatGPT")
   modelSection.addView(modelStatus)
+  modelSection.addView(Button(this).apply{
+   text="Встроенный ChatGPT · тест"
+   setOnClickListener{
+    if(running || editing){modelStatus.text="Остановите сессию и завершите редактирование";return@setOnClickListener}
+    if(AutomationAccessibility.instance?.preparingSend==true || AutomationAccessibility.instance?.awaitingDelivery==true){
+     modelStatus.text="Дождитесь завершения отправки";return@setOnClickListener
+    }
+    cancelDeferredModel?.invoke()
+    // Close the old controller explicitly. Never restore or replay its session.
+    closePanelService()
+    startActivity(Intent(this@OverlayService,BrowserModelActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+   }
+  })
   fun cancelModel(){
    if(AutomationAccessibility.instance?.cancelModelSelection()==true)modelStatus.text="Выбор отменён · проверьте текущую модель"
   }
@@ -993,3 +1006,4 @@ class OverlayService : Service() {
   if(explicitStop || !Settings.canDrawOverlays(this))service?.unbind() else service?.suspendPanelBinding()
   cancelDeferredModel?.invoke();cancelDeferredModel=null;githubMonitor?.close();githubMonitor=null;panelAvailable=false;tileToggle=null;engine?.stop("");automationRunning=false;refreshTile();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
 }
+
