@@ -57,5 +57,11 @@ function scenario(config={}) {
   const {picker,events}=scenario();
   assert.match(await picker.choose("instant"),/Уже выбрана/);
   assert.deepEqual(events,{menu:0,option:0});
-  console.log("PASS: 8 simulated decision cases (not real browser)");
+  const cancelled=scenario();
+  assert.match(await cancelled.picker.choose("medium",()=>false),/Действие недоступно/);
+  assert.deepEqual(cancelled.events,{menu:0,option:0});
+  assert.equal(cancelled.picker.diagnose(),"DOM: меню=0; ползунки=0; варианты=0; модель=instant");
+  assert.deepEqual(cancelled.events,{menu:0,option:0});
+  console.log("PASS: 10 simulated decision/diagnostic cases (not real browser)");
 })().catch(err=>{console.error(err);process.exitCode=1;});
+

@@ -83,8 +83,17 @@
     const b = opener();
     return b ? "Модель: " + (level(b) ?? "не подтверждена") : "Кнопка выбора модели не распознана.";
   }
-  async function choose(target) {
-    if (!Object.hasOwn(labels, target) || pending) return "Действие недоступно.";
+  function diagnose() {
+    if (!context()) return "Откройте активный чат ChatGPT.";
+    const containers = all(document, menus);
+    const sliders = all(document, "input[type='range'],[role='slider']");
+    const candidates = containers.flatMap(m => all(m, controls)).filter(e => level(e));
+    const b = opener();
+    const n = list => Math.min(99, new Set(list).size);
+    return `DOM: меню=${n(containers)}; ползунки=${n(sliders)}; варианты=${n(candidates)}; модель=${(b && level(b)) || 'unknown'}`;
+  }
+  async function choose(target, allowed = () => true) {
+    if (!Object.hasOwn(labels, target) || pending || !allowed()) return "Действие недоступно.";
     if (!context() || !idle()) return "Нужен открытый чат с пустым редактором.";
     const b = opener();
     if (!b) return "Кнопка выбора модели не распознана. Выберите вручную.";
@@ -100,7 +109,7 @@
     document.addEventListener("input", onEdit, true);
     document.addEventListener("visibilitychange", cancel);
     window.addEventListener("pagehide", cancel);
-    const guard = () => !cancelled && context() && location.href === href && idle();
+    const guard = () => !cancelled && allowed() && context() && location.href === href && idle();
     try {
       if (!guard()) return "Действие отменено.";
       b.click();
@@ -122,5 +131,6 @@
       window.removeEventListener("pagehide", cancel);
     }
   }
-  globalThis.PMProModelPicker = Object.freeze({ inspect, choose });
+  globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose });
 })();
+
