@@ -9,7 +9,7 @@
   style.textContent=":host{font:13px system-ui;color:#fff}button,textarea{font:inherit;box-sizing:border-box;color:#fff;background:#26334c;border:1px solid #65738a;border-radius:8px;padding:8px}button{cursor:pointer}button:disabled{opacity:.5}section{display:grid;gap:8px;background:#152036;border:1px solid #65738a;border-radius:12px;padding:12px;width:260px;max-width:calc(100vw - 48px);box-shadow:0 7px 24px #0005}section[hidden]{display:none}textarea{width:100%;resize:vertical;min-height:76px}output{white-space:pre-wrap;overflow-wrap:anywhere;min-height:20px}small{color:#bdc8da}button:focus-visible,textarea:focus-visible{outline:2px solid #8bb7ff}";
   root.append(style);
   const toggle=document.createElement("button");
-  toggle.textContent="PM · Модель 0.1.3";toggle.setAttribute("aria-expanded","false");
+  toggle.textContent="PM · Модель 0.1.4";toggle.setAttribute("aria-expanded","false");
   const section=document.createElement("section");section.hidden=true;
   const direct=document.createElement("div");
   direct.style.cssText="display:grid;grid-template-columns:1fr 1fr;gap:6px";

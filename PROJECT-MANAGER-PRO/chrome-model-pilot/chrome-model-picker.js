@@ -194,9 +194,25 @@
     report("Откройте штатное меню модели. Нажмите первую точку Instant, затем вторую Средний по подсказке.");
     return true;
   }
+  async function closeConfirmedSlider(target,guard){
+    const confirmed="Подтверждено: "+target;
+    const opened=all(document,menus);
+    if(!opened.length)return confirmed;
+    const b=opener(),m=sliderPopup(b);
+    if(!guard()||!b||!m||opened.length!==1||opened[0]!==m||popupMode(m)!==target||
+       !calibration||!resolveRail(m,calibration.points[target].path)||!hit(b))
+      return confirmed+". Меню оставлено открытым: закройте вручную.";
+    // The same, visible model opener is the only permitted close action.
+    b.click();
+    const closed=await until(()=>all(document,menus).length===0,guard);
+    if(!closed)return confirmed+". Меню не закрылось: закройте вручную.";
+    const current=opener(),mode=current&&level(current);
+    if(mode&&mode!==target)return "Меню закрыто, но выбранный режим изменился. Проверьте вручную.";
+    return confirmed;
+  }
   async function selectCalibrated(m,target,guard){
     if(!calibration||calibration.href!==location.href)return "Нужна калибровка двух положений ползунка.";
-    if(popupMode(m)===target)return "Уже выбрана: "+target;
+    if(popupMode(m)===target)return await closeConfirmedSlider(target,guard);
     const pt=calibration.points[target],rail=resolveRail(m,pt.path);
     if(!rail)return "Ползунок изменился. Повторите калибровку.";
     const r=rail.getBoundingClientRect();
@@ -212,7 +228,7 @@
     if(h.isConnected&&sliderPopup(opener())===m&&popupMode(m)===before&&document.elementFromPoint(x,y)===h)h.dispatchEvent(new MouseEvent("click",init));
     const ok=await until(()=>{const current=sliderPopup(opener());return current&&popupMode(current)===target||
       !all(document,menus).length&&level(opener()||h)===target;},guard);
-    return ok?"Подтверждено: "+target:"Ползунок не подтвердил выбор. Переключите вручную.";
+    return ok?await closeConfirmedSlider(target,guard):"Ползунок не подтвердил выбор. Переключите вручную.";
   }
 
   function inspect() {
@@ -239,8 +255,8 @@
     if (issue) return issue;
     const b = opener();
     if (!b) return "Кнопка выбора модели не распознана. Выберите вручную.";
-    if (level(b) === target) return "Уже выбрана: " + target;
     const existing=calibration?.href===location.href?sliderPopup(b):null;
+    if (level(b) === target && !existing) return "Уже выбрана: " + target;
     if (!existing && (all(document, menus).length || b.getAttribute("aria-expanded") === "true" || !hit(b)))
       return "Закройте открытое меню или освободите кнопку.";
     pending = true;

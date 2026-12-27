@@ -97,7 +97,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("PM · Модель 0.1.3");
+    await panelClick("PM · Модель 0.1.4");
     await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(x=>x.textContent==="Средний").click());
     assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:0,option:0,send:0});
     const inputPos=await panelPage.evaluate(()=>{const r=fixturePilot.querySelector("textarea").getBoundingClientRect();return {x:r.left+8,y:r.top+8};});
@@ -118,8 +118,8 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await railPage.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:`<!doctype html><html><body>
       <div id="composer" style="position:fixed;bottom:20px;left:20px"><textarea id="prompt-textarea"></textarea><button id="opener" aria-controls="popup" aria-expanded="false">Выбрать модель</button><button id="send">Send</button></div>
       <div id="popup" role="dialog" hidden style="position:fixed;left:40px;top:80px;width:320px;padding:10px;background:#ddd"><button id="modelTitle">6.2 Sol Средний</button><div id="rail" style="width:300px;height:30px;background:#aaa;position:relative"><span style="position:absolute;left:5%;top:12px">•</span><span style="position:absolute;left:27%;top:12px">•</span></div></div>
-      <script>window.railClicks=0;window.sent=0;window.mode="medium";const popup=document.querySelector("#popup"), opener=document.querySelector("#opener"),rail=document.querySelector("#rail");
-      opener.onclick=()=>{popup.hidden=false;opener.setAttribute("aria-expanded","true");};
+      <script>window.railClicks=0;window.sent=0;window.closeClicks=0;window.refuseClose=false;window.mode="medium";const popup=document.querySelector("#popup"), opener=document.querySelector("#opener"),rail=document.querySelector("#rail");
+      opener.onclick=()=>{if(!popup.hidden){closeClicks++;if(refuseClose)return;popup.hidden=true;opener.setAttribute("aria-expanded","false");}else{popup.hidden=false;opener.setAttribute("aria-expanded","true");}};
       document.querySelector("#send").onclick=()=>sent++;
       rail.onclick=e=>{railClicks++;const x=(e.clientX-rail.getBoundingClientRect().left)/rail.getBoundingClientRect().width;mode=x<0.16?"instant":"medium";document.querySelector("#modelTitle").textContent=mode==="instant"?"6.2 Sol Instant":"6.2 Sol Средний";};
       </script></body></html>`}));
@@ -132,14 +132,19 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await railPage.waitForFunction(()=>calText.includes("Instant подтверждён"));
     await railPage.mouse.click(rr.x+0.27*rr.width,rr.y+0.5*rr.height);
     await railPage.waitForFunction(()=>calText.includes("Калибровка готова"));
-    assert.match(await railPage.evaluate(()=>PMProModelPicker.choose("instant")),/Подтверждено: instant/);
-    assert.match(await railPage.evaluate(()=>PMProModelPicker.choose("medium")),/Подтверждено: medium/);
-    assert.deepEqual(await railPage.evaluate(()=>({railClicks,sent,mode})),{railClicks:4,sent:0,mode:"medium"});
+    assert.equal(await railPage.evaluate(()=>PMProModelPicker.choose("instant")),"Подтверждено: instant");
+    assert.equal(await railPage.evaluate(()=>document.querySelector("#popup").hidden),true);
+    assert.equal(await railPage.evaluate(()=>PMProModelPicker.choose("medium")),"Подтверждено: medium");
+    assert.equal(await railPage.evaluate(()=>document.querySelector("#popup").hidden),true);
+    assert.deepEqual(await railPage.evaluate(()=>({railClicks,sent,mode,closeClicks})),{railClicks:4,sent:0,mode:"medium",closeClicks:2});
+    await railPage.evaluate(()=>window.refuseClose=true);
+    assert.match(await railPage.evaluate(()=>PMProModelPicker.choose("instant")),/Подтверждено: instant.*Меню не закрылось/);
+    assert.deepEqual(await railPage.evaluate(()=>({railClicks,sent,closeClicks})),{railClicks:5,sent:0,closeClicks:3});
     await railPage.evaluate(()=>document.querySelector("#prompt-textarea").value="draft");
     assert.match(await railPage.evaluate(()=>PMProModelPicker.choose("instant")),/Редактор содержит текст/);
-    assert.equal(await railPage.evaluate(()=>railClicks),4);
+    assert.equal(await railPage.evaluate(()=>railClicks),5);
     await railPage.close();
-    console.log("PASS: custom slider manual calibration, confirmed Instant/Medium, draft blocked, no sends");
+    console.log("PASS: custom slider calibration, confirmed Instant/Medium, one close attempt, close refusal, draft blocked, no sends");
     console.log("PASS: panel input isolation, trusted explicit direct choices, no send clicks");
     console.log(`PASS: ${count} fixture cases; no send clicks`);
   } finally { await browser.close(); }
