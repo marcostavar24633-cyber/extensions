@@ -6,7 +6,7 @@
     <Version>0.2.0</Version>
   </PropertyGroup>
   <ItemGroup>
-    <Using Remove="System.Windows.Forms" /><Using Remove="System.Drawing" />
+    <Using Include="System.IO" /><Using Remove="System.Windows.Forms" /><Using Remove="System.Drawing" />
     <Compile Remove="tests/**/*.cs" />
   </ItemGroup>
 </Project>
