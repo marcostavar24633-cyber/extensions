@@ -99,7 +99,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.2.4");
+    await panelClick("AutoClick Pro 0.2.5");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
@@ -273,6 +273,13 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await autoPage.evaluate(()=>document.querySelector("#rail span").setAttribute("aria-current","true"));
     assert.match(await autoPage.evaluate(()=>PMProModelPicker.choose("high")),/selected-thumb-mismatch/);
     assert.equal(await autoPage.evaluate(()=>presetClicks),3);
+    // No selected state is not a contradiction: fail closed until manual teaching.
+    await autoPage.evaluate(()=>document.querySelectorAll("#rail span").forEach(x=>x.removeAttribute("aria-current")));
+    assert.match(await autoPage.evaluate(()=>PMProModelPicker.choose("high")),/selected-thumb-ambiguous/);
+    assert.equal(await autoPage.evaluate(()=>presetClicks),3);
+    await autoPage.evaluate(()=>document.querySelectorAll("#rail span")[1].setAttribute("data-state","checked"));
+    assert.match(await autoPage.evaluate(()=>PMProModelPicker.autoBind()),/Автопривязка подтверждена/);
+    assert.equal(await autoPage.evaluate(()=>presetClicks),3);
     await autoPage.close();
     console.log("PASS: auto-binding five confirmed centres, direct modes, no blind clicks on mismatched thumb or missing dot");
     // Completed-response watcher: new user/assistant IDs, positive completion, stable text,
@@ -380,6 +387,32 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await watchPage.waitForFunction(()=>mixed.length===1,null,{timeout:4500});
     await watchPage.waitForTimeout(1200);
     assert.deepEqual(await watchPage.evaluate(()=>{w4.stop();return mixed;}),["MEDIUM"]);
+    // New exact semantic wrapper attributes outside article.
+    await watchPage.evaluate(()=>{document.querySelector("main").innerHTML='<div data-role="user">Запрос</div><section data-testid="assistant-message"><p>MODEL_NEXT: HIGH</p><button aria-label="Copy response"></button><button aria-label="Good response"></button></section>';});
+    assert.equal(await watchPage.evaluate(()=>PMProResponseWatcher.snapshot().target),"HIGH");
+    // Real UI without semantic message roles: trusted clicks teach distinctly
+    // structured sibling wrappers; a new unknown text sibling blocks reading.
+    await watchPage.evaluate(()=>{
+      document.querySelector("main").innerHTML='<div id="transcript"><div class="human"><p id="teach-user">Запрос</p></div><div class="bot"><p id="teach-assistant">MODEL_NEXT: MEDIUM</p><button aria-label="Copy response"></button><button aria-label="Good response"></button></div></div>';
+      window.teachStatus="";window.teachDone=false;
+      if(!PMProResponseWatcher.beginCalibration((m,d)=>{teachStatus=m;teachDone=!!d;}))throw Error("teaching did not start");
+      document.querySelector("#teach-user").click(); // untrusted synthetic click ignored
+    });
+    assert.match(await watchPage.evaluate(()=>teachStatus),/1\/2/);
+    await watchPage.locator("#teach-user").click();
+    assert.match(await watchPage.evaluate(()=>teachStatus),/2\/2/);
+    await watchPage.locator("#teach-assistant").click();
+    assert.match(await watchPage.evaluate(()=>teachStatus),/Сообщения привязаны/);
+    assert.equal(await watchPage.evaluate(()=>teachDone),true);
+    assert.equal(await watchPage.evaluate(async()=>(await PMProResponseWatcher.read()).target),"MEDIUM");
+    await watchPage.evaluate(()=>{window.taught=[];window.w5=PMProResponseWatcher.watch(()=>{},async(t,g)=>{if(g())taught.push(t);return "Подтверждено: "+t.toLowerCase();});});
+    await watchPage.evaluate(()=>document.querySelector("#transcript").insertAdjacentHTML("beforeend",'<div class="human"><p>New prompt</p></div>'));
+    await watchPage.waitForTimeout(700);
+    await watchPage.evaluate(()=>document.querySelector("#transcript").insertAdjacentHTML("beforeend",'<div class="bot"><p>MODEL_NEXT: INSTANT</p><button aria-label="Copy response"></button><button aria-label="Good response"></button></div>'));
+    await watchPage.waitForFunction(()=>taught.length===1);
+    assert.deepEqual(await watchPage.evaluate(()=>taught),["INSTANT"]);
+    await watchPage.evaluate(()=>{w5.stop();document.querySelector("#transcript").insertAdjacentHTML("beforeend",'<div class="unknown">Unknown latest turn</div>');});
+    assert.equal(await watchPage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
     await watchPage.close();
     console.log("PASS: response watcher manual read, no stale/streaming trigger, fallback node identity, completion guard, STOP, no sends");
     const scrollPage=await browser.newPage();

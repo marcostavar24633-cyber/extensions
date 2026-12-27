@@ -234,7 +234,8 @@
     const current=popupMode(m);
     if(!Object.hasOwn(presetIndex,current))return {points:null,reason:"current-model-unknown"};
     const candidates=[];
-    let rails=0,missingMarks=0,badGeometry=0,thumbMismatch=0;
+    let rails=0,missingMarks=0,badGeometry=0,thumbMismatch=0,thumbAmbiguous=0;
+    let details="";
     for(const rail of all(m,"div,span,[role='slider'],input[type='range']")){
       if(!railShape(rail)||fullLevel(rail)||all(rail,"button,div,span,[role='button']").some(fullLevel))continue;
       rails++;
@@ -243,7 +244,7 @@
         const q=el.getBoundingClientRect(),x=(q.left+q.width/2-r.left)/r.width,y=(q.top+q.height/2-r.top)/r.height;
         const size=Math.max(q.width,q.height);
         if(Math.min(q.width,q.height)<2||size>42||q.width/q.height<0.65||q.width/q.height>1.5||x<0||x>1||Math.abs(y-0.5)>0.35)continue;
-        marks.push({x,y,size,active:selected(el)||el.getAttribute("aria-current")==="true"});
+        marks.push({x,y,size,active:selected(el)||el.getAttribute("aria-current")==="true"||["checked","selected"].includes(el.getAttribute("data-state"))});
       }
       marks.sort((a,b)=>a.x-b.x);const groups=[];
       for(const mark of marks){const g=groups.at(-1);if(g&&Math.abs(g.x-mark.x)<0.04){const active=g.active||mark.active;if(mark.size>g.size)Object.assign(g,mark);g.active=active;}else groups.push({...mark});}
@@ -254,8 +255,9 @@
       const distinctThumb=ordered[0].size>=12&&ordered[0].size>=1.65*ordered[1].size;
       // Equal-size DOM marks require a single accessible selected state.
       // Conflicting geometry and accessibility signals always veto selection.
-      if((!distinctThumb&&!active.length)||(distinctThumb&&ordered[0]!==expected)||
-         (active.length&&(active.length!==1||active[0]!==expected))){thumbMismatch++;continue;}
+      details="точки="+groups.map(g=>Math.round(g.x*100)+":"+Math.round(g.size)+(g.active?"*":"")).join(",")+"; текущая="+current;
+      if((distinctThumb&&ordered[0]!==expected)||(active.length&&(active.length!==1||active[0]!==expected))){thumbMismatch++;continue;}
+      if(!distinctThumb&&!active.length){thumbAmbiguous++;continue;}
       const path=pathTo(m,rail);if(!path)continue;
       const points=Object.fromEntries(Object.entries(presetIndex).map(([name,i])=>[name,{path,x:groups[i].x,y:0.5,aspect:r.width/r.height}]));
       if(validPoints(points))candidates.push({rail,points});
@@ -264,7 +266,8 @@
     if(deepest.length===1)return {points:deepest[0].points,reason:"ok"};
     if(deepest.length>1)return {points:null,reason:"ambiguous-rail"};
     if(!rails)return {points:null,reason:"rail-not-found"};
-    if(thumbMismatch)return {points:null,reason:"selected-thumb-mismatch"};
+    if(thumbMismatch)return {points:null,reason:"selected-thumb-mismatch",details};
+    if(thumbAmbiguous)return {points:null,reason:"selected-thumb-ambiguous",details};
     if(badGeometry)return {points:null,reason:"five-marker-geometry-mismatch"};
     if(missingMarks)return {points:null,reason:"five-dom-markers-missing"};
     return {points:null,reason:"rail-path-unverified"};
@@ -334,7 +337,7 @@
     const exactModels = all(document, "button,[role='button']").filter(e => level(e));
     const popup=b&&sliderPopup(b),autoReason=popup?presetAudit(popup):{points:null,reason:b?"model-popup-not-open-or-unrecognized":"model-opener-not-found"};
     const stored=!!(calibration?.href===location.href&&validPoints(calibration.points));
-    return `DOM: редакторы=${n(visibleEdit)}; ID=${n(all(document,inputs))}; метка=${n(visibleEdit.filter(placeholderMatch))}; кандидаты=${n(editorCandidates())}; кнопки модели=${n(exactModels)}; меню=${n(containers)}; ползунки=${n(sliders)}; варианты=${n(candidates)}; автопривязка=${autoReason.points?'да':'нет'}; причина=${autoReason.reason}; сохранённая калибровка=${stored?'да':'нет'}; модель=${(b && level(b)) || 'unknown'}`;
+    return `DOM: редакторы=${n(visibleEdit)}; ID=${n(all(document,inputs))}; метка=${n(visibleEdit.filter(placeholderMatch))}; кандидаты=${n(editorCandidates())}; кнопки модели=${n(exactModels)}; меню=${n(containers)}; ползунки=${n(sliders)}; варианты=${n(candidates)}; автопривязка=${autoReason.points?'да':'нет'}; причина=${autoReason.reason}; ${autoReason.details||""} сохранённая калибровка=${stored?'да':'нет'}; модель=${(b && level(b)) || 'unknown'}`;
   }
   async function choose(target, allowed = () => true, bindOnly=false) {
     await storageReady;
@@ -369,8 +372,8 @@
         const m=result.slider,mode=popupMode(m);
         const saved=calibration?.href===href&&calibration.points.high&&Object.values(calibration.points).every(pt=>{const rail=resolveRail(m,pt.path);if(!rail)return false;const r=rail.getBoundingClientRect();return Math.abs((r.width/r.height)/pt.aspect-1)<=0.2;})?calibration.points:null;
         const audit=presetAudit(m);
-        const points=audit.points||(["five-dom-markers-missing","rail-path-unverified"].includes(audit.reason)&&saved);
-        if(!points||!points[mode])return "Автопривязка не подтверждена ("+presetAudit(m).reason+"). Требуются пять различимых DOM-точек и подтверждённая текущая модель. Калибруйте вручную.";
+        const points=audit.points||(["five-dom-markers-missing","rail-path-unverified","selected-thumb-ambiguous"].includes(audit.reason)&&saved);
+        if(!points||!points[mode])return "Автопривязка не подтверждена ("+audit.reason+"). Требуются пять различимых DOM-точек и подтверждённая текущая модель. Калибруйте вручную.";
         const closed=await closeConfirmedSlider(mode,guard,points[mode]);
         if(closed!=="Подтверждено: "+mode)return closed;
         return !audit.points&&saved?"Сохранённая калибровка подтверждена по структуре ползунка.":"Автопривязка подтверждена: Instant 1, Средний 2, High 3.";
