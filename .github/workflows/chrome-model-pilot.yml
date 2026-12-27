@@ -19,6 +19,7 @@ jobs:
         with:
           node-version: '22'
       - run: node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/recommendation.test.cjs
+      - run: node --test PROJECT-MANAGER-PRO/chrome-model-pilot/tests/update-core.test.cjs
       - run: |
           npm install --no-save --ignore-scripts playwright@1.62.1
           npx playwright install --with-deps chromium

@@ -99,11 +99,12 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.1.9");
+    await panelClick("AutoClick Pro 0.2.0");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),false);
+    assert.ok(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].some(b=>b.textContent==="Обновить")));
     await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(x=>x.textContent==="Средний").click());
     assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:0,option:0,send:0});
     const inputPos=await panelPage.evaluate(()=>{const r=fixturePilot.querySelector("textarea").getBoundingClientRect();return {x:r.left+8,y:r.top+8};});
@@ -252,6 +253,28 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     assert.equal(await scrollPage.evaluate(()=>side.scrollTop),0);
     await scrollPage.close();
     console.log("PASS: chat scroll follows new content, pauses on upward wheel, resumes, respects modal/navigation; no sidebar scroll");
+    const updatePage=await browser.newPage();
+    const updateHtml=require("node:fs").readFileSync(path.resolve(__dirname,"../update.html"),"utf8").replace(/<script[^>]*><\/script>/g,"").replace(/<link[^>]*>/g,"");
+    await updatePage.setContent(updateHtml);
+    await updatePage.evaluate(()=>{
+      window.permissionGranted=false;window.requests=0;window.reloaded=0;
+      window.chrome={runtime:{getManifest:()=>({version:"0.2.0"}),reload:()=>reloaded++},permissions:{request:async()=>permissionGranted}};
+      const sha="a".repeat(40),run={id:123,status:"completed",conclusion:"success",event:"pull_request",head_branch:"codex/chrome-model-next-pilot",head_repository:{full_name:"marcostavar24633-cyber/extensions"},path:".github/workflows/chrome-model-pilot.yml",head_sha:sha};
+      const manifest={name:"AutoClick Pro — Chrome MODEL_NEXT (pilot)",manifest_version:3,version:"0.2.1"};
+      const b64=btoa(String.fromCharCode(...new TextEncoder().encode(JSON.stringify(manifest))));
+      window.fetch=async url=>{requests++;return {ok:true,json:async()=>url.includes("/workflows/")?{workflow_runs:[run]}:url.includes("/contents/")?{content:b64,encoding:"base64"}:{artifacts:[{id:456,name:"chrome-model-pilot-unpacked-test-only",expired:false,size_in_bytes:1000}]}};};
+    });
+    await updatePage.addScriptTag({path:path.resolve(__dirname,"../update-core.js")});
+    await updatePage.addScriptTag({path:path.resolve(__dirname,"../update.js")});
+    await updatePage.locator("#check").click();await updatePage.waitForFunction(()=>document.querySelector("#status").textContent.includes("не предоставлен"));
+    assert.equal(await updatePage.evaluate(()=>requests),0);
+    await updatePage.evaluate(()=>permissionGranted=true);
+    await updatePage.locator("#check").click();await updatePage.waitForFunction(()=>document.querySelector("#available").textContent==="0.2.1");
+    assert.equal(await updatePage.locator("#download").getAttribute("href"),"https://github.com/marcostavar24633-cyber/extensions/actions/runs/123/artifacts/456");
+    assert.equal(await updatePage.evaluate(()=>requests),3);
+    assert.equal(await updatePage.evaluate(()=>reloaded),0);
+    await updatePage.close();
+    console.log("PASS: update page permission denial, verified candidate, ZIP link, no automatic reload");
     console.log("PASS: panel input isolation, trusted explicit direct choices, no send clicks");
     console.log(`PASS: ${count} fixture cases; no send clicks`);
   } finally { await browser.close(); }
