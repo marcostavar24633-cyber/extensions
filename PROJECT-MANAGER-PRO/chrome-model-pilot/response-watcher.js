@@ -87,7 +87,7 @@
       if(!caption)continue;
       const trimmed=text.trimEnd();
       if(trimmed.endsWith(caption)&&
-        (trimmed.length===caption.length||/\\s/.test(trimmed[trimmed.length-caption.length-1])))
+        (trimmed.length===caption.length||/\s/.test(trimmed[trimmed.length-caption.length-1])))
         text=trimmed.slice(0,-caption.length).trimEnd();
     }
     return text;
