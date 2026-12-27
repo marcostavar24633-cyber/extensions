@@ -9,7 +9,7 @@
   style.textContent=":host{font:13px system-ui;color:#fff}button,textarea{font:inherit;box-sizing:border-box;color:#fff;background:#26334c;border:1px solid #65738a;border-radius:8px;padding:8px}button{cursor:pointer}button:disabled{opacity:.5}section{display:grid;gap:8px;background:#152036;border:1px solid #65738a;border-radius:12px;padding:12px;width:260px;max-width:calc(100vw - 48px);box-shadow:0 7px 24px #0005}section[hidden]{display:none}textarea{width:100%;resize:vertical;min-height:76px}output{white-space:pre-wrap;overflow-wrap:anywhere;min-height:20px}small{color:#bdc8da}button:focus-visible,textarea:focus-visible{outline:2px solid #8bb7ff}";
   root.append(style);
   const toggle=document.createElement("button");
-  toggle.textContent="PM · Модель 0.1.2";toggle.setAttribute("aria-expanded","false");
+  toggle.textContent="PM · Модель 0.1.3";toggle.setAttribute("aria-expanded","false");
   const section=document.createElement("section");section.hidden=true;
   const direct=document.createElement("div");
   direct.style.cssText="display:grid;grid-template-columns:1fr 1fr;gap:6px";
@@ -39,7 +39,8 @@
   const apply=document.createElement("button");apply.textContent="Применить MODEL_NEXT";
   const inspect=document.createElement("button");inspect.textContent="Диагностика";
   const clear=document.createElement("button");clear.textContent="Очистить";
-  section.append(apply,inspect,clear,note,status);
+  const teach=document.createElement("button");teach.textContent="Калибровка ползунка";
+  section.append(apply,teach,inspect,clear,note,status);
   let running=false;
   const show=open=>{section.hidden=!open;toggle.setAttribute("aria-expanded",String(open));};
   function boundChat(){return /^\/(?:g\/[^/]+\/)?c\/[a-z0-9-]+\/?$/i.test(location.pathname);}
@@ -54,6 +55,10 @@
     status.textContent+="\nЧерез 5 секунд повторная диагностика. Можно открыть штатное меню Instant вручную.";
     setTimeout(()=>{if(!running&&!section.hidden)status.textContent=PMProModelPicker.inspect()+"\n"+PMProModelPicker.diagnose();},5000);
   });
+  teach.addEventListener("click",e=>{
+    if(!e.isTrusted||running)return;
+    if(!PMProModelPicker.beginCalibration(message=>{status.textContent=message;}))status.textContent="Дождитесь завершения ответа и очистите редактор.";
+  });
   clear.addEventListener("click",e=>{if(!e.isTrusted||running)return;input.value="";status.textContent="Очищено.";});
   async function choose(target){
     if(running)return;
@@ -62,7 +67,7 @@
     if(!PMProRecommendation.supported(target)){status.textContent="Этот режим пока не поддержан пилотом. Выберите вручную.";return;}
     if(!boundChat()){status.textContent="Откройте существующий чат.";return;}
     running=true;const href=location.href;
-    const buttons=[toggle,apply,inspect,clear,instant,medium];
+    const buttons=[toggle,apply,teach,inspect,clear,instant,medium];
     for(const b of buttons)b.disabled=true;
     input.disabled=true;
     host.style.visibility="hidden";

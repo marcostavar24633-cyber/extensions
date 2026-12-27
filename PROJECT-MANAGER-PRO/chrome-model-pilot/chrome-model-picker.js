@@ -58,7 +58,7 @@
     const value = e.value ?? e.innerText;
     if (typeof value !== "string") return "Редактор не распознан.";
     if (clean(value)) return "Редактор содержит текст.";
-    if (all(document, "[data-testid='stop-button'],button[aria-label='Stop generating'],button[aria-label='Остановить генерацию']").length)
+    if (all(document, "[data-testid='stop-button'],button[aria-label='Stop generating'],button[aria-label='Остановить генерацию'],button[aria-label='Остановить'],button[aria-label='Stop']").length)
       return "Ответ генерируется.";
     return null;
   }
@@ -103,11 +103,123 @@
     return null;
   }
   let pending = false;
+  // The physical UI exposes a custom five-position rail without role=slider.
+  // Learn only two user-confirmed positions, within the same visible model popup.
+  let calibration = null, teaching = false;
+  const fullLevel = e => {
+    const found = Object.keys(labels).filter(k => names(e).some(n => /^(?:gpt-)?6\.2 sol /.test(n) && labels[k].has(n)));
+    return found.length===1 ? found[0] : null;
+  };
+  function popupMode(m) {
+    const modes = new Set(all(m,"button,[role='button'],div,span").map(fullLevel).filter(Boolean));
+    return modes.size===1 ? [...modes][0] : null;
+  }
+  function sliderPopup(b) {
+    if(!b) return null;
+    const id=b.getAttribute("aria-controls");
+    const ms=all(document,menus).filter(m=>(!id||m.id===id)&&popupMode(m)&&
+      !all(m,"[role='menuitemradio'],[role='option']").length&&all(m,"div,span,[role='slider'],input[type='range']").some(e=>railShape(e)&&!fullLevel(e)&&!all(e,"button,div,span,[role='button']").some(fullLevel)));
+    return ms.length===1 ? ms[0] : null;
+  }
+  const railShape = e => {
+    const r=e.getBoundingClientRect();
+    return visible(e)&&r.width>=100&&r.height>=12&&r.height<=60&&r.width/r.height>=4;
+  };
+  const signature=e=>[e.tagName,e.getAttribute("role")||"",e.childElementCount].join(":");
+  function pathTo(menu,rail) {
+    const path=[];
+    for(let e=rail;e!==menu;e=e.parentElement){
+      if(!e?.parentElement||path.length>=12)return null;
+      path.unshift({index:[...e.parentElement.children].indexOf(e),sig:signature(e)});
+    }
+    return path.length?path:null;
+  }
+  function resolveRail(menu,path) {
+    let e=menu;
+    for(const part of path){
+      e=e.children[part.index];
+      if(!e||signature(e)!==part.sig)return null;
+    }
+    return railShape(e)?e:null;
+  }
+  function capturePoint(m,ev,target){
+    const h=document.elementFromPoint(ev.clientX,ev.clientY);
+    if(!h||!m.contains(h))return null;
+    for(let e=h;e&&e!==m;e=e.parentElement){
+      if(!railShape(e))continue;
+      // The label must be elsewhere in the popup, never inside the rail.
+      if(fullLevel(e)||all(e,"button,div,span,[role='button']").some(fullLevel))continue;
+      const r=e.getBoundingClientRect(),x=(ev.clientX-r.left)/r.width,y=(ev.clientY-r.top)/r.height;
+      if(y<0||y>1||x<0||x>1)continue;
+      if(target==="instant"?(x>0.16):(x<0.16||x>0.40))continue;
+      const path=pathTo(m,e);
+      if(path)return {path,x,y,aspect:r.width/r.height};
+    }
+    return null;
+  }
+  function beginCalibration(report){
+    if(teaching||pending||preflight())return false;
+    teaching=true;calibration=null;
+    const href=location.href, points={};let target="instant",down=null,verifying=false;
+    const cleanUp=()=>{teaching=false;document.removeEventListener("pointerdown",onDown,true);
+      document.removeEventListener("pointerup",onUp,true);document.removeEventListener("visibilitychange",cancel);
+      window.removeEventListener("pagehide",cancel);clearTimeout(timer);};
+    const cancel=()=>{cleanUp();calibration=null;report("Калибровка отменена. Повторите в активном пустом чате.");};
+    const guard=()=>teaching&&location.href===href&&context()&&idle();
+    function onDown(ev){
+      down=null;if(!ev.isTrusted||ev.button!==0||verifying||!guard())return;
+      const m=sliderPopup(opener());if(!m)return;
+      const pt=capturePoint(m,ev,target);if(pt)down={pt,x:ev.clientX,y:ev.clientY};
+    }
+    function onUp(ev){
+      const d=down;down=null;if(!ev.isTrusted||!d||!guard()||Math.hypot(ev.clientX-d.x,ev.clientY-d.y)>8)return;
+      verifying=true;
+      setTimeout(()=>{
+        verifying=false;if(!guard()){if(teaching)cancel();return;}
+        const m=sliderPopup(opener());
+        if(!m||popupMode(m)!==target||!resolveRail(m,d.pt.path)){report("Позиция не подтверждена. Нажмите точку "+(target==="instant"?"Instant":"Средний")+" ещё раз.");return;}
+        if(target==="instant"){
+          points.instant=d.pt;target="medium";report("Instant подтверждён. Нажмите вторую точку — Средний.");return;
+        }
+        if(JSON.stringify(points.instant.path)!==JSON.stringify(d.pt.path)||
+           Math.abs(points.instant.aspect/d.pt.aspect-1)>0.2||d.pt.x-points.instant.x<0.12){
+          cancel();return;
+        }
+        points.medium=d.pt;calibration={href,points};cleanUp();report("Калибровка готова: Instant и Средний. Можно нажимать кнопки панели.");
+      },350);
+    }
+    document.addEventListener("pointerdown",onDown,true);document.addEventListener("pointerup",onUp,true);
+    document.addEventListener("visibilitychange",cancel);window.addEventListener("pagehide",cancel);
+    const timer=setTimeout(cancel,60000);
+    report("Откройте штатное меню модели. Нажмите первую точку Instant, затем вторую Средний по подсказке.");
+    return true;
+  }
+  async function selectCalibrated(m,target,guard){
+    if(!calibration||calibration.href!==location.href)return "Нужна калибровка двух положений ползунка.";
+    if(popupMode(m)===target)return "Уже выбрана: "+target;
+    const pt=calibration.points[target],rail=resolveRail(m,pt.path);
+    if(!rail)return "Ползунок изменился. Повторите калибровку.";
+    const r=rail.getBoundingClientRect();
+    if(Math.abs((r.width/r.height)/pt.aspect-1)>0.2||!guard())return "Ползунок изменился. Повторите калибровку.";
+    const x=r.left+pt.x*r.width,y=r.top+pt.y*r.height,h=document.elementFromPoint(x,y);
+    if(!h||!(h===rail||rail.contains(h))||!enabled(h)||!guard())return "Позиция перекрыта. Выберите вручную.";
+    // One bounded click gesture. Never repeat or use a more expensive model when rejected.
+    const before=popupMode(m);
+    const init={bubbles:true,cancelable:true,composed:true,clientX:x,clientY:y,button:0};
+    h.dispatchEvent(new PointerEvent("pointerdown",{...init,pointerId:1,pointerType:"mouse",isPrimary:true,buttons:1}));
+    if(h.isConnected)h.dispatchEvent(new PointerEvent("pointerup",{...init,pointerId:1,pointerType:"mouse",isPrimary:true,buttons:0}));
+    if(!guard())return "Действие отменено.";
+    if(h.isConnected&&sliderPopup(opener())===m&&popupMode(m)===before&&document.elementFromPoint(x,y)===h)h.dispatchEvent(new MouseEvent("click",init));
+    const ok=await until(()=>{const current=sliderPopup(opener());return current&&popupMode(current)===target||
+      !all(document,menus).length&&level(opener()||h)===target;},guard);
+    return ok?"Подтверждено: "+target:"Ползунок не подтвердил выбор. Переключите вручную.";
+  }
+
   function inspect() {
     const issue = preflight();
     if (issue) return issue;
     const b = opener();
-    return b ? "Модель: " + (level(b) ?? "не подтверждена") : "Кнопка выбора модели не распознана.";
+    return b ? "Модель: " + (level(b) ?? (sliderPopup(b)&&popupMode(sliderPopup(b))) ?? "не подтверждена") : "Кнопка выбора модели не распознана.";
   }
   function diagnose() {
     const issue = contextIssue();
@@ -122,13 +234,14 @@
     return `DOM: редакторы=${n(visibleEdit)}; ID=${n(all(document,inputs))}; метка=${n(visibleEdit.filter(placeholderMatch))}; кандидаты=${n(editorCandidates())}; кнопки модели=${n(exactModels)}; меню=${n(containers)}; ползунки=${n(sliders)}; варианты=${n(candidates)}; модель=${(b && level(b)) || 'unknown'}`;
   }
   async function choose(target, allowed = () => true) {
-    if (!Object.hasOwn(labels, target) || pending || !allowed()) return "Действие недоступно.";
+    if (!Object.hasOwn(labels, target) || pending || teaching || !allowed()) return "Действие недоступно.";
     const issue = preflight();
     if (issue) return issue;
     const b = opener();
     if (!b) return "Кнопка выбора модели не распознана. Выберите вручную.";
     if (level(b) === target) return "Уже выбрана: " + target;
-    if (all(document, menus).length || b.getAttribute("aria-expanded") === "true" || !hit(b))
+    const existing=calibration?.href===location.href?sliderPopup(b):null;
+    if (!existing && (all(document, menus).length || b.getAttribute("aria-expanded") === "true" || !hit(b)))
       return "Закройте открытое меню или освободите кнопку.";
     pending = true;
     const href = location.href;
@@ -142,9 +255,12 @@
     const guard = () => !cancelled && allowed() && context() && location.href === href && idle();
     try {
       if (!guard()) return "Действие отменено.";
-      b.click();
-      const m = await until(() => menuFor(b), guard);
-      if (!m) return "Меню или обе точные метки не подтверждены. Выберите вручную.";
+      if(!existing)b.click();
+      const result=await until(()=>{const standard=menuFor(b);if(standard)return {standard};
+        const slider=sliderPopup(b);if(slider)return {slider};return null;},guard);
+      if(!result)return "Меню или обе точные метки не подтверждены. Выберите вручную.";
+      if(result.slider)return await selectCalibrated(result.slider,target,guard);
+      const m=result.standard;
       const opts = all(m, controls).filter(e => level(e) === target && enabled(e));
       if (opts.length !== 1 || !hit(opts[0]) || !guard())
         return "Выбор неоднозначен или перекрыт. Выберите вручную.";
@@ -161,6 +277,6 @@
       window.removeEventListener("pagehide", cancel);
     }
   }
-  globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose });
+  globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose, beginCalibration });
 })();
 
