@@ -12,7 +12,7 @@
   const roles=legacyRoles+","+altRoles;
   const outside="nav,aside,header,footer,form,dialog,[role=dialog],[role=menu],[role=navigation],pre,code,blockquote,textarea,[contenteditable]";
   let learned=null, teaching=false;
-  let detected=new WeakMap(), discovery={source:"none",reason:"not-scanned",candidates:0,examined:0,shadows:0};
+  let detected=new WeakMap(), completionRoots=new WeakMap(), pairRoots=new WeakMap(), discovery={source:"none",reason:"not-scanned",candidates:0,examined:0,shadows:0};
   const mainSelector="main,[role='main']";
   const signature=e=>e.tagName+"|"+[...e.classList].sort().join(" ");
   function semanticRole(e){
@@ -33,8 +33,9 @@
   // an identity from conversation text.
   const nodeKeys=new WeakMap();let nextNodeKey=0;
   function nodeKey(e){if(!e?.isConnected||!role(e))return null;
-    if(!nodeKeys.has(e))nodeKeys.set(e,++nextNodeKey);
-    return "node:"+role(e)+":"+nodeKeys.get(e);
+    const identity=role(e)==="user"?(pairRoots.get(e)||e):e;
+    if(!nodeKeys.has(identity))nodeKeys.set(identity,++nextNodeKey);
+    return "node:"+role(e)+":"+nodeKeys.get(identity);
   }
   const present=e=>!!e?.isConnected&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0;
   // Traverse only open, rendered shadow trees. Hidden hosts cannot prove a turn.
@@ -79,7 +80,7 @@
     return {found:true,list};
   }
   function turns(duringSelection=false){
-    detected=new WeakMap();discovery={source:"none",reason:"turn-role-not-recognized",candidates:0,examined:0,shadows:0};
+    detected=new WeakMap();completionRoots=new WeakMap();pairRoots=new WeakMap();discovery={source:"none",reason:"turn-role-not-recognized",candidates:0,examined:0,shadows:0};
     const eligible=duringSelection?present:visible;
     const mains=[...document.querySelectorAll(mainSelector)].filter(e=>eligible(e)&&!e.parentElement?.closest(mainSelector));
     if(mains.length>1){discovery.reason="ambiguous-main";return [];}
@@ -102,7 +103,15 @@
       discovery.reason="ok";return list;
     }
     if(!mains.length)return [];
-    const candidates=scopes.flatMap(s=>structuralCandidates(s,eligible));
+    const discovered=scopes.flatMap(s=>structuralCandidates(s,eligible));
+    if(discovered.some(c=>c.layout==="grouped-rejected")){
+      discovery.reason="grouped-transcript-ambiguous";return [];
+    }
+    const groupedCandidates=discovered.filter(c=>c.layout==="grouped");
+    // A flat pair discovered inside a verified grouped transcript is not a
+    // separate transcript. Only exact matching nodes/roles may be absorbed.
+    const candidates=discovered.filter(c=>c.layout==="grouped"||!groupedCandidates.some(g=>
+      g.rows.some(row=>row.contains(c.parent))&&c.entries.every(([e,r])=>g.entries.some(([n,role])=>n===e&&role===r))));
     discovery.candidates=candidates.length;
     if(candidates.length!==1){
       discovery.reason=candidates.length?"ambiguous-transcript":
@@ -110,7 +119,8 @@
       return [];
     }
     const chosen=candidates[0];
-    for(const [e,r] of chosen.entries)detected.set(e,r);
+    for(const [e,r,completion,row] of chosen.entries){detected.set(e,r);if(completion)completionRoots.set(e,completion);if(row)pairRoots.set(e,row);}
+    discovery.container=chosen.parent;discovery.layout=chosen.layout||"flat";
     discovery.source="structure";discovery.reason=chosen.pending?"unknown-streaming-tail":"ok";
     return chosen.entries.map(([e])=>e);
   }
@@ -268,7 +278,7 @@
     if(!responseActionSet(anchors.filter(x=>x.shown).map(x=>x.kind)))discovery.reason="assistant-action-anchor-missing";
     if(anchors.length>1200){discovery.reason="structure-budget";return [];}
     for(const {b,kind} of anchors){
-      for(let p=b.parentElement,i=0;p&&p!==scope&&i<10;p=p.parentElement,i++){
+      for(let p=b.parentElement,i=0;p&&p!==scope&&i<16;p=p.parentElement,i++){
         // p is a direct branch of the possible transcript parent. Controls
         // next to each other inside a toolbar cannot themselves be turns.
         const parent=p.parentElement;
@@ -291,13 +301,66 @@
       const t=toolbar(e,eligible),marker=wrapperRole(e);
       const conflict=t.conflict||marker==="conflict"||marker==="user"&&t.assistant||marker==="assistant"&&t.user;
       const r=conflict?"conflict":marker||(t.assistant?"assistant":t.user||t.weakEdit?"user":null);
-      const item={r,marker,completion:t.assistant,weakEdit:t.weakEdit&&!marker,explicitEdit:t.all.some(x=>x.kind==="edit-message"),content:contentPresent(e)};
+      const item={r,marker,completion:t.assistant,weakEdit:t.weakEdit&&!marker,explicitEdit:t.all.some(x=>x.kind==="edit-message"),content:contentPresent(e),actionCount:t.all.length,strongUser:t.user&&!conflict&&!t.weakEdit};
       cache.set(e,item);return item;
+    }
+    // A role-free transcript can contain repeated *pair* wrappers instead
+    // of alternating direct message siblings. Find two independent complete
+    // pairs, each with disjoint user and assistant action branches. A third
+    // branch may be the assistant body when its toolbar is a separate sibling.
+    const meaningful=e=>[...e.children].filter(n=>eligible(n)&&!blocked(n,outside))
+      .map(n=>({e:n,...inspect(n)})).filter(x=>x.content||x.e.matches(controlSelector)||x.e.querySelector(controlSelector+",img,svg,canvas,video,iframe"));
+    function pair(row){
+      let boundary=row;
+      for(let depth=0;depth<12;depth++){
+        if([...boundary.childNodes].some(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim()))return null;
+        const parts=meaningful(boundary);
+        if(parts.length===1&&parts[0].e!==boundary){
+          const only=parts[0];
+          if(only.strongUser&&only.r==="user"&&only.content)return {entries:[[only.e,"user"]],complete:false};
+          boundary=only.e;continue;
+        }
+        if(parts.length<2||parts.length>3||parts.some(x=>x.r==="conflict"))return null;
+        const [u,m,a]=parts;
+        if(!u.strongUser||u.r!=="user"||!u.content)return null;
+        if(parts.length===2&&m.r==="assistant"&&m.completion&&m.content)
+          return {entries:[[u.e,"user"],[m.e,"assistant",m.e]],complete:true};
+        if(parts.length===3&&!m.r&&m.content&&!m.actionCount&&a.r==="assistant"&&a.completion&&!a.content)
+          return {entries:[[u.e,"user"],[m.e,"assistant",a.e]],complete:true};
+        // A new user plus an unfinished body may be observed before its
+        // completion toolbar exists. Never read the body at this stage.
+        if(parts.length===2&&!m.r&&m.content&&!m.actionCount)
+          return {entries:[[u.e,"user"]],complete:false};
+        return null;
+      }
+      return null;
+    }
+    function groupedTranscript(parent,rows){
+      const pairs=rows.map(x=>x.actionCount?pair(x.e):null);
+      const complete=pairs.filter(p=>p?.complete).length;
+      if(complete<2)return null;
+      // Once two complete pairs prove the grouped layout, a conflicting
+      // sibling must invalidate the whole transcript, not permit an old
+      // nested flat pair to be mistaken for the latest response.
+      const rejected={parent,layout:"grouped-rejected"};
+      if([...parent.childNodes].some(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim()))return rejected;
+      const entries=[];let pending=false;
+      for(let i=0;i<rows.length;i++){
+        const p=pairs[i],x=rows[i];
+        if(p?.complete){entries.push(...p.entries.map(([e,r,c])=>[e,r,c,x.e]));continue;}
+        if(i===rows.length-1&&(p&&!p.complete||x.strongUser&&x.r==="user"&&x.content)){
+          entries.push(...(p?p.entries:[[x.e,"user"]]).map(([e,r,c])=>[e,r,c,x.e]));pending=true;continue;
+        }
+        return rejected;
+      }
+      return {parent,entries,pending,layout:"grouped",rows:rows.map(x=>x.e)};
     }
     for(const parent of parents){
       if(parent.matches("body,html")||blocked(parent,outside)||parent.querySelector("textarea,[contenteditable=true],[contenteditable=plaintext-only],nav,[role=navigation],form"))continue;
       const rows=[...parent.children].filter(e=>eligible(e)&&!blocked(e,outside))
         .map(e=>({e,...inspect(e)})).filter(x=>x.content||x.e.querySelector(controlSelector+",img,svg,canvas,video,iframe"));
+      const paired=groupedTranscript(parent,rows);
+      if(paired){result.push(paired);continue;}
       if(rows.length<2||rows.some(x=>x.r==="conflict"))continue;
       const anchors=rows.filter(x=>x.content&&x.r);
       const assistantCount=anchors.filter(x=>x.r==="assistant"&&x.completion).length;
@@ -342,7 +405,11 @@
   function completionSignal(a,boundary=learned?.parent,eligible=visible){
     // A structural turn has an already verified sibling boundary; don't
     // borrow another response's copy button from a shared ancestor.
-    if(detected.has(a)){const t=toolbar(a,eligible);return t.assistant?"toolbar-"+t.signal:null;}
+    if(detected.has(a)){
+      const root=completionRoots.get(a)||a;
+      const t=toolbar(root,eligible);
+      return t.assistant&&!t.conflict?"toolbar-"+t.signal:null;
+    }
     for(let owner=a,i=0;owner&&i<12;owner=owner.parentElement,i++){
       if(owner.matches("main,body,html,[role=main]")||owner===boundary||[...owner.querySelectorAll(roles)].some(e=>e!==a&&!a.contains(e)&&!e.contains(a)))break;
       const buttons=[...owner.querySelectorAll(controlSelector)].filter(b=>eligible(b)&&!blocked(b,excluded));
@@ -383,14 +450,14 @@
   function snapshot(duringSelection=false){
     const list=turns(duringSelection),last=list.at(-1),prior=list.slice(0,-1).findLast(e=>role(e)==="user");
     const user=role(last)==="user"?last:prior;
-    const source=discovery.source;
+    const source=discovery.source,container=discovery.container||null,userNode=pairRoots.get(user)||user;
     if(!active())return {state:"inactive",user:key(user),reply:key(last),reason:"tab-not-active"};
     if(!list.length)return {state:"waiting",user:null,reply:null,reason:"turn-role-not-recognized",discovery:discovery.reason,source};
-    if(role(last)!=="assistant"||(!duringSelection&&!visible(last)))return {state:"waiting",user:key(user),userNode:user,reply:null,source,reason:"assistant-turn-not-visible"};
+    if(role(last)!=="assistant"||(!duringSelection&&!visible(last)))return {state:"waiting",user:key(user),userNode,container,reply:null,source,reason:"assistant-turn-not-visible"};
     const reply=key(last);
-    if(busy(last,duringSelection?present:visible))return {state:"generating",user:key(user),userNode:user,reply,node:last,source};
+    if(busy(last,duringSelection?present:visible))return {state:"generating",user:key(user),userNode,container,reply,node:last,source};
     const signal=completionSignal(last,learned?.parent,duringSelection?present:visible);
-    if((!duringSelection||source==="structure")&&!signal)return {state:"unconfirmed",user:key(user),userNode:user,reply,node:last,source,reason:"completion-marker-missing"};
+    if((!duringSelection||source==="structure")&&!signal)return {state:"unconfirmed",user:key(user),userNode,container,reply,node:last,source,reason:"completion-marker-missing"};
     // Read the entire explicitly identified assistant turn, never a picked fragment.
     const text=assistantText(last,signal);
     if(typeof text!=="string"||!text.trim()||text.length>100000)return {state:"unconfirmed",user:key(user),reply};
@@ -403,9 +470,9 @@
     const target=unsafe?null:parsed;
     // Store only an ephemeral fingerprint for stability (not content or conversation IDs on disk).
     let hash=2166136261;for(let i=0;i<text.length;i++)hash=Math.imul(hash^text.charCodeAt(i),16777619);
-    return {state:"completed",user:key(user),userNode:user,reply,node:last,source,stamp:text.length+":"+String(hash>>>0),target,signal,reason:unsafe?"directive-in-quote-code-or-control":null};
+    return {state:"completed",user:key(user),userNode,container,reply,node:last,source,stamp:text.length+":"+String(hash>>>0),target,signal,completionRoot:completionRoots.get(last)||last,reason:unsafe?"directive-in-quote-code-or-control":null};
   }
-  const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.reply===b.reply&&(a.reply!==null||a.node===b.node)&&a.user===b.user&&a.stamp===b.stamp&&a.target===b.target&&(a.source!=="structure"||b.source==="structure"&&a.node===b.node);
+  const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.reply===b.reply&&(a.reply!==null||a.node===b.node)&&a.user===b.user&&a.stamp===b.stamp&&a.target===b.target&&(a.source!=="structure"||b.source==="structure"&&a.node===b.node&&a.container===b.container&&a.userNode===b.userNode&&a.completionRoot===b.completionRoot);
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   async function read(){
     const href=location.href,a=snapshot();
@@ -416,7 +483,7 @@
   }
   function watch(onStatus,onChoice,isPaused=()=>false){
     const href=location.href,baseline=snapshot();
-    let lastUser=baseline.user,lastReply=baseline.reply,lastUserNode=baseline.userNode,baselineKnown=!!baseline.user,stable=null,stableAt=0,running=false,stopped=false,status="",pendingNodeUser=null;
+    let lastUser=baseline.user,lastReply=baseline.reply,lastUserNode=baseline.userNode,lastContainer=baseline.container,baselineKnown=!!baseline.user,stable=null,stableAt=0,running=false,stopped=false,status="",pendingNodeUser=null;
     const announce=s=>{if(s!==status){status=s;onStatus(s);}};
     const stop=()=>{if(stopped)return;stopped=true;clearInterval(timer);window.removeEventListener("pagehide",stop);document.removeEventListener("visibilitychange",hidden);};
     const hidden=()=>{if(document.visibilityState!=="visible"){stop();announce("Автовыбор остановлен: вкладка скрыта.");}};
@@ -427,16 +494,16 @@
       const s=snapshot();
       // A new user turn AND a new stable assistant identity are required.
       if(!s.user){stable=null;announce("Автовыбор: сообщения не распознаны. Настройки → Привязать сообщения.");return;}
-      if(!baselineKnown){baselineKnown=true;lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;stable=null;pendingNodeUser=null;announce("Автовыбор: исходный запрос распознан; ожидаю следующий запрос.");return;}
+      if(!baselineKnown){baselineKnown=true;lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;lastContainer=s.container;stable=null;pendingNodeUser=null;announce("Автовыбор: исходный запрос распознан; ожидаю следующий запрос.");return;}
       if(s.user===lastUser){stable=null;pendingNodeUser=null;return;}
       // Without stable IDs, structural inference needs causal continuity:
       // a new user wrapper must be appended after the previously seen user
       // in the same transcript. A virtualized/rerendered transcript is rebased.
       if(s.source==="structure"&&(!lastUserNode?.isConnected||!s.userNode?.isConnected||
-         lastUserNode.parentElement!==s.userNode.parentElement||
+         !lastContainer||lastContainer!==s.container||!lastContainer.contains(lastUserNode)||!lastContainer.contains(s.userNode)||
          !(lastUserNode.compareDocumentPosition(s.userNode)&Node.DOCUMENT_POSITION_FOLLOWING))){
         stable=null;pendingNodeUser=null;
-        if(s.state==="completed"){lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;announce("Автовыбор: структура обновилась; ожидаю новый запрос.");}
+        if(s.state==="completed"){lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;lastContainer=s.container;announce("Автовыбор: структура обновилась; ожидаю новый запрос.");}
         return;
       }
       // DOM node identity can change on rerender. Before any ID-less
@@ -447,7 +514,7 @@
       if(s.state!=="completed"){stable=null;announce(s.state==="generating"?"Автовыбор: ответ генерируется.":"Автовыбор: ожидаю подтверждение завершения.");return;}
       if(!stable||!same(stable,s)){stable=s;stableAt=performance.now();return;}
       if(performance.now()-stableAt<1100)return;
-      lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;stable=null;pendingNodeUser=null;
+      lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;lastContainer=s.container;stable=null;pendingNodeUser=null;
       if(!s.target){announce(s.reason?"Команда в цитате, коде или элементе управления. Выбор отменён.":"Ответ завершён. MODEL_NEXT не найден; модель не изменена.");return;}
       if(s.target==="STOP"){stop();announce("MODEL_NEXT: STOP. Автовыбор остановлен.");return;}
       if(!PMProRecommendation.supported(s.target)){stop();announce("Режим "+s.target+" не поддерживается. Автовыбор остановлен.");return;}
@@ -464,7 +531,7 @@
     const timer=setInterval(()=>void step(),500);
     window.addEventListener("pagehide",stop);document.addEventListener("visibilitychange",hidden);
     announce("Автовыбор: ожидаю следующий ответ.");
-    function acknowledge(s){if(!stopped&&location.href===href&&s.state==="completed"&&s.user&&s.reply){baselineKnown=true;lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;stable=null;pendingNodeUser=null;}}
+    function acknowledge(s){if(!stopped&&location.href===href&&s.state==="completed"&&s.user&&s.reply){baselineKnown=true;lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;lastContainer=s.container;stable=null;pendingNodeUser=null;}}
     return {stop,active:()=>!stopped,acknowledge};
   }
   // Learn two distinct sibling wrappers from trusted user clicks. Never click
@@ -539,7 +606,7 @@
       const anchors=actions(root,visible,true).filter(x=>["copy","edit","edit-message"].includes(x.kind)).slice(-8);
       for(const x of anchors){
         const chain=[];
-        for(let e=x.b.parentElement,i=0;e&&e!==root&&i<5;e=e.parentElement,i++){
+        for(let e=x.b.parentElement,i=0;e&&e!==root&&i<9;e=e.parentElement,i++){
           const known=actions(e,visible,true).map(a=>a.kind);
           const n=e.querySelectorAll(controlSelector).length;
           const tag=e.tagName.toLowerCase();chain.push((["div","section","article","span","main","header","footer","ul","li","p"].includes(tag)?tag:"other")+":"+Math.min(e.children.length,99)+"/"+Math.min(n,99)+"/"+[...new Set(known)].join("+"));
@@ -559,7 +626,7 @@
     const identity=k=>!k?"нет":k.startsWith("node:")?"DOM-узел (временный)":"атрибут";
     return "Ответ: "+s.state+"; запрос="+identity(s.user)+"; ответ="+identity(s.reply)+"; завершение="+(s.signal||s.reason||"нет")+"; причина="+(s.reason||"—")+"; MODEL_NEXT="+(s.target||"нет")+
       "\nСтруктура: main="+count(mainSelector)+"; article="+count("article")+"; turn="+count("[data-turn-id],[data-testid^='conversation-turn-']")+"; role="+count("[data-message-author-role]")+"; alt="+count(altRoles)+"; сообщения="+list.length+" (user="+list.filter(e=>role(e)==="user").length+", assistant="+list.filter(e=>role(e)==="assistant").length+"); markdown="+count(".markdown")+"; copy="+count("[data-testid='copy-turn-action-button']")+"; stop="+count("[data-testid='stop-button']")+
-      "\nРаспознавание: источник="+info.source+"; причина="+info.reason+"; кандидаты переписки="+info.candidates+"; проверено контейнеров="+info.examined+"; открытые shadow="+info.shadows+"; iframe="+count("iframe")+"; data-testid="+count("[data-testid]")+"; data-role="+count("[data-role]")+"; aria-label="+count("[aria-label]")+
+      "\nРаспознавание: источник="+info.source+"; причина="+info.reason+"; схема="+(info.layout||"нет")+"; кандидаты переписки="+info.candidates+"; проверено контейнеров="+info.examined+"; открытые shadow="+info.shadows+"; iframe="+count("iframe")+"; data-testid="+count("[data-testid]")+"; data-role="+count("[data-role]")+"; aria-label="+count("[aria-label]")+
       "\nДействия в main: copy="+countAction("copy")+"; edit="+(countAction("edit")+countAction("edit-message"))+"; up="+countAction("up")+"; down="+countAction("down")+"; voice="+countAction("voice")+"; share="+countAction("share")+"; regenerate="+countAction("regenerate")+"; more="+countAction("more")+"; rate="+countAction("rate")+"; stop="+countAction("stop")+"; icon-only="+controls.filter(x=>x.proof==="icon").length+"; скрытые hover="+controls.filter(x=>!x.shown).length+"; кнопки="+scopes.reduce((n,r)=>n+r.querySelectorAll(controlSelector).length,0)+
       "; с aria-label="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[aria-label],[role=button][aria-label]").length,0)+
       "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+

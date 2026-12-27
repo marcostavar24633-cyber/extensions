@@ -105,7 +105,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.2.7");
+    await panelClick("AutoClick Pro 0.2.8");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
@@ -130,7 +130,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelClick("Настройки");
     await panelClick("Диагностика");
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").hidden),false);
-    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.2.7/s);
+    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.2.8/s);
     await panelClick("Диагностика");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     // Manual apply must leave previously enabled auto on, including an unconfirmed DOM read.
@@ -546,6 +546,65 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     // New response audio/share labels must be visible to prove completion.
     await structurePage.evaluate(()=>{document.querySelector("main").innerHTML='<div>'+alternate(true,true)+'</div>';document.querySelector("main").lastElementChild.lastElementChild.querySelectorAll("button")[1].style.visibility="hidden";});
     assert.notEqual(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"completed");
+    // 0.2.7 physical report: three repeated pairs; user Edit/Copy toolbar,
+    // response Copy/Rate/Voice/Share toolbar; common ancestor has both action
+    // groups, but the response body is a separate sibling of its toolbar.
+    // This is a redacted synthetic approximation, not a live DOM capture.
+    await structurePage.evaluate(()=>{
+      window.button=n=>'<button aria-label="'+n+'"><svg width="16" height="16"></svg></button>';
+      window.promptBranch=t=>'<div><div><div><div><p>'+t+'</p><div><div>'+button("Скопировать сообщение")+button("Редактировать сообщение")+button("UNKNOWN_USER_ACTION")+'</div></div></div></div></div></div>';
+      window.responseBar=()=>'<div><div>'+button("Скопировать ответ")+button("Оценить ответ")+button("Озвучить ответ")+button("Поделиться ответом")+button("UNKNOWN_RESPONSE_ACTION")+'</div></div>';
+      window.responseBody=t=>'<div><p>'+t+'</p></div>';
+      window.pairRow=(q,a,joined=false)=>'<div><div><div>'+promptBranch(q)+(a===null?'':joined?'<div>'+responseBody(a)+responseBar()+'</div>':responseBody(a)+responseBar())+'</div></div></div>';
+      window.pairBase=()=>pairRow("Prompt 1","Answer 1")+pairRow("Prompt 2","Answer 2")+pairRow("MODEL_NEXT: INSTANT","MODEL_NEXT: HIGH");
+      document.querySelector("main").innerHTML='<div id="pairs">'+pairBase()+'</div><textarea aria-label="Спросить ChatGPT"></textarea>';
+    });
+    const paired=await structurePage.evaluate(()=>({s:PMProResponseWatcher.snapshot(),d:PMProResponseWatcher.diagnose()}));
+    assert.equal(paired.s.state,"completed",paired.d);
+    assert.equal(paired.s.target,"HIGH");
+    assert.match(paired.d,/схема=grouped/);
+    assert.match(paired.d,/сообщения=6 \(user=3, assistant=3\)/);
+    assert.match(paired.d,/copy=6; edit=3; up=0; down=0; voice=3; share=3/);
+    assert.doesNotMatch(paired.d,/UNKNOWN_USER_ACTION|UNKNOWN_RESPONSE_ACTION|Prompt 1/);
+    await structurePage.evaluate(()=>{window.pairObserved=[];window.pairWatcher=PMProResponseWatcher.watch(()=>{},async(t,g)=>{if(!g())throw Error("stale grouped guard");pairObserved.push(t);return "Подтверждено: "+t.toLowerCase();});});
+    await structurePage.waitForTimeout(1600);
+    assert.deepEqual(await structurePage.evaluate(()=>pairObserved),[]);
+    await structurePage.evaluate(()=>pairs.insertAdjacentHTML("beforeend",pairRow("MODEL_NEXT: INSTANT",null)));
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
+    await structurePage.waitForTimeout(800);
+    await structurePage.evaluate(()=>{pairs.lastElementChild.firstElementChild.firstElementChild.insertAdjacentHTML("beforeend",responseBody("MODEL_NEXT: MEDIUM"));});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
+    await structurePage.evaluate(()=>{document.querySelector("main").insertAdjacentHTML("beforeend",'<button id="pairStop" aria-label="Stop generating"></button>');pairs.lastElementChild.firstElementChild.firstElementChild.insertAdjacentHTML("beforeend",responseBar());});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"generating");
+    await structurePage.waitForTimeout(1500);
+    assert.deepEqual(await structurePage.evaluate(()=>pairObserved),[]);
+    await structurePage.evaluate(()=>pairStop.remove());
+    await structurePage.waitForFunction(()=>pairObserved.length===1,null,{timeout:6500});
+    assert.deepEqual(await structurePage.evaluate(()=>pairObserved),["MEDIUM"]);
+    await structurePage.evaluate(()=>{pairs.innerHTML=pairs.innerHTML;});
+    await structurePage.waitForTimeout(1800);
+    assert.deepEqual(await structurePage.evaluate(()=>pairObserved),["MEDIUM"]);
+    await structurePage.evaluate(()=>pairs.insertAdjacentHTML("beforeend",pairRow("New identical response",null)));
+    await structurePage.waitForTimeout(800);
+    await structurePage.evaluate(()=>pairs.lastElementChild.firstElementChild.firstElementChild.insertAdjacentHTML("beforeend",responseBody("MODEL_NEXT: MEDIUM")+responseBar()));
+    await structurePage.waitForFunction(()=>pairObserved.length===2,null,{timeout:6500});
+    assert.deepEqual(await structurePage.evaluate(()=>pairObserved),["MEDIUM","MEDIUM"]);
+    await structurePage.evaluate(()=>{pairWatcher.stop();pairs.innerHTML=pairBase()+pairRow("MODEL_NEXT: HIGH","No instruction");});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),null);
+    // Hidden completion, unknown third text branch, competing transcript,
+    // and a single split pair may not read a directive.
+    await structurePage.evaluate(()=>{pairs.innerHTML=pairBase();pairs.lastElementChild.querySelector('button[aria-label="Оценить ответ"]').style.visibility="hidden";pairs.lastElementChild.querySelector('button[aria-label="Озвучить ответ"]').style.visibility="hidden";});
+    assert.notEqual(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"completed");
+    await structurePage.evaluate(()=>{pairs.innerHTML=pairBase();pairs.lastElementChild.firstElementChild.firstElementChild.insertAdjacentHTML("beforeend","<div>Unknown text branch</div>");});
+    assert.notEqual(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"completed");
+    await structurePage.evaluate(()=>{pairs.innerHTML=pairBase();pairs.insertAdjacentHTML("afterend","<div>"+pairBase()+"</div>");});
+    assert.match(await structurePage.evaluate(()=>PMProResponseWatcher.diagnose()),/ambiguous-transcript/);
+    await structurePage.evaluate(()=>{pairs.nextElementSibling.remove();pairs.innerHTML=pairRow("Single","MODEL_NEXT: HIGH");});
+    assert.notEqual(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"completed");
+    // Complete body and toolbar may also share one response-only wrapper.
+    await structurePage.evaluate(()=>pairs.innerHTML=pairRow("Prompt 1","Answer 1",true)+pairRow("Prompt 2","MODEL_NEXT: MEDIUM",true));
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),"MEDIUM");
+    console.log("PASS: repeated grouped pairs, separate assistant body/actions, stable row identity, streaming, ambiguity, no stale or user directive");
     await structurePage.close();
     console.log("PASS: role-free toolbar inference, no-rating copy/voice/share and weak-edit alternation, panel integration, streaming/identical/rerender/ambiguity/privacy/open shadow guards");
     const scrollPage=await browser.newPage();
