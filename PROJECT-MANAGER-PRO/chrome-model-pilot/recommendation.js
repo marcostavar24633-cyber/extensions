@@ -21,7 +21,7 @@
     }
     return !fence && index===lines.length-1 ? value : null;
   }
-  const supported = level => level==="INSTANT" || level==="MEDIUM";
+  const supported = level => level==="INSTANT" || level==="MEDIUM" || level==="HIGH";
   globalThis.PMProRecommendation = Object.freeze({parse,supported});
   if (typeof module !== "undefined" && module.exports) module.exports=globalThis.PMProRecommendation;
 })();

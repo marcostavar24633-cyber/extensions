@@ -3,7 +3,8 @@
   "use strict";
   const labels = {
     instant: new Set(["6.2 sol instant", "gpt-6.2 sol instant", "instant"]),
-    medium: new Set(["6.2 sol medium", "6.2 sol средний", "gpt-6.2 sol medium", "gpt-6.2 sol средний", "medium", "средний"])
+    medium: new Set(["6.2 sol medium", "6.2 sol средний", "gpt-6.2 sol medium", "gpt-6.2 sol средний", "medium", "средний"]),
+    high: new Set(["6.2 sol high","gpt-6.2 sol high","6.2 sol высокий","gpt-6.2 sol высокий","high","высокий"])
   };
   const clean = s => (s || "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
   const inputs = "#prompt-textarea,[data-testid='prompt-textarea']";
@@ -72,7 +73,7 @@
       if (p.matches("main,body,html") || p.querySelector("[data-message-author-role]")) break;
       const candidates = all(p, "button,[role='button']").filter(b =>
         enabled(b) && (level(b) || names(b).some(n => ["select model","выбрать модель","выбор модели"].includes(n))) &&
-        (!names(b).some(n => ["instant","medium","средний"].includes(n)) ||
+        (!names(b).some(n => ["instant","medium","средний","high","высокий"].includes(n)) ||
           b.hasAttribute("aria-controls") || b.getAttribute("aria-haspopup")==="menu") &&
         !b.closest(menus));
       if (candidates.length > 1) return null;
@@ -106,6 +107,34 @@
   // The physical UI exposes a custom five-position rail without role=slider.
   // Learn only two user-confirmed positions, within the same visible model popup.
   let calibration = null, teaching = false;
+  const storageKey="modelRailCalibrationV1";
+  const storage=globalThis.chrome?.storage?.local;
+  function validPoints(points){
+    if(!points||typeof points!=="object")return false;
+    const keys=Object.keys(points);
+    if(!keys.includes("instant")||!keys.includes("medium")||keys.some(k=>!["instant","medium","high"].includes(k)))return false;
+    for(const k of keys){
+      const pt=points[k];
+      if(!pt||!Number.isFinite(pt.x)||!Number.isFinite(pt.y)||!Number.isFinite(pt.aspect)||pt.y<0||pt.y>1||pt.aspect<4||pt.aspect>100||
+        !Array.isArray(pt.path)||!pt.path.length||pt.path.length>12||
+        pt.path.some(x=>!x||!Number.isInteger(x.index)||x.index<0||x.index>100||typeof x.sig!=="string"||!/^\w+(?::[\w-]*)?:\d+$/.test(x.sig)))return false;
+      if(k==="instant"?pt.x<0||pt.x>0.16:k==="medium"?pt.x<0.16||pt.x>0.40:pt.x<=0.40||pt.x>1)return false;
+      if(JSON.stringify(pt.path)!==JSON.stringify(points.instant.path)||Math.abs(pt.aspect/points.instant.aspect-1)>0.2)return false;
+    }
+    return points.medium.x-points.instant.x>=0.12&&(!points.high||points.high.x-points.medium.x>=0.12);
+  }
+  const storageReady=(async()=>{
+    if(!storage)return;
+    try {
+      const saved=(await storage.get(storageKey))[storageKey];
+      if(saved?.schema===1&&Number.isFinite(saved.savedAt)&&Date.now()-saved.savedAt>=0&&Date.now()-saved.savedAt<30*86400000&&validPoints(saved.points)&&!calibration&&!teaching)
+        calibration={href:location.href,points:saved.points};
+    }catch{}
+  })();
+  async function saveCalibration(){
+    if(!storage||!calibration||!validPoints(calibration.points))return false;
+    try{await storage.set({[storageKey]:{schema:1,savedAt:Date.now(),points:calibration.points}});return true;}catch{return false;}
+  }
   const fullLevel = e => {
     const found = Object.keys(labels).filter(k => names(e).some(n => /^(?:gpt-)?6\.2 sol /.test(n) && labels[k].has(n)));
     return found.length===1 ? found[0] : null;
@@ -151,20 +180,21 @@
       if(fullLevel(e)||all(e,"button,div,span,[role='button']").some(fullLevel))continue;
       const r=e.getBoundingClientRect(),x=(ev.clientX-r.left)/r.width,y=(ev.clientY-r.top)/r.height;
       if(y<0||y>1||x<0||x>1)continue;
-      if(target==="instant"?(x>0.16):(x<0.16||x>0.40))continue;
+      if(target==="instant"?x>0.16:target==="medium"?(x<0.16||x>0.40):x<=0.40)continue;
       const path=pathTo(m,e);
       if(path)return {path,x,y,aspect:r.width/r.height};
     }
     return null;
   }
-  function beginCalibration(report){
+  function beginCalibration(report,addHigh=false){
     if(teaching||pending||preflight())return false;
-    teaching=true;calibration=null;
-    const href=location.href, points={};let target="instant",down=null,verifying=false;
+    if(addHigh&&(!calibration||calibration.href!==location.href||!validPoints(calibration.points)))return false;
+    teaching=true;
+    const href=location.href, points=addHigh?{...calibration.points}:{};let target=addHigh?"high":"instant",down=null,verifying=false;
     const cleanUp=()=>{teaching=false;document.removeEventListener("pointerdown",onDown,true);
       document.removeEventListener("pointerup",onUp,true);document.removeEventListener("visibilitychange",cancel);
       window.removeEventListener("pagehide",cancel);clearTimeout(timer);};
-    const cancel=()=>{cleanUp();calibration=null;report("Калибровка отменена. Повторите в активном пустом чате.");};
+    const cancel=()=>{cleanUp();report("Калибровка отменена. Повторите в активном пустом чате.");};
     const guard=()=>teaching&&location.href===href&&context()&&idle();
     function onDown(ev){
       down=null;if(!ev.isTrusted||ev.button!==0||verifying||!guard())return;
@@ -177,21 +207,23 @@
       setTimeout(()=>{
         verifying=false;if(!guard()){if(teaching)cancel();return;}
         const m=sliderPopup(opener());
-        if(!m||popupMode(m)!==target||!resolveRail(m,d.pt.path)){report("Позиция не подтверждена. Нажмите точку "+(target==="instant"?"Instant":"Средний")+" ещё раз.");return;}
+        if(!m||popupMode(m)!==target||!resolveRail(m,d.pt.path)){report("Позиция не подтверждена. Нажмите точку "+(target==="instant"?"Instant":target==="medium"?"Средний":"High")+" ещё раз.");return;}
         if(target==="instant"){
           points.instant=d.pt;target="medium";report("Instant подтверждён. Нажмите вторую точку — Средний.");return;
         }
         if(JSON.stringify(points.instant.path)!==JSON.stringify(d.pt.path)||
-           Math.abs(points.instant.aspect/d.pt.aspect-1)>0.2||d.pt.x-points.instant.x<0.12){
+           Math.abs(points.instant.aspect/d.pt.aspect-1)>0.2||d.pt.x-(target==="high"?points.medium.x:points.instant.x)<0.12){
           cancel();return;
         }
-        points.medium=d.pt;calibration={href,points};cleanUp();report("Калибровка готова: Instant и Средний. Можно нажимать кнопки панели.");
+        points[target]=d.pt;if(!validPoints(points)){cancel();return;}
+        calibration={href,points};cleanUp();const msg="Калибровка готова: "+(points.high?"Instant, Средний, High":"Instant и Средний")+". Можно нажимать кнопки панели.";
+        report(msg);void saveCalibration().then(saved=>{if(saved&&!teaching&&!pending)report(msg+" Сохранена после перезапуска.");});
       },350);
     }
     document.addEventListener("pointerdown",onDown,true);document.addEventListener("pointerup",onUp,true);
     document.addEventListener("visibilitychange",cancel);window.addEventListener("pagehide",cancel);
     const timer=setTimeout(cancel,60000);
-    report("Откройте штатное меню модели. Нажмите первую точку Instant, затем вторую Средний по подсказке.");
+    report(addHigh?"Откройте штатное меню и вручную выберите High. Дождитесь точного подтверждения.":"Откройте штатное меню модели. Нажмите первую точку Instant, затем вторую Средний по подсказке.");
     return true;
   }
   async function closeConfirmedSlider(target,guard){
@@ -200,18 +232,23 @@
     if(!opened.length)return confirmed;
     const b=opener(),m=sliderPopup(b);
     if(!guard()||!b||!m||opened.length!==1||opened[0]!==m||popupMode(m)!==target||
-       !calibration||!resolveRail(m,calibration.points[target].path)||!hit(b))
+       !calibration?.points[target]||!resolveRail(m,calibration.points[target].path))
       return confirmed+". Меню оставлено открытым: закройте вручную.";
-    // The same, visible model opener is the only permitted close action.
-    b.click();
-    const closed=await until(()=>all(document,menus).length===0,guard);
+    // Escape addresses only the confirmed model popup; fallback once through its exact opener.
+    const focus=document.activeElement;
+    const receiver=focus&&m.contains(focus)?focus:m;
+    receiver.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",code:"Escape",bubbles:true,cancelable:true,composed:true}));
+    let closed=await until(()=>all(document,menus).length===0,guard,350);
+    if(!closed&&guard()&&sliderPopup(opener())===m&&popupMode(m)===target&&hit(b)&&all(document,menus).length===1){
+      b.click();closed=await until(()=>all(document,menus).length===0,guard);
+    }
     if(!closed)return confirmed+". Меню не закрылось: закройте вручную.";
     const current=opener(),mode=current&&level(current);
     if(mode&&mode!==target)return "Меню закрыто, но выбранный режим изменился. Проверьте вручную.";
     return confirmed;
   }
   async function selectCalibrated(m,target,guard){
-    if(!calibration||calibration.href!==location.href)return "Нужна калибровка двух положений ползунка.";
+    if(!calibration||calibration.href!==location.href||!calibration.points[target])return "Нужна калибровка выбранной позиции ползунка.";
     if(popupMode(m)===target)return await closeConfirmedSlider(target,guard);
     const pt=calibration.points[target],rail=resolveRail(m,pt.path);
     if(!rail)return "Ползунок изменился. Повторите калибровку.";
@@ -250,6 +287,7 @@
     return `DOM: редакторы=${n(visibleEdit)}; ID=${n(all(document,inputs))}; метка=${n(visibleEdit.filter(placeholderMatch))}; кандидаты=${n(editorCandidates())}; кнопки модели=${n(exactModels)}; меню=${n(containers)}; ползунки=${n(sliders)}; варианты=${n(candidates)}; модель=${(b && level(b)) || 'unknown'}`;
   }
   async function choose(target, allowed = () => true) {
+    await storageReady;
     if (!Object.hasOwn(labels, target) || pending || teaching || !allowed()) return "Действие недоступно.";
     const issue = preflight();
     if (issue) return issue;

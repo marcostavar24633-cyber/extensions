@@ -11,6 +11,6 @@ const cases=[
  ["\x60\x60\x60\nMODEL_NEXT: MEDIUM",null],["",null],["MODEL_NEXT: INSTANT\n\n","INSTANT"]
 ];
 for(const [input,expected] of cases)assert.equal(parse(input),expected);
-for(const level of ["HIGH","LOW","EXTRA_HIGH","STOP",null])assert.equal(supported(level),false);
-assert.equal(supported("INSTANT"),true);assert.equal(supported("MEDIUM"),true);
-console.log("PASS: "+cases.length+" parser cases; only Instant/Medium actionable");
+for(const level of ["LOW","EXTRA_HIGH","STOP",null])assert.equal(supported(level),false);
+assert.equal(supported("INSTANT"),true);assert.equal(supported("MEDIUM"),true);assert.equal(supported("HIGH"),true);
+console.log("PASS: "+cases.length+" parser cases; only Instant/Medium/High actionable");
