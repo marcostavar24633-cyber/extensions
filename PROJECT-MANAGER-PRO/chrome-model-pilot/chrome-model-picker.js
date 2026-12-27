@@ -186,7 +186,7 @@
     }
     return null;
   }
-  function beginCalibration(report,addHigh=false){
+  function beginCalibration(report,addHigh=false,allThree=false){
     if(teaching||pending||preflight())return false;
     if(addHigh&&(!calibration||calibration.href!==location.href||!validPoints(calibration.points)))return false;
     teaching=true;
@@ -216,6 +216,7 @@
           cancel();return;
         }
         points[target]=d.pt;if(!validPoints(points)){cancel();return;}
+        if(allThree&&target==="medium"){target="high";report("Instant и Средний подтверждены. Теперь выберите High.");return;}
         calibration={href,points};cleanUp();const msg="Калибровка готова: "+(points.high?"Instant, Средний, High":"Instant и Средний")+". Можно нажимать кнопки панели.";
         report(msg);void saveCalibration().then(saved=>{if(saved&&!teaching&&!pending)report(msg+" Сохранена после перезапуска.");});
       },350);
@@ -223,7 +224,7 @@
     document.addEventListener("pointerdown",onDown,true);document.addEventListener("pointerup",onUp,true);
     document.addEventListener("visibilitychange",cancel);window.addEventListener("pagehide",cancel);
     const timer=setTimeout(cancel,60000);
-    report(addHigh?"Откройте штатное меню и вручную выберите High. Дождитесь точного подтверждения.":"Откройте штатное меню модели. Нажмите первую точку Instant, затем вторую Средний по подсказке.");
+    report(addHigh?"Откройте штатное меню и вручную выберите High. Дождитесь точного подтверждения.":allThree?"Калибровка 1/3: откройте меню модели и выберите Instant.":"Откройте штатное меню модели. Нажмите первую точку Instant, затем вторую Средний по подсказке.");
     return true;
   }
   async function closeConfirmedSlider(target,guard){

@@ -99,7 +99,11 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("PM · Модель 0.1.7");
+    await panelClick("AutoClick Pro 0.1.8");
+    assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
+    assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
+    await panelClick("Настройки");
+    assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),false);
     await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(x=>x.textContent==="Средний").click());
     assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:0,option:0,send:0});
     const inputPos=await panelPage.evaluate(()=>{const r=fixturePilot.querySelector("textarea").getBoundingClientRect();return {x:r.left+8,y:r.top+8};});
@@ -116,6 +120,11 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelClick("Instant");
     await panelPage.waitForFunction(()=>fixturePilot.querySelector("output").textContent==="Подтверждено: instant");
     assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:2,option:2,send:0});
+    await panelClick("Настройки");
+    await panelClick("Диагностика");
+    assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").hidden),false);
+    await panelClick("Диагностика");
+    assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     await panelPage.close();
     // Custom rail without role=slider: trusted manual calibration then bounded test gesture.
     const railPage=await browser.newPage();
@@ -133,23 +142,27 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await railPage.goto(url);await railPage.bringToFront();await railPage.addScriptTag({path:source});
     assert.match(await railPage.evaluate(()=>PMProModelPicker.choose("instant")),/калибровка/i);
     assert.equal(await railPage.evaluate(()=>railClicks),0);
-    await railPage.evaluate(()=>{window.calText=""; if(!PMProModelPicker.beginCalibration(t=>window.calText=t))throw Error("calibration start failed");});
+    await railPage.evaluate(()=>{window.calText=""; if(!PMProModelPicker.beginCalibration(t=>window.calText=t,false,true))throw Error("calibration start failed");});
     const rr=await railPage.locator("#rail").boundingBox();
     await railPage.mouse.click(rr.x+0.05*rr.width,rr.y+0.5*rr.height);
     await railPage.waitForFunction(()=>calText.includes("Instant подтверждён"));
     await railPage.mouse.click(rr.x+0.27*rr.width,rr.y+0.5*rr.height);
+    await railPage.waitForFunction(()=>calText.includes("Теперь выберите High"));
+    assert.equal(await railPage.evaluate(()=>localStorage.getItem("modelRailCalibrationV1")),null);
+    await railPage.mouse.click(rr.x+0.51*rr.width,rr.y+0.5*rr.height);
     await railPage.waitForFunction(()=>calText.includes("Калибровка готова"));
+    await railPage.waitForFunction(()=>JSON.parse(localStorage.getItem("modelRailCalibrationV1")||"null")?.points?.high);
     assert.equal(await railPage.evaluate(()=>PMProModelPicker.choose("instant")),"Подтверждено: instant");
     assert.equal(await railPage.evaluate(()=>document.querySelector("#popup").hidden),true);
     assert.equal(await railPage.evaluate(()=>PMProModelPicker.choose("medium")),"Подтверждено: medium");
     assert.equal(await railPage.evaluate(()=>document.querySelector("#popup").hidden),true);
-    assert.deepEqual(await railPage.evaluate(()=>({railClicks,sent,mode,closeClicks,escapes})),{railClicks:4,sent:0,mode:"medium",closeClicks:0,escapes:2});
+    assert.deepEqual(await railPage.evaluate(()=>({railClicks,sent,mode,closeClicks,escapes})),{railClicks:5,sent:0,mode:"medium",closeClicks:0,escapes:2});
     await railPage.evaluate(()=>window.refuseClose=true);
     assert.match(await railPage.evaluate(()=>PMProModelPicker.choose("instant")),/Подтверждено: instant.*Меню не закрылось/);
-    assert.deepEqual(await railPage.evaluate(()=>({railClicks,sent,closeClicks,escapes})),{railClicks:5,sent:0,closeClicks:1,escapes:3});
+    assert.deepEqual(await railPage.evaluate(()=>({railClicks,sent,closeClicks,escapes})),{railClicks:6,sent:0,closeClicks:1,escapes:3});
     await railPage.evaluate(()=>document.querySelector("#prompt-textarea").value="draft");
     assert.match(await railPage.evaluate(()=>PMProModelPicker.choose("instant")),/Редактор содержит текст/);
-    assert.equal(await railPage.evaluate(()=>railClicks),5);
+    assert.equal(await railPage.evaluate(()=>railClicks),6);
     await railPage.evaluate(()=>{document.querySelector("#prompt-textarea").value="";window.refuseClose=false;window.calText="";if(!PMProModelPicker.beginCalibration(t=>window.calText=t,true))throw Error("high calibration failed");});
     await railPage.mouse.click(rr.x+0.51*rr.width,rr.y+0.5*rr.height);
     await railPage.waitForFunction(()=>calText.includes("High")&&calText.includes("готова"));
