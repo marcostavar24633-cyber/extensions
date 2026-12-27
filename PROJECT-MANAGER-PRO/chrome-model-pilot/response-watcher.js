@@ -3,7 +3,7 @@
   "use strict";
   const legacyRoles="[data-message-author-role='user'],[data-message-author-role='assistant']";
   const containers="article,section,div,[data-turn-id],[data-testid^='conversation-turn-']";
-  const roleAttrs=["data-turn","data-message-role","data-author-role","data-role"];
+  const roleAttrs=["data-turn","data-message-role","data-author-role","data-role","data-message-type","data-sender-role"];
   const testRoles={"user-message":"user","assistant-message":"assistant","user-turn":"user","assistant-turn":"assistant"};
   const labelRoles={"user message":"user","assistant message":"assistant","сообщение пользователя":"user","ответ ассистента":"assistant"};
   const altRoles=roleAttrs.flatMap(attr=>["user","assistant"].map(v=>containers.split(",").map(tag=>tag+"["+attr+"='"+v+"']").join(","))).join(",")+
@@ -125,6 +125,9 @@
     return /^conversation-turn-[a-z0-9_-]{1,128}$/i.test(t||"")?t+":"+role(e):nodeKey(e);
   }
   const controlSelector="button,[role='button']";
+  // Message-specific toolbars can be in a local header/footer inside main.
+  // Navigation, menus, composer fields and quoted content remain excluded.
+  const actionOutside="nav,aside,form,dialog,[role=dialog],[role=menu],[role=navigation],pre,code,blockquote,textarea,[contenteditable]";
   const copyNames=["copy","copy response","copy message","копировать","копировать ответ","копировать сообщение"];
   const upNames=["good response","like","thumbs up","helpful","positive feedback","хороший ответ","нравится","поставить лайк"];
   const downNames=["bad response","dislike","thumbs down","not helpful","negative feedback","плохой ответ","не нравится","поставить дизлайк"];
@@ -163,9 +166,21 @@
     // A square icon alone could be a layout control, not a stop button.
     return explicit.length===1&&explicit[0][0]!=="stop"?{kind:explicit[0][0],proof:"icon"}:null;
   }
-  function actions(root,eligible=visible){
-    return [...root.querySelectorAll(controlSelector)].filter(b=>eligible(b)&&!blocked(b,outside+","+excluded))
-      .map(b=>({b,...actionInfo(b)})).filter(x=>x.kind);
+  function actions(root,eligible=visible,allowHover=false){
+    const result=[];
+    for(const b of root.querySelectorAll(controlSelector)){
+      if(blocked(b,actionOutside+","+excluded))continue;
+      const shown=eligible(b);
+      // User actions often appear only on hover. Read a rendered DOM label
+      // even with CSS visibility:hidden, but NEVER use it as completion or
+      // click it. Hidden/inert/aria-hidden or display:none nodes do not count.
+      const hover=allowHover&&!shown&&present(b)&&!blocked(b,"[hidden],[aria-hidden=true],[inert]")&&
+        getComputedStyle(b).visibility==="hidden";
+      if(!shown&&!hover)continue;
+      const info=actionInfo(b);
+      if(info&&(shown||["edit-message","edit","copy"].includes(info.kind)))result.push({b,...info,shown});
+    }
+    return result;
   }
   function grouped(a,b,root){
     // Two controls must belong to the same compact toolbar, not distant
@@ -178,9 +193,9 @@
     return false;
   }
   function toolbar(root,eligible=visible){
-    const all=actions(root,eligible),copy=all.filter(x=>x.kind==="copy"),up=all.filter(x=>x.kind==="up"),down=all.filter(x=>x.kind==="down");
+    const all=actions(root,eligible,true),copy=all.filter(x=>x.kind==="copy"),up=all.filter(x=>x.kind==="up"&&x.shown),down=all.filter(x=>x.kind==="down"&&x.shown);
     const edits=all.filter(x=>x.kind==="edit-message"||x.kind==="edit");
-    const assistants=copy.filter(c=>{
+    const assistants=copy.filter(c=>c.shown).filter(c=>{
       const peers=[...up,...down].filter(r=>grouped(c.b,r.b,root));
       // When names are unavailable, require all three identifiable icons:
       // Copy + Thumbs up + Thumbs down. One anonymous icon is not enough.
@@ -203,6 +218,8 @@
     // visible headings that happen to say "You said" inside a prompt.
     const labels={"you said:":"user","you said":"user","вы сказали:":"user","вы сказали":"user","chatgpt said:":"assistant","chatgpt said":"assistant","chatgpt ответил:":"assistant","chatgpt ответил":"assistant"};
     const headings=[...e.children].filter(n=>n.matches("h1,h2,h3,h4,h5,h6,[role=heading]")&&(n.classList.contains("sr-only")||n.classList.contains("visually-hidden")));
+    const ids=(e.getAttribute("aria-labelledby")||"").split(/\s+/).filter(Boolean).slice(0,2);
+    for(const id of ids){const label=e.getRootNode().getElementById?.(id);if(label&&e.contains(label))headings.push(label);}
     const found=[...new Set(headings.map(n=>Object.hasOwn(labels,clean(n.textContent))?labels[clean(n.textContent)]:null).filter(Boolean))];
     const markers=[...new Set([...role,...found])];
     return markers.length===1?markers[0]:markers.length?"conflict":null;
@@ -216,7 +233,7 @@
   function structuralCandidates(scope,eligible){
     // Only assistant action anchors and known wrapper markers inside one
     // visible main region can nominate a transcript; never scan prose for roles.
-    const branches=new Map(),anchors=actions(scope,eligible).filter(x=>["copy","up","down","edit-message","edit"].includes(x.kind));
+    const branches=new Map(),anchors=actions(scope,eligible,true).filter(x=>["copy","up","down","edit-message","edit"].includes(x.kind));
     if(anchors.length>1200){discovery.reason="structure-budget";return [];}
     for(const {b,kind} of anchors){
       for(let p=b.parentElement,i=0;p&&p!==scope&&i<10;p=p.parentElement,i++){
@@ -464,13 +481,13 @@
     const info={...discovery};
     const mains=[...document.querySelectorAll(mainSelector)].filter(visible),scope=mains.length===1?mains[0]:null;
     const scopes=scope?openScopes(scope,visible):[];
-    const controls=scopes.flatMap(r=>actions(r));
+    const controls=scopes.flatMap(r=>actions(r,visible,true));
     const countAction=k=>controls.filter(x=>x.kind===k).length;
     const identity=k=>!k?"нет":k.startsWith("node:")?"DOM-узел (временный)":"атрибут";
     return "Ответ: "+s.state+"; запрос="+identity(s.user)+"; ответ="+identity(s.reply)+"; завершение="+(s.signal||s.reason||"нет")+"; причина="+(s.reason||"—")+"; MODEL_NEXT="+(s.target||"нет")+
       "\nСтруктура: main="+count(mainSelector)+"; article="+count("article")+"; turn="+count("[data-turn-id],[data-testid^='conversation-turn-']")+"; role="+count("[data-message-author-role]")+"; alt="+count(altRoles)+"; сообщения="+list.length+" (user="+list.filter(e=>role(e)==="user").length+", assistant="+list.filter(e=>role(e)==="assistant").length+"); markdown="+count(".markdown")+"; copy="+count("[data-testid='copy-turn-action-button']")+"; stop="+count("[data-testid='stop-button']")+
       "\nРаспознавание: источник="+info.source+"; причина="+info.reason+"; кандидаты переписки="+info.candidates+"; проверено контейнеров="+info.examined+"; открытые shadow="+info.shadows+"; iframe="+count("iframe")+"; data-testid="+count("[data-testid]")+"; data-role="+count("[data-role]")+"; aria-label="+count("[aria-label]")+
-      "\nДействия в main: copy="+countAction("copy")+"; edit="+(countAction("edit")+countAction("edit-message"))+"; up="+countAction("up")+"; down="+countAction("down")+"; stop="+countAction("stop")+"; icon-only="+controls.filter(x=>x.proof==="icon").length+"; кнопки="+scopes.reduce((n,r)=>n+r.querySelectorAll(controlSelector).length,0)+
+      "\nДействия в main: copy="+countAction("copy")+"; edit="+(countAction("edit")+countAction("edit-message"))+"; up="+countAction("up")+"; down="+countAction("down")+"; stop="+countAction("stop")+"; icon-only="+controls.filter(x=>x.proof==="icon").length+"; скрытые hover="+controls.filter(x=>!x.shown).length+"; кнопки="+scopes.reduce((n,r)=>n+r.querySelectorAll(controlSelector).length,0)+
       "; с aria-label="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[aria-label],[role=button][aria-label]").length,0)+
       "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+
       "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0);

@@ -488,6 +488,13 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     // Only one generic pencil/copy pair is insufficient for inference.
     await structurePage.evaluate(()=>{document.querySelector("main").innerHTML='<div>'+human("Single")+bot("MODEL_NEXT: HIGH")+'</div>';});
     assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
+    // User edit controls can exist but be visually hidden until hover.
+    // A real, visible assistant action cluster may be in a local footer.
+    await structurePage.evaluate(()=>{document.querySelector("main").innerHTML='<div><div class="user-row"><p>Request</p><header style="visibility:hidden"><button title="Edit message"></button><button title="Copy"></button></header></div><div class="answer-row"><p>MODEL_NEXT: HIGH</p><footer><button aria-label="Copy"></button><button aria-label="Good response"></button></footer></div></div>';});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),"HIGH");
+    assert.match(await structurePage.evaluate(()=>PMProResponseWatcher.diagnose()),/скрытые hover=2/);
+    await structurePage.evaluate(()=>document.querySelector("footer").style.visibility="hidden");
+    assert.notEqual(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"completed");
     // Closed roots are never inspected; an open, visible root is supported.
     await structurePage.evaluate(()=>{document.querySelector("main").innerHTML='<div id="shadow-host" style="display:block"></div>';const root=document.querySelector("#shadow-host").attachShadow({mode:"open"});root.innerHTML='<div>'+base+'</div>';});
     assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),"HIGH");
