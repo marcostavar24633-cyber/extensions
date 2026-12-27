@@ -14,6 +14,7 @@
   let learned=null, teaching=false;
   let detected=new WeakMap(), completionRoots=new WeakMap(), pairRoots=new WeakMap(), responseParts=new WeakMap(), discovery={source:"none",reason:"not-scanned",candidates:0,examined:0,shadows:0};
   const mainSelector="main,[role='main']";
+  let anchorMemory=null;
   const signature=e=>e.tagName+"|"+[...e.classList].sort().join(" ");
   function semanticRole(e){
     if(!e)return null;
@@ -126,6 +127,7 @@
       return [];
     }
     const chosen=candidates[0];
+    if(!duringSelection&&chosen.anchorExamples?.length>=2)anchorMemory={href:location.href,scope:chosen.anchorScope,parent:chosen.parent,examples:chosen.anchorExamples};
     for(const [e,r,completion,row,parts] of chosen.entries){detected.set(e,r);if(completion)completionRoots.set(e,completion);if(row)pairRoots.set(e,row);if(parts)responseParts.set(e,parts);}
     discovery.container=chosen.parent;discovery.layout=chosen.layout||"flat";
     discovery.source="structure";discovery.reason=chosen.pending?"unknown-streaming-tail":"ok";
@@ -428,7 +430,57 @@
         if(r){bars.set(e,r);break;}
       }
     }
+    // Edit controls can disappear from the rendered chat while a reply is
+    // streaming. Reuse only bars already proven in this page, or one newly
+    // appended row matching a path repeated by TWO still-connected proven
+    // rows and having its own independently confirmed assistant toolbar.
+    // A generic Copy button is never sufficient without that prior proof.
+    const strongBars=new Set([...bars].filter(([,r])=>r==="user").map(([e])=>e));
+    const reused=new Set();
+    const rowOf=(parent,node)=>{for(let e=node,i=0;e&&i<36;e=e.parentElement,i++)if(e.parentElement===parent)return e;return null;};
+    const barPath=(row,bar)=>{
+      const path=[];
+      for(let e=bar;e&&e!==row&&path.length<36;e=e.parentElement){
+        if(!e.parentElement)return null;
+        path.unshift(e.tagName+":"+[...e.parentElement.children].indexOf(e));
+        if(e.parentElement===row)return path.join("/");
+      }
+      return null;
+    };
+    const mem=anchorMemory;
+    if(mem&&mem.href===location.href&&mem.scope===scope&&mem.parent.isConnected&&scope.contains(mem.parent)){
+      const live=mem.examples.filter(x=>x.row.isConnected&&x.bar.isConnected&&x.row.parentElement===mem.parent&&x.row.contains(x.bar));
+      const paths=new Map();
+      for(const x of live)paths.set(x.path,(paths.get(x.path)||0)+1);
+      const newRows=new Map(),oldRows=new Set(live.map(x=>x.row));
+      const last=live.at(-1)?.row;
+      // Admit an existing known bar even if its Edit control is hidden;
+      // otherwise require two same-path examples for a single new row.
+      for(const {b,kind,proof,shown} of controls){
+        if(kind!=="copy"||proof!=="label"||!shown)continue;
+        for(let e=b.parentElement,i=0;e&&e!==scope&&i<8;e=e.parentElement,i++){
+          if(e.querySelectorAll(controlSelector).length>12||contentPresent(e))break;
+          const t=toolbar(e,eligible);
+          if(t.conflict||t.assistant)break;
+          if(t.all.length!==1||t.all[0].kind!=="copy")continue;
+          const row=rowOf(mem.parent,e);
+          if(!row||!mem.parent.contains(e)||bars.has(e))continue;
+          if(live.some(x=>x.row===row&&x.bar===e)){
+            bars.set(e,"user");reused.add(e);break;
+          }
+          const path=barPath(row,e);
+          if(oldRows.has(row)||!last||!(last.compareDocumentPosition(row)&Node.DOCUMENT_POSITION_FOLLOWING)||
+            (paths.get(path)||0)<2||![...bars].some(([bar,r])=>r==="assistant"&&row.contains(bar)))continue;
+          const candidates=newRows.get(row)||new Set();candidates.add(e);newRows.set(row,candidates);
+        }
+      }
+      if(newRows.size===1){
+        const candidates=[...newRows.values()][0];
+        if(candidates.size===1){const e=[...candidates][0];bars.set(e,"user");reused.add(e);}
+      }
+    }
     const ordered=[...bars].map(([e,r])=>({e,r})).sort((a,b)=>a.e.compareDocumentPosition(b.e)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
+    stats.reused=reused.size;
     stats.user=ordered.filter(a=>a.r==="user").length;stats.assistant=ordered.filter(a=>a.r==="assistant").length;
     stats.sequence=ordered.slice(-16).map(a=>a.r==="user"?"U":"A").join("");
     const fail=reason=>{stats.reason=reason;return null;};
@@ -500,7 +552,7 @@
       const pbox=textBox(prompt);
       const userButtons=actions(u,eligible,true).filter(x=>x.shown&&["copy","edit-message"].includes(x.kind))
         .map(x=>x.b.getBoundingClientRect()).filter(r=>r.width>0&&r.height>0&&Number.isFinite(r.top)&&Number.isFinite(r.bottom));
-      if(!pbox||userButtons.length<2)return {reason:"anchor-inner-user-endpoints"};
+      if(!pbox||userButtons.length<(reused.has(u)?1:2))return {reason:"anchor-inner-user-endpoints"};
       const upper=Math.min(...userButtons.map(r=>r.top)),lower=Math.max(...userButtons.map(r=>r.bottom));
       // A compact user toolbar can float at the side of the prompt, sharing
       // its Y range. Require actual disjoint rendered text/button rectangles
@@ -609,7 +661,14 @@
     if(stats.liftedPairs===1)return fail("anchor-lifted-not-repeated");
     if(stats.innerPairs===1)return fail("anchor-inner-not-repeated");
     stats.reason="ok";
-    return {parent,entries,pending,layout:stats.innerPairs?"anchors-inner":stats.liftedPairs?"anchors-lifted":"anchors",rows:[...rowGroups.keys()]};
+    let anchorExamples=null;
+    if(!reused.size){
+      const examples=ordered.filter(x=>x.r==="user"&&strongBars.has(x.e)).map(x=>{
+        const row=rowOf(parent,x.e);return {row,bar:x.e,path:row&&rowGroups.get(row)?.length===2&&barPath(row,x.e)};
+      }).filter(x=>x.row&&x.path);
+      if(examples.length>=2)anchorExamples=examples;
+    }
+    return {parent,entries,pending,layout:stats.innerPairs?"anchors-inner":stats.liftedPairs?"anchors-lifted":"anchors",rows:[...rowGroups.keys()],anchorExamples,anchorScope:scope};
   }
   function completionSignal(a,boundary=learned?.parent,eligible=visible){
     // A structural turn has an already verified sibling boundary; don't
@@ -693,19 +752,24 @@
   }
   function watch(onStatus,onChoice,isPaused=()=>false){
     const href=location.href,baseline=snapshot();
-    let lastUser=baseline.user,lastReply=baseline.reply,lastUserNode=baseline.userNode,lastContainer=baseline.container,baselineKnown=!!baseline.user,stable=null,stableAt=0,running=false,stopped=false,status="",pendingNodeUser=null,waitingSince=0,waitingUser=null;
+    let lastUser=baseline.user,lastReply=baseline.reply,lastUserNode=baseline.userNode,lastContainer=baseline.container,baselineKnown=!!baseline.user,stable=null,stableAt=0,running=false,stopped=false,status="",pendingNodeUser=null,waitingSince=0,waitingUser=null,generationGap=null;
     const announce=s=>{if(s!==status){status=s;onStatus(s);}};
     const stop=()=>{if(stopped)return;stopped=true;clearInterval(timer);window.removeEventListener("pagehide",stop);document.removeEventListener("visibilitychange",hidden);};
     const hidden=()=>{if(document.visibilityState!=="visible"){stop();announce("Автовыбор остановлен: вкладка скрыта.");}};
     async function step(){
       if(stopped||running)return;
       if(location.href!==href||!active()){stop();announce("Автовыбор остановлен: чат не активен.");return;}
-      if(isPaused()){stable=null;return;}
-      const s=snapshot();
+      if(isPaused()){stable=null;generationGap=null;return;}
+      const s=snapshot(),readiness=globalThis.PMProModelPicker?.modelReadiness?.();
+      // Generation may temporarily remove every user anchor. Record only a
+      // positive Stop control in the verified composer, never a missing DOM.
+      if(readiness?.generating&&baselineKnown&&lastReply&&lastUserNode?.isConnected&&lastContainer?.contains(lastUserNode)){
+        generationGap={user:lastUser,reply:lastReply,container:lastContainer,at:performance.now()};
+      }
       // A new user turn AND a new stable assistant identity are required.
-      if(!s.user){stable=null;announce("Автовыбор: сообщения не распознаны. Настройки → Привязать сообщения.");return;}
+      if(!s.user){stable=null;announce(readiness?.generating?"Автовыбор: генерация подтверждена; жду возвращения сообщений.":"Автовыбор: сообщения не распознаны. Настройки → Привязать сообщения.");return;}
       if(!baselineKnown){baselineKnown=true;lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;lastContainer=s.container;stable=null;pendingNodeUser=null;announce("Автовыбор: исходный запрос распознан; ожидаю следующий запрос.");return;}
-      if(s.user===lastUser){stable=null;pendingNodeUser=null;waitingSince=0;waitingUser=null;return;}
+      if(s.user===lastUser){stable=null;pendingNodeUser=null;waitingSince=0;waitingUser=null;if(!readiness?.generating)generationGap=null;return;}
       if(waitingUser!==s.user){waitingUser=s.user;waitingSince=performance.now();}
       if(s.state!=="completed"&&performance.now()-waitingSince>120000){
         stable=null;announce("Автовыбор: ответ не подтверждён более 2 минут. Проверьте чат; повторной отправки нет.");return;
@@ -716,19 +780,25 @@
       if(s.source==="structure"&&(!lastUserNode?.isConnected||!s.userNode?.isConnected||
          !lastContainer||lastContainer!==s.container||!lastContainer.contains(lastUserNode)||!lastContainer.contains(s.userNode)||
          !(lastUserNode.compareDocumentPosition(s.userNode)&Node.DOCUMENT_POSITION_FOLLOWING))){
-        stable=null;pendingNodeUser=null;
+        stable=null;pendingNodeUser=null;generationGap=null;
         if(s.state==="completed"){lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;lastContainer=s.container;announce("Автовыбор: структура обновилась; ожидаю новый запрос.");}
         return;
       }
       // DOM node identity can change on rerender. Before any ID-less
       // automatic action, observe a distinct user-only turn first.
       if((s.state==="waiting"&&!s.reply)||(s.source==="structure"&&s.state==="generating")){pendingNodeUser=s.user;stable=null;announce("Автовыбор: новый запрос замечен, ожидаю ответ.");return;}
+      if(s.source==="structure"&&s.state==="completed"&&s.reply&&s.reply!==lastReply&&generationGap&&
+         generationGap.user===lastUser&&generationGap.reply===lastReply&&generationGap.container===s.container&&
+         performance.now()-generationGap.at<120000)pendingNodeUser=s.user;
       if((s.user.startsWith("node:")||s.reply?.startsWith("node:"))&&pendingNodeUser!==s.user){stable=null;announce("Автовыбор: ожидаю новый запрос перед ответом без ID.");return;}
       if(!s.reply||s.reply===lastReply){stable=null;announce("Автовыбор: ожидаю новый ответ и его ID.");return;}
       if(s.state!=="completed"){stable=null;announce(s.state==="generating"?"Автовыбор: ответ генерируется.":"Автовыбор: ожидаю подтверждение завершения.");return;}
+      // Do not consume the directive before the verified composer is idle.
+      // A refused/uncertain click is still never retried.
+      if(readiness&&!readiness.ready){stable=null;announce("Автовыбор: ожидаю готовность редактора.");return;}
       if(!stable||!same(stable,s)){stable=s;stableAt=performance.now();return;}
       if(performance.now()-stableAt<1100)return;
-      lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;lastContainer=s.container;stable=null;pendingNodeUser=null;
+      lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;lastContainer=s.container;stable=null;pendingNodeUser=null;generationGap=null;
       if(!s.target){announce(s.reason?"Команда в цитате, коде или элементе управления. Выбор отменён.":"Ответ завершён. MODEL_NEXT не найден; модель не изменена.");return;}
       if(s.target==="STOP"){stop();announce("MODEL_NEXT: STOP. Автовыбор остановлен.");return;}
       if(!PMProRecommendation.supported(s.target)){stop();announce("Режим "+s.target+" не поддерживается. Автовыбор остановлен.");return;}
@@ -745,7 +815,7 @@
     const timer=setInterval(()=>void step(),500);
     window.addEventListener("pagehide",stop);document.addEventListener("visibilitychange",hidden);
     announce("Автовыбор: ожидаю следующий ответ.");
-    function acknowledge(s){if(!stopped&&location.href===href&&s.state==="completed"&&s.user&&s.reply){baselineKnown=true;lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;lastContainer=s.container;stable=null;pendingNodeUser=null;}}
+    function acknowledge(s){if(!stopped&&location.href===href&&s.state==="completed"&&s.user&&s.reply){baselineKnown=true;lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;lastContainer=s.container;stable=null;pendingNodeUser=null;generationGap=null;}}
     return {stop,active:()=>!stopped,acknowledge};
   }
   // Learn two distinct sibling wrappers from trusted user clicks. Never click
@@ -845,7 +915,7 @@
       "; с aria-label="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[aria-label],[role=button][aria-label]").length,0)+
       "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+
       "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0)+
-      "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет")+"; внутренние пары="+info.anchor.innerPairs+"; внутренние части="+info.anchor.innerParts:"не требовался")+
+      "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет")+"; внутренние пары="+info.anchor.innerPairs+"; внутренние части="+info.anchor.innerParts+"; восстановленные якоря="+(info.anchor.reused||0):"не требовался")+
       "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);
   }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,read,watch,diagnose,same,beginCalibration});

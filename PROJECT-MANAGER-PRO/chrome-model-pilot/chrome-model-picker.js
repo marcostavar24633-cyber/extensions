@@ -88,7 +88,17 @@
     const visibleEdits=all(document,editables);
     // Reject competing fields even if one is a simple editable. Never search
     // an iframe or unknown closed shadow root or guess from screen position.
-    if(visibleEdits.length!==1)return {candidates:[],reason:"unnamed-editor-not-unique"};
+    if(visibleEdits.length!==1){
+      // For model observation/selection only, a separate empty editable is
+      // not equivalent to two possible composers. Require exactly one
+      // independently scoped model opener; reject a second draft or focused
+      // field. Quick command sends retain the stricter unique-field guard.
+      const proven=visibleEdits.filter(e=>safeEditor(e)&&composerModel(e).button);
+      if(proven.length===1&&visibleEdits.every(e=>e===proven[0]||
+        !clean(e.value??e.innerText)&&document.activeElement!==e&&!e.contains(document.activeElement)&&!e.closest(menus)))
+        return {candidates:proven,reason:"unique-scoped-editor-among-empty-fields"};
+      return {candidates:[],reason:"unnamed-editor-not-unique"};
+    }
     const e=visibleEdits[0];
     if(!safeEditor(e))return {candidates:[],reason:"unnamed-editor-unsafe-context"};
     const proof=composerModel(e);
@@ -474,6 +484,7 @@
   }
   function quickContext(e,href){
     return location.href===href&&context()&&!pending&&!teaching&&!all(document,menus).length&&
+      editorAudit().reason!=="unique-scoped-editor-among-empty-fields"&&
       editor()===e&&e.isConnected&&enabled(e)&&!e.readOnly&&!all(document,stopControls).length&&!hasAttachments(e);
   }
   let quickBusy=false,lastQuickAt=-Infinity;
@@ -508,7 +519,15 @@
     }catch{return "Команда не подтверждена. Проверьте редактор и чат; повторной отправки нет.";}
     finally{quickBusy=false;}
   }
-  globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose, beginCalibration, quickCommands, sendQuick,
+  function modelReadiness(){
+    const issue=preflight();
+    const proven=all(document,editables).filter(e=>safeEditor(e)&&composerModel(e).button);
+    const stops=all(document,stopControls);
+    const generating=context()&&proven.length===1&&stops.length===1&&
+      composerScopes(proven[0]).some(p=>p.contains(stops[0]));
+    return {ready:!issue&&!pending&&!teaching&&!quickBusy,reason:issue||"—",generating};
+  }
+  globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose, beginCalibration, quickCommands, sendQuick, modelReadiness,
     isBusy:()=>pending||teaching||quickBusy,autoBind:(allowed=()=>true)=>choose("instant",allowed,true) });
 })();
 

@@ -105,7 +105,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.3.4");
+    await panelClick("AutoClick Pro 0.3.5");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=340));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
@@ -130,7 +130,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelClick("Настройки");
     await panelClick("Диагностика");
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").hidden),false);
-    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.3.4/s);
+    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.3.5/s);
     await panelClick("Диагностика");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=340));
     // Manual apply must leave previously enabled auto on, including an unconfirmed DOM read.
@@ -210,12 +210,12 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       await panelPage.waitForFunction(()=>document.getElementById("pmp-chrome-model-pilot").style.left!=="");
     }
     await reloadPanel();
-    await panelClick("AutoClick Pro 0.3.4");
+    await panelClick("AutoClick Pro 0.3.5");
     assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(b=>b.textContent==="Автовыбор: вкл")?.getAttribute("aria-pressed")),"true");
     assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(b=>b.textContent==="Автопрокрутка: вкл")?.getAttribute("aria-pressed")),"true");
     await panelClick("Автовыбор: вкл");await panelClick("Автопрокрутка: вкл");
     await panelPage.waitForFunction(()=>localStorage.chromeAutoSelectEnabledV1==="false"&&localStorage.chromeAutoScrollEnabledV1==="false");
-    await panelClick("AutoClick Pro 0.3.4");
+    await panelClick("AutoClick Pro 0.3.5");
     const handle=await panelPage.evaluate(()=>{
       const host=document.getElementById("pmp-chrome-model-pilot");
       const box=fixturePilot.querySelector(".handle").getBoundingClientRect();
@@ -232,9 +232,9 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
         fixturePilot.querySelector("section").hidden,clicks.send,Object.keys(localStorage).sort(),
         [...fixturePilot.querySelectorAll("button")].filter(b=>/Автовыбор: выкл|Автопрокрутка: выкл/.test(b.textContent)).length];
     }),["180px","130px","",true,0,["chromeAutoScrollEnabledV1","chromeAutoSelectEnabledV1","compactPanelPositionV1"],2]);
-    await panelClick("AutoClick Pro 0.3.4");await panelClick("Автовыбор: выкл");await panelClick("Автопрокрутка: выкл");
+    await panelClick("AutoClick Pro 0.3.5");await panelClick("Автовыбор: выкл");await panelClick("Автопрокрутка: выкл");
     await panelPage.waitForFunction(()=>localStorage.chromeAutoSelectEnabledV1==="true"&&localStorage.chromeAutoScrollEnabledV1==="true");
-    await panelClick("AutoClick Pro 0.3.4");
+    await panelClick("AutoClick Pro 0.3.5");
     await reloadPanel();
     assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].filter(b=>/Автовыбор: вкл|Автопрокрутка: вкл/.test(b.textContent)).length),2);
     await panelPage.evaluate(()=>history.pushState({},"","/c/other"));
@@ -264,7 +264,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
         const xy=await q.evaluate(([label,trusted])=>{const b=[...fixturePilot.querySelectorAll("button")].find(x=>x.textContent===label);if(!trusted){b.click();return null;}const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2];},[label,trusted]);
         if(xy)await q.mouse.click(...xy);
       };
-      await press("AutoClick Pro 0.3.4");
+      await press("AutoClick Pro 0.3.5");
       await press("П · Продолжай",false);
       await q.waitForTimeout(150);
       assert.deepEqual(await q.evaluate(()=>delivered),[]);
@@ -304,7 +304,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     console.log("PASS: trusted quick commands, exact Cyrillic in both editors, draft/busy/ambiguous send refusal, no retry");
     // Physical 0.3.3 report: one nameless editor, one known model opener.
     // A valid shared composer passes; a lone editable or transcript edit never does.
-    for(const scenario of ["valid","orphan","duplicate","transcript","modal"]){
+    for(const scenario of ["valid","orphan","duplicate","transcript","modal","separate-empty","separate-draft","separate-focused"]){
       const page=await browser.newPage();
       await page.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:fixture({modern:true})}));
       await page.goto(url);await page.bringToFront();
@@ -313,6 +313,11 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
         e.removeAttribute("aria-label");
         if(scenario==="orphan"){const main=document.createElement("main");document.body.append(main);main.append(e);}
         if(scenario==="duplicate"){const other=e.cloneNode();composer.append(other);}
+        if(scenario.startsWith("separate-")){
+          const aside=document.createElement("aside"),other=e.cloneNode();aside.append(other);document.body.append(aside);
+          if(scenario==="separate-draft")other.textContent="Do not touch";
+          if(scenario==="separate-focused")other.focus();
+        }
         if(scenario==="transcript")composer.insertAdjacentHTML("beforeend",'<button aria-label="Edit message">Edit</button><button aria-label="Copy">Copy</button>');
         if(scenario==="modal")composer.setAttribute("role","dialog");
         if(scenario==="valid"){
@@ -328,6 +333,15 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
         assert.match(await page.evaluate(()=>PMProModelPicker.autoBind()),/Штатное меню всех трёх моделей распознано/);
         await page.evaluate(()=>{document.querySelector("#model-menu").hidden=true;document.querySelector("#model").setAttribute("aria-expanded","false");});
         assert.equal(await page.evaluate(()=>PMProModelPicker.choose("medium")),"Подтверждено: medium");
+      }else if(scenario==="separate-empty"){
+        assert.match(await page.evaluate(()=>PMProModelPicker.diagnose()),/кандидаты=1; редактор-причина=unique-scoped-editor-among-empty-fields/);
+        assert.equal(await page.evaluate(()=>PMProModelPicker.choose("medium")),"Подтверждено: medium");
+        await page.evaluate(()=>{const b=document.createElement("button");b.id="quickTest";b.textContent="Quick test";document.body.prepend(b);
+          b.addEventListener("click",async evt=>window.quickResult=await PMProModelPicker.sendQuick(evt,"п"));});
+        await page.locator("#quickTest").click();
+        await page.waitForFunction(()=>window.quickResult);
+        assert.match(await page.evaluate(()=>quickResult),/Команда отменена/);
+        assert.equal(await page.evaluate(()=>document.querySelector("#composer [contenteditable]").innerText),"");
       }else{
         assert.match(await page.evaluate(()=>PMProModelPicker.autoBind()),/Редактор не распознан/);
         assert.deepEqual(await page.evaluate(()=>clicks),{menu:0,option:0,send:0});
@@ -863,6 +877,50 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await structurePage.evaluate(()=>innerPairs.innerHTML=innerBase()+innerPair("MODEL_NEXT: INSTANT","No directive"));
     assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),null);
     console.log("PASS: inner assistant body beyond isolated prompt and edit bar, pending user, no user directive");
+    // 0.3.4 physical report: message Edit controls disappear altogether
+    // and the response can finish before an independently visible new U
+    // anchor appears. First learn two fully confirmed rows, then prove the
+    // generation gap using a real Stop control scoped to the composer.
+    await structurePage.evaluate(()=>{
+      innerPairs.innerHTML=innerBase();
+      document.querySelector("main textarea").remove();
+      document.body.insertAdjacentHTML("beforeend",'<div id="gapComposer" style="position:fixed;bottom:5px;left:8px"><textarea aria-label="Спросить ChatGPT"></textarea><button aria-haspopup="menu">6.2 Sol High</button></div>');
+    });
+    await structurePage.addScriptTag({path:source});
+    await structurePage.evaluate(()=>{
+      window.gapObserved=[];window.gapStatus="";
+      window.gapWatch=PMProResponseWatcher.watch(t=>gapStatus=t,async(t,g)=>{if(!g())throw Error("stale gap guard");gapObserved.push(t);return "Подтверждено: "+t.toLowerCase();});
+      window.hideEdits=()=>{for(const b of innerPairs.querySelectorAll('button[aria-label="Редактировать сообщение"]'))b.hidden=true;};
+    });
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"completed");
+    await structurePage.evaluate(()=>{
+      innerPairs.insertAdjacentHTML("beforeend",innerPair("New request",null));
+      hideEdits();gapComposer.insertAdjacentHTML("beforeend",'<button id="gapStop" data-testid="stop-button" aria-label="Stop generating">Stop</button>');
+    });
+    assert.equal(await structurePage.evaluate(()=>PMProModelPicker.modelReadiness().generating),true);
+    await structurePage.waitForTimeout(1300);
+    assert.deepEqual(await structurePage.evaluate(()=>gapObserved),[]);
+    await structurePage.evaluate(()=>{
+      const row=innerPairs.lastElementChild.firstElementChild;
+      row.firstElementChild.insertAdjacentHTML("beforeend",responseBody("MODEL_NEXT: MEDIUM"));
+      row.insertAdjacentHTML("beforeend",responseBar());
+      gapComposer.querySelector("textarea").value="Draft must remain";gapStop.remove();
+    });
+    const recovered=await structurePage.evaluate(()=>({s:PMProResponseWatcher.snapshot(),d:PMProResponseWatcher.diagnose()}));
+    assert.equal(recovered.s.state,"completed",recovered.d);
+    assert.equal(recovered.s.target,"MEDIUM");
+    assert.match(recovered.d,/восстановленные якоря=3/);
+    await structurePage.waitForTimeout(1900);
+    assert.deepEqual(await structurePage.evaluate(()=>gapObserved),[]);
+    await structurePage.evaluate(()=>gapComposer.querySelector("textarea").value="");
+    await structurePage.waitForFunction(()=>gapObserved.length===1,null,{timeout:6500});
+    assert.deepEqual(await structurePage.evaluate(()=>gapObserved),["MEDIUM"]);
+    await structurePage.waitForTimeout(1800);
+    assert.deepEqual(await structurePage.evaluate(()=>gapObserved),["MEDIUM"]);
+    // Destroyed DOM identities are never used to infer unfamiliar copy-only rows.
+    await structurePage.evaluate(()=>{gapWatch.stop();innerPairs.innerHTML=innerPairs.innerHTML;});
+    assert.notEqual(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"completed");
+    console.log("PASS: proven user-bar memory, missing anchors during scoped generation, deferred idle selection, no stale repeat or cold copy-only inference");
     await structurePage.close();
     console.log("PASS: role-free toolbar inference, no-rating copy/voice/share and weak-edit alternation, panel integration, streaming/identical/rerender/ambiguity/privacy/open shadow guards");
     const scrollPage=await browser.newPage();
