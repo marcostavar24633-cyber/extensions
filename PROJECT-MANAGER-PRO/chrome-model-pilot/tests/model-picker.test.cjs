@@ -36,10 +36,21 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     async function run(options, expected, menu, option, target="medium", reverse=false) {
       const page=await browser.newPage();
       await page.route("https://chatgpt.com/**", r=>r.fulfill({contentType:"text/html",body:fixture(options)}));
+      page.on('pageerror',error=>console.error('Offline fixture script error:',error.message));
       await page.goto(url);
       await page.bringToFront();
       await page.addScriptTag({path:source});
-      assert.match(await page.evaluate(t=>PMProModelPicker.choose(t), target),expected);
+      const outcome=await page.evaluate(t=>PMProModelPicker.choose(t), target);
+      if(!expected.test(outcome)) {
+        console.error("Fixture state",await page.evaluate(()=>({
+          clicks,focus:document.hasFocus(),visibility:document.visibilityState,
+          menuHidden:document.querySelector('#model-menu').hidden,
+          model:document.querySelector('#model').textContent,
+          options:[...document.querySelectorAll('#model-menu button')].map(e=>({name:e.innerText,visible:e.getBoundingClientRect().width>0,hidden:e.hidden})),
+          inspect:PMProModelPicker.inspect(),diagnose:PMProModelPicker.diagnose()
+        })));
+      }
+      assert.match(outcome,expected);
       assert.deepEqual(await page.evaluate(()=>clicks), {menu,option,send:0});
       if(reverse) {
         assert.match(await page.evaluate(()=>PMProModelPicker.choose("instant")),/Подтверждено: instant/);
