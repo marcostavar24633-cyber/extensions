@@ -90,6 +90,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelPage.addScriptTag({path:source});
     await panelPage.addScriptTag({path:path.resolve(__dirname,"../recommendation.js")});
     await panelPage.addScriptTag({path:path.resolve(__dirname,"../response-watcher.js")});
+    await panelPage.addScriptTag({path:path.resolve(__dirname,"../chat-scroll.js")});
     await panelPage.addScriptTag({path:path.resolve(__dirname,"../panel.js")});
     async function panelClick(label){
       const pos=await panelPage.evaluate(text=>{
@@ -98,7 +99,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("PM · Модель 0.1.6");
+    await panelClick("PM · Модель 0.1.7");
     await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(x=>x.textContent==="Средний").click());
     assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:0,option:0,send:0});
     const inputPos=await panelPage.evaluate(()=>{const r=fixturePilot.querySelector("textarea").getBoundingClientRect();return {x:r.left+8,y:r.top+8};});
@@ -190,6 +191,36 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     assert.deepEqual(await watchPage.evaluate(()=>chosen),["MEDIUM"]);
     await watchPage.close();
     console.log("PASS: response watcher manual read, no stale/streaming trigger, one fresh selection, STOP, no sends");
+    const scrollPage=await browser.newPage();
+    await scrollPage.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:`<!doctype html><html><body style="margin:0;display:flex">
+      <aside id="side" style="width:240px;height:500px;overflow:auto"><div style="height:1800px">Side</div></aside>
+      <main style="width:800px"><div id="scroller" style="height:400px;overflow-y:auto"><div id="turn" data-message-author-role="assistant" style="height:1300px">Answer</div></div></main>
+      </body></html>`}));
+    await scrollPage.goto(url);await scrollPage.bringToFront();await scrollPage.addScriptTag({path:path.resolve(__dirname,"../chat-scroll.js")});
+    await scrollPage.evaluate(()=>{window.sc=PMProChatScroll.create((m,on,p)=>{window.scrollNote=m;});if(!sc.start())throw Error("start failed");});
+    await scrollPage.waitForFunction(()=>scroller.scrollTop===scroller.scrollHeight-scroller.clientHeight);
+    await scrollPage.evaluate(()=>turn.style.height="1700px");
+    await scrollPage.waitForFunction(()=>scroller.scrollTop===scroller.scrollHeight-scroller.clientHeight);
+    assert.equal(await scrollPage.evaluate(()=>side.scrollTop),0);
+    await scrollPage.mouse.move(500,200);await scrollPage.mouse.wheel(0,-400);
+    await scrollPage.waitForFunction(()=>sc.paused());
+    const oldTop=await scrollPage.evaluate(()=>scroller.scrollTop);
+    await scrollPage.evaluate(()=>turn.style.height="2200px");
+    await scrollPage.waitForTimeout(900);
+    assert.ok(await scrollPage.evaluate(()=>scroller.scrollTop<scroller.scrollHeight-scroller.clientHeight));
+    assert.ok(oldTop>0);
+    await scrollPage.evaluate(()=>sc.jump());
+    await scrollPage.waitForFunction(()=>!sc.paused()&&scroller.scrollTop===scroller.scrollHeight-scroller.clientHeight);
+    await scrollPage.evaluate(()=>{const d=document.createElement("div");d.id="dialog";d.setAttribute("role","dialog");d.textContent="Model menu";document.body.append(d);turn.style.height="2600px";});
+    await scrollPage.waitForTimeout(800);
+    assert.ok(await scrollPage.evaluate(()=>scroller.scrollTop<scroller.scrollHeight-scroller.clientHeight));
+    await scrollPage.evaluate(()=>document.querySelector("#dialog").remove());
+    await scrollPage.waitForFunction(()=>scroller.scrollTop===scroller.scrollHeight-scroller.clientHeight);
+    await scrollPage.evaluate(()=>history.pushState({},"","/c/another"));
+    await scrollPage.waitForFunction(()=>!sc.enabled());
+    assert.equal(await scrollPage.evaluate(()=>side.scrollTop),0);
+    await scrollPage.close();
+    console.log("PASS: chat scroll follows new content, pauses on upward wheel, resumes, respects modal/navigation; no sidebar scroll");
     console.log("PASS: panel input isolation, trusted explicit direct choices, no send clicks");
     console.log(`PASS: ${count} fixture cases; no send clicks`);
   } finally { await browser.close(); }

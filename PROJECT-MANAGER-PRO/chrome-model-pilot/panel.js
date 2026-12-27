@@ -9,7 +9,7 @@
   style.textContent=":host{font:13px system-ui;color:#fff}button,textarea{font:inherit;box-sizing:border-box;color:#fff;background:#26334c;border:1px solid #65738a;border-radius:8px;padding:8px}button{cursor:pointer}button:disabled{opacity:.5}section{display:grid;gap:8px;background:#152036;border:1px solid #65738a;border-radius:12px;padding:12px;width:260px;max-width:calc(100vw - 48px);box-shadow:0 7px 24px #0005}section[hidden]{display:none}textarea{width:100%;resize:vertical;min-height:76px}output{white-space:pre-wrap;overflow-wrap:anywhere;min-height:20px}small{color:#bdc8da}button:focus-visible,textarea:focus-visible{outline:2px solid #8bb7ff}";
   root.append(style);
   const toggle=document.createElement("button");
-  toggle.textContent="PM · Модель 0.1.6";toggle.setAttribute("aria-expanded","false");
+  toggle.textContent="PM · Модель 0.1.7";toggle.setAttribute("aria-expanded","false");
   const section=document.createElement("section");section.hidden=true;
   const direct=document.createElement("div");
   direct.style.cssText="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px";
@@ -44,7 +44,15 @@
   const teachHigh=document.createElement("button");teachHigh.textContent="Калибровать High";
   const read=document.createElement("button");read.textContent="Прочитать последний ответ";
   const auto=document.createElement("button");auto.textContent="Автовыбор: выкл";auto.setAttribute("aria-pressed","false");
-  section.append(read,auto,apply,teach,teachHigh,inspect,clear,note,status);
+  const scrollToggle=document.createElement("button");scrollToggle.textContent="Автопрокрутка: выкл";scrollToggle.setAttribute("aria-pressed","false");
+  const jump=document.createElement("button");jump.textContent="В конец чата";
+  const scrollStatus=document.createElement("small");scrollStatus.setAttribute("aria-live","polite");
+  const scroll=PMProChatScroll.create((message,on,paused)=>{scrollToggle.textContent=on?(paused?"Автопрокрутка: пауза":"Автопрокрутка: вкл"):"Автопрокрутка: выкл";scrollToggle.setAttribute("aria-pressed",String(on));scrollStatus.textContent=message;});
+  section.append(read,auto,scrollToggle,jump,scrollStatus,apply,teach,teachHigh,inspect,clear,note,status);
+  scrollToggle.addEventListener("click",e=>{if(!e.isTrusted)return;
+    if(scroll.enabled())scroll.stop();else if(!scroll.start())scrollStatus.textContent="Откройте активный чат.";
+  });
+  jump.addEventListener("click",e=>{if(!e.isTrusted)return;if(!scroll.jump())scrollStatus.textContent="Область прокрутки не распознана или открыто меню.";});
   let running=false,watcher=null;
   const syncAuto=()=>{const on=!!watcher?.active();auto.textContent=on?"Автовыбор: вкл":"Автовыбор: выкл";auto.setAttribute("aria-pressed",String(on));};
   function stopAuto(){watcher?.stop();watcher=null;syncAuto();}
@@ -58,9 +66,9 @@
   });
   inspect.addEventListener("click",e=>{
     if(!e.isTrusted||running)return;
-    status.textContent=PMProModelPicker.inspect()+"\n"+PMProModelPicker.diagnose()+"\n"+PMProResponseWatcher.diagnose();
+    status.textContent=PMProModelPicker.inspect()+"\n"+PMProModelPicker.diagnose()+"\n"+PMProResponseWatcher.diagnose()+"\n"+scroll.diagnose();
     status.textContent+="\nЧерез 5 секунд повторная диагностика. Можно открыть штатное меню Instant вручную.";
-    setTimeout(()=>{if(!running&&!section.hidden)status.textContent=PMProModelPicker.inspect()+"\n"+PMProModelPicker.diagnose()+"\n"+PMProResponseWatcher.diagnose();},5000);
+    setTimeout(()=>{if(!running&&!section.hidden)status.textContent=PMProModelPicker.inspect()+"\n"+PMProModelPicker.diagnose()+"\n"+PMProResponseWatcher.diagnose()+"\n"+scroll.diagnose();},5000);
   });
   teach.addEventListener("click",e=>{
     if(!e.isTrusted||running)return;
@@ -116,7 +124,7 @@
     if(running||!boundChat())return;
     watcher=PMProResponseWatcher.watch(message=>{status.textContent=message;syncAuto();},(target,guard)=>choose(target,guard));syncAuto();
   });
-  window.addEventListener("pagehide",()=>{stopAuto();input.value="";});
+  window.addEventListener("pagehide",()=>{stopAuto();scroll.stop();input.value="";});
   root.append(toggle,section);
   document.documentElement.append(host);
 })();
