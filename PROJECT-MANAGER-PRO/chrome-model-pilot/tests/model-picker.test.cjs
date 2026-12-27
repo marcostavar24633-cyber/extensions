@@ -62,6 +62,12 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     }
     await run({},/Подтверждено: medium/,1,1,"medium",true);
     await run({},/Уже выбрана/,0,0,"instant");
+    const rejectedGuard=await browser.newPage();
+    await rejectedGuard.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:fixture()}));
+    await rejectedGuard.goto(url);await rejectedGuard.bringToFront();await rejectedGuard.addScriptTag({path:source});
+    assert.match(await rejectedGuard.evaluate(()=>PMProModelPicker.choose("medium",()=>false)),/response-context-changed/);
+    assert.deepEqual(await rejectedGuard.evaluate(()=>clicks),{menu:0,option:0,send:0});
+    await rejectedGuard.close();
     await run({draft:"do not touch"},/Редактор содержит текст/,0,0);
     await run({busy:true},/Ответ генерируется/,0,0);
     await run({duplicate:true},/не распознана/,0,0);
@@ -99,7 +105,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.2.6");
+    await panelClick("AutoClick Pro 0.2.7");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
@@ -124,7 +130,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelClick("Настройки");
     await panelClick("Диагностика");
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").hidden),false);
-    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.2.6/s);
+    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.2.7/s);
     await panelClick("Диагностика");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     // Manual apply must leave previously enabled auto on, including an unconfirmed DOM read.
@@ -165,6 +171,23 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:5,option:5,send:0});
     await panelPage.waitForTimeout(1300);
     assert.equal(await panelPage.evaluate(()=>clicks.option),5);
+    // Physical 0.2.6 report: Copy=3, Edit=3, no recognized feedback.
+    // User rows contain only generic Edit, assistant rows contain a named
+    // Copy + Read aloud + Share group. No guessed anonymous action.
+    await panelPage.evaluate(()=>{
+      window.ruUser=t=>'<div class="prompt-row"><p>'+t+'</p><div><button aria-label="Редактировать"></button></div></div>';
+      window.ruReply=t=>'<div class="answer-row"><p>'+t+'</p><div><button aria-label="Копировать"></button><button aria-label="Читать вслух"></button><button aria-label="Поделиться"></button><button aria-label="Другие действия"></button></div></div>';
+      document.querySelector("main").innerHTML='<div id="physical-shape">'+ruUser("One")+ruReply("First")+ruUser("Two")+ruReply("Second")+ruUser("Three")+ruReply("MODEL_NEXT: MEDIUM")+'</div>';
+    });
+    await panelPage.waitForTimeout(1700);
+    assert.match(await panelPage.evaluate(()=>PMProResponseWatcher.diagnose()),/copy=3; edit=3; up=0; down=0; voice=3; share=3/);
+    assert.equal(await panelPage.evaluate(()=>PMProResponseWatcher.snapshot().target),"MEDIUM");
+    assert.equal(await panelPage.evaluate(()=>clicks.option),5);
+    await panelPage.evaluate(()=>document.querySelector("#physical-shape").insertAdjacentHTML("beforeend",ruUser("Next")));
+    await panelPage.waitForTimeout(850);
+    await panelPage.evaluate(()=>document.querySelector("#physical-shape").insertAdjacentHTML("beforeend",ruReply("MODEL_NEXT: INSTANT")));
+    await panelPage.waitForFunction(()=>clicks.option===6,null,{timeout:6500});
+    assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:6,option:6,send:0});
     // A same-ID extension reload retains position, never conversation or live consent.
     await panelPage.addInitScript(()=>{
       window.chrome=window.chrome||{};
@@ -499,8 +522,32 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await structurePage.evaluate(()=>{document.querySelector("main").innerHTML='<div id="shadow-host" style="display:block"></div>';const root=document.querySelector("#shadow-host").attachShadow({mode:"open"});root.innerHTML='<div>'+base+'</div>';});
     assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),"HIGH");
     assert.match(await structurePage.evaluate(()=>PMProResponseWatcher.diagnose()),/открытые shadow=1/);
+    // A differently localized, no-rating toolbar. No match based only on
+    // Copy, Edit, number of anonymous controls, or More.
+    await structurePage.evaluate(()=>{
+      const user=t=>'<div class="u"><p>'+t+'</p><button aria-label="Изменить"></button></div>';
+      const answer=(t,withVoice,withShare)=>'<div class="a"><p>'+t+'</p><div><button aria-label="Скопировать ответ"></button>'+(withVoice?'<button aria-label="Прочесть ответ вслух"></button>':'')+(withShare?'<button aria-label="Поделиться ответом"></button>':'')+'<button aria-label="Другие действия"></button><button aria-label="UNRECOGNIZED_PRIVATE_LABEL"></button></div></div>';
+      window.alternate=(v,s,count=3)=>Array.from({length:count},(_,i)=>user("PRIVATE_PROMPT_"+i)+answer("MODEL_NEXT: HIGH",v,s)).join("");
+      document.querySelector("main").innerHTML='<div>'+alternate(true,true)+'</div>';
+    });
+    const alternate=await structurePage.evaluate(()=>({s:PMProResponseWatcher.snapshot(),d:PMProResponseWatcher.diagnose()}));
+    assert.equal(alternate.s.target,"HIGH");
+    assert.equal(alternate.s.signal,"toolbar-copy+response-actions");
+    assert.match(alternate.d,/copy=3; edit=3; up=0; down=0; voice=3; share=3/);
+    assert.match(alternate.d,/Анонимная структура якорей/);
+    assert.doesNotMatch(alternate.d,/PRIVATE_PROMPT|UNRECOGNIZED_PRIVATE_LABEL/);
+    await structurePage.evaluate(()=>document.querySelector("main").innerHTML='<div>'+alternate(false,false)+'</div>');
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
+    assert.match(await structurePage.evaluate(()=>PMProResponseWatcher.diagnose()),/assistant-action-anchor-missing/);
+    await structurePage.evaluate(()=>document.querySelector("main").innerHTML='<div>'+alternate(true,false)+'</div>');
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
+    await structurePage.evaluate(()=>document.querySelector("main").innerHTML='<div>'+alternate(true,true,1)+'</div>');
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
+    // New response audio/share labels must be visible to prove completion.
+    await structurePage.evaluate(()=>{document.querySelector("main").innerHTML='<div>'+alternate(true,true)+'</div>';document.querySelector("main").lastElementChild.lastElementChild.querySelectorAll("button")[1].style.visibility="hidden";});
+    assert.notEqual(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"completed");
     await structurePage.close();
-    console.log("PASS: role-free automatic toolbar inference, panel integration, streaming/identical/rerender/ambiguity/privacy/open shadow guards");
+    console.log("PASS: role-free toolbar inference, no-rating copy/voice/share and weak-edit alternation, panel integration, streaming/identical/rerender/ambiguity/privacy/open shadow guards");
     const scrollPage=await browser.newPage();
     await scrollPage.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:`<!doctype html><html><body style="margin:0;display:flex">
       <aside id="side" style="width:240px;height:500px;overflow:auto"><div style="height:1800px">Side</div></aside>

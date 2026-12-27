@@ -341,7 +341,10 @@
   }
   async function choose(target, allowed = () => true, bindOnly=false) {
     await storageReady;
-    if (!Object.hasOwn(labels, target) || pending || teaching || !allowed()) return "Действие недоступно.";
+    if (!Object.hasOwn(labels,target)) return "Действие недоступно (unsupported-target).";
+    if(pending)return "Действие недоступно (model-action-in-progress): дождитесь текущего выбора.";
+    if(teaching)return "Действие недоступно (model-calibration-in-progress): завершите или отмените калибровку.";
+    if(!allowed())return "Действие недоступно (response-context-changed): ответ или контекст изменился.";
     const issue = preflight();
     if (issue) return issue;
     const b = opener();

@@ -105,7 +105,8 @@
     const candidates=scopes.flatMap(s=>structuralCandidates(s,eligible));
     discovery.candidates=candidates.length;
     if(candidates.length!==1){
-      discovery.reason=candidates.length?"ambiguous-transcript":discovery.reason==="structure-budget"?"structure-budget":"no-confirmed-transcript";
+      discovery.reason=candidates.length?"ambiguous-transcript":
+        ["structure-budget","assistant-action-anchor-missing","transcript-boundary-not-found"].includes(discovery.reason)?discovery.reason:"no-confirmed-transcript";
       return [];
     }
     const chosen=candidates[0];
@@ -128,23 +129,40 @@
   // Message-specific toolbars can be in a local header/footer inside main.
   // Navigation, menus, composer fields and quoted content remain excluded.
   const actionOutside="nav,aside,form,dialog,[role=dialog],[role=menu],[role=navigation],pre,code,blockquote,textarea,[contenteditable]";
-  const copyNames=["copy","copy response","copy message","копировать","копировать ответ","копировать сообщение"];
-  const upNames=["good response","like","thumbs up","helpful","positive feedback","хороший ответ","нравится","поставить лайк"];
-  const downNames=["bad response","dislike","thumbs down","not helpful","negative feedback","плохой ответ","не нравится","поставить дизлайк"];
+  const copyNames=["copy","copy response","copy message","copy answer","копировать","копировать ответ","копировать сообщение","скопировать","скопировать ответ","скопировать сообщение"];
+  const upNames=["good response","good answer","like","like response","like this response","thumbs up","thumb up","thumbsup","helpful","positive feedback","rate response as good","mark as helpful","upvote","хороший ответ","нравится","нравится ответ","лайк","поставить лайк","оценить положительно","положительная оценка ответа","положительная оценка","полезный ответ","отметить как полезный","отметить как хороший ответ"];
+  const downNames=["bad response","bad answer","dislike","dislike response","dislike this response","thumbs down","thumb down","thumbsdown","not helpful","negative feedback","rate response as bad","mark as not helpful","downvote","плохой ответ","не нравится","не нравится ответ","дизлайк","поставить дизлайк","оценить отрицательно","отрицательная оценка ответа","отрицательная оценка","неполезный ответ","отметить как плохой ответ"];
+  const rateNames=["rate response","rate answer","give feedback on response","feedback on response","оценить ответ","оценка ответа","оставить отзыв об ответе","отзыв об ответе"];
   const editNames=["edit message","edit prompt","edit user message","редактировать сообщение","изменить сообщение","редактировать запрос","изменить запрос"];
-  const genericEdit=["edit","редактировать","изменить"];
-  const stopNames=["stop generating","stop response","остановить ответ","остановить генерацию","stop","остановить"];
-  const otherNames=["read aloud","share","regenerate","retry","more actions","more options","прочитать вслух","поделиться","повторить","другие действия","ещё","еще"];
+  const genericEdit=["edit","редактировать","изменить","править"];
+  const stopNames=["stop generating","stop response","stop generation","остановить ответ","остановить генерацию","stop","остановить","прекратить генерацию"];
+  const voiceNames=["read aloud","read response aloud","read answer aloud","read the response aloud","listen to response","listen to answer","прочитать вслух","прочесть вслух","читать вслух","прочитать ответ вслух","прочесть ответ вслух","озвучить","озвучить ответ","прослушать ответ","воспроизвести ответ","чтение вслух","прослушать"];
+  const shareNames=["share","share response","share answer","поделиться","поделиться ответом","поделиться сообщением"];
+  const regenerateNames=["regenerate","regenerate response","regenerate answer","retry","retry response","try again","повторить","повторить ответ","перегенерировать ответ","сгенерировать заново","попробовать снова"];
+  const moreNames=["more","more actions","more options","other actions","другие действия","дополнительные действия","больше действий","ещё","еще"];
   const excluded="pre,code,blockquote,q,a,textarea,[contenteditable=true]";
   const kinds=[
     ["copy",copyNames,["copy-turn-action-button","copy-message-button"],["copy"]],
     ["up",upNames,["good-response-turn-action-button"],["thumbs-up","thumb-up"]],
     ["down",downNames,["bad-response-turn-action-button"],["thumbs-down","thumb-down"]],
+    ["rate",rateNames,[],[]],
     ["edit-message",editNames,["edit-message-button","edit-turn-action-button"],[]],
     ["edit",genericEdit,[],["pencil","pencil-line","edit","edit-2","square-pen"]],
     ["stop",stopNames,["stop-button"],["square","square-stop"]],
-    ["other",otherNames,[],["volume-2","share","share-2","refresh-cw","rotate-ccw","ellipsis","ellipsis-vertical","more-horizontal","more-vertical"]]
+    ["voice",voiceNames,["read-aloud-turn-action-button"],["volume-2","volume-up"]],
+    ["share",shareNames,["share-turn-action-button"],["share","share-2"]],
+    ["regenerate",regenerateNames,["regenerate-turn-action-button"],["refresh-cw","rotate-ccw"]],
+    ["more",moreNames,[],["ellipsis","ellipsis-vertical","more-horizontal","more-vertical"]]
   ];
+  const completionKinds=["up","down","rate","voice","share","regenerate"];
+  // A rating cluster or two different, named response actions (not just Copy,
+  // Share or More) can prove the assistant's completed action row.
+  function responseActionSet(kinds){
+    const set=new Set(kinds);
+    return set.has("copy")&&(set.has("up")||set.has("down")||set.has("rate")||
+      set.has("voice")&&(set.has("share")||set.has("regenerate"))||
+      set.has("regenerate")&&set.has("share"));
+  }
   function actionInfo(b){
     const refs=(b.getAttribute("aria-labelledby")||"").split(/\s+/).filter(Boolean).slice(0,3);
     const root=b.getRootNode();
@@ -193,17 +211,30 @@
     return false;
   }
   function toolbar(root,eligible=visible){
-    const all=actions(root,eligible,true),copy=all.filter(x=>x.kind==="copy"),up=all.filter(x=>x.kind==="up"&&x.shown),down=all.filter(x=>x.kind==="down"&&x.shown);
+    const all=actions(root,eligible,true),copy=all.filter(x=>x.kind==="copy");
     const edits=all.filter(x=>x.kind==="edit-message"||x.kind==="edit");
-    const assistants=copy.filter(c=>c.shown).filter(c=>{
-      const peers=[...up,...down].filter(r=>grouped(c.b,r.b,root));
-      // When names are unavailable, require all three identifiable icons:
-      // Copy + Thumbs up + Thumbs down. One anonymous icon is not enough.
-      return peers.some(r=>c.proof==="label"&&r.proof==="label")||
-        peers.some(r=>r.kind==="up")&&peers.some(r=>r.kind==="down");
-    });
+    const assistants=[];
+    for(const c of copy.filter(x=>x.shown)){
+      const peers=all.filter(r=>r.shown&&completionKinds.includes(r.kind)&&grouped(c.b,r.b,root));
+      const ratings=peers.filter(r=>r.kind==="up"||r.kind==="down"||r.kind==="rate");
+      if(ratings.some(r=>c.proof==="label"&&r.proof==="label")||
+         ratings.some(r=>r.kind==="up")&&ratings.some(r=>r.kind==="down")){
+        assistants.push({c,signal:"copy+feedback"});continue;
+      }
+      // The live report contains Edit and Copy, but no rating labels.
+      // Two DISTINCT response-specific action names in the same toolbar
+      // are sufficient; unknown/anonymous controls cannot fill the gap.
+      const named=peers.filter(r=>r.proof==="label"&&["voice","share","regenerate"].includes(r.kind));
+      const variants=new Set(named.map(r=>r.kind));
+      if(c.proof==="label"&&variants.size>=2&&(variants.has("voice")||variants.has("regenerate")))
+        assistants.push({c,signal:"copy+response-actions"});
+    }
     const users=edits.filter(e=>e.kind==="edit-message"||copy.some(c=>grouped(c.b,e.b,root)));
-    return {assistant:assistants.length===1,user:users.length===1,conflict:assistants.length>1||users.length>1||!!assistants.length&&!!users.length,all};
+    const weakEdit=edits.length===1&&edits[0].kind==="edit"&&edits[0].proof==="label"&&!users.length&&
+      !all.some(x=>completionKinds.includes(x.kind)||x.kind==="copy");
+    const conflict=assistants.length>1||users.length>1||!!assistants.length&&!!edits.length;
+    return {assistant:assistants.length===1,signal:assistants.length===1?assistants[0].signal:null,
+      user:users.length===1,weakEdit,conflict,all};
   }
   const busy=(last,eligible=visible)=>!!last?.closest("[aria-busy=true],[data-is-streaming=true]")||
     !!last?.querySelector("[aria-busy=true],[data-is-streaming=true],.result-streaming")||
@@ -233,7 +264,8 @@
   function structuralCandidates(scope,eligible){
     // Only assistant action anchors and known wrapper markers inside one
     // visible main region can nominate a transcript; never scan prose for roles.
-    const branches=new Map(),anchors=actions(scope,eligible,true).filter(x=>["copy","up","down","edit-message","edit"].includes(x.kind));
+    const branches=new Map(),anchors=actions(scope,eligible,true).filter(x=>["copy","edit-message","edit",...completionKinds].includes(x.kind));
+    if(!responseActionSet(anchors.filter(x=>x.shown).map(x=>x.kind)))discovery.reason="assistant-action-anchor-missing";
     if(anchors.length>1200){discovery.reason="structure-budget";return [];}
     for(const {b,kind} of anchors){
       for(let p=b.parentElement,i=0;p&&p!==scope&&i<10;p=p.parentElement,i++){
@@ -247,18 +279,19 @@
       }
     }
     const parents=[...branches].filter(([parent,children])=>{
-      const hasAssistant=[...children.values()].some(s=>s.has("copy")&&(s.has("up")||s.has("down")));
+      const hasAssistant=[...children.values()].some(responseActionSet);
       return hasAssistant&&(children.size>1||[...parent.children].some(e=>wrapperRole(e)==="user"));
     }).map(([parent])=>parent);
     discovery.examined+=parents.length;
+    if(!parents.length&&discovery.reason!=="assistant-action-anchor-missing")discovery.reason="transcript-boundary-not-found";
     if(parents.length>160){discovery.reason="structure-budget";return [];}
     const cache=new WeakMap(),result=[];
     function inspect(e){
       if(cache.has(e))return cache.get(e);
       const t=toolbar(e,eligible),marker=wrapperRole(e);
       const conflict=t.conflict||marker==="conflict"||marker==="user"&&t.assistant||marker==="assistant"&&t.user;
-      const r=conflict?"conflict":marker||(t.assistant?"assistant":t.user?"user":null);
-      const item={r,marker,completion:t.assistant,explicitEdit:t.all.some(x=>x.kind==="edit-message"),content:contentPresent(e)};
+      const r=conflict?"conflict":marker||(t.assistant?"assistant":t.user||t.weakEdit?"user":null);
+      const item={r,marker,completion:t.assistant,weakEdit:t.weakEdit&&!marker,explicitEdit:t.all.some(x=>x.kind==="edit-message"),content:contentPresent(e)};
       cache.set(e,item);return item;
     }
     for(const parent of parents){
@@ -270,6 +303,10 @@
       const assistantCount=anchors.filter(x=>x.r==="assistant"&&x.completion).length;
       const userCount=anchors.filter(x=>x.r==="user").length;
       if(!assistantCount||!userCount)continue;
+      // Generic Edit without Copy is only a tentative user signal.
+      // Require two fully confirmed assistant action rows and two editable
+      // request wrappers, never classify a single isolated Edit.
+      if(anchors.some(x=>x.weakEdit)&&(assistantCount<2||userCount<2))continue;
       // A single pair needs a positive user-message edit label or an explicit
       // user wrapper. With generic Pencil + Copy, require two observed pairs.
       if((assistantCount<2||userCount<2)&&!anchors.some(x=>x.r==="user"&&(x.explicitEdit||x.marker==="user")))continue;
@@ -305,12 +342,12 @@
   function completionSignal(a,boundary=learned?.parent,eligible=visible){
     // A structural turn has an already verified sibling boundary; don't
     // borrow another response's copy button from a shared ancestor.
-    if(detected.has(a))return toolbar(a,eligible).assistant?"toolbar-copy-feedback":null;
+    if(detected.has(a)){const t=toolbar(a,eligible);return t.assistant?"toolbar-"+t.signal:null;}
     for(let owner=a,i=0;owner&&i<12;owner=owner.parentElement,i++){
       if(owner.matches("main,body,html,[role=main]")||owner===boundary||[...owner.querySelectorAll(roles)].some(e=>e!==a&&!a.contains(e)&&!e.contains(a)))break;
       const buttons=[...owner.querySelectorAll(controlSelector)].filter(b=>eligible(b)&&!blocked(b,excluded));
       if(buttons.some(b=>b.getAttribute("data-testid")==="copy-turn-action-button"))return "copy-testid";
-      if(toolbar(owner,eligible).assistant)return "copy+feedback";
+      const t=toolbar(owner,eligible);if(t.assistant)return t.signal;
     }
     return null;
   }
@@ -322,7 +359,7 @@
     const buttons=[...a.querySelectorAll(controlSelector)].filter(b=>present(b)&&!blocked(b,excluded));
     const copy=buttons.filter(b=>actionInfo(b)?.kind==="copy"&&
       (b.getAttribute("data-testid")==="copy-turn-action-button"||toolbar(a,present).assistant));
-    const actions=buttons.filter(b=>["copy","up","down","other"].includes(actionInfo(b)?.kind)&&
+    const actions=buttons.filter(b=>["copy","up","down","rate","voice","share","regenerate","more"].includes(actionInfo(b)?.kind)&&
       copy.some(c=>c===b||grouped(c,b,a)));
     // Adjacent inline buttons can render as "CopyLike" without a separator.
     // Strip only a verified trailing toolbar, never matching prose elsewhere.
@@ -476,6 +513,42 @@
     report("1/2: нажмите текст вашего последнего запроса (не кнопку).");
     return true;
   }
+  function unknownLabelHints(scopes){
+    const families={
+      rating:/feedback|thumb|(?:^|\s)rate(?:\s|$)|vote|helpful|оцен|лайк|нрав|полез/,
+      voice:/read|aloud|listen|speech|voice|вслух|прочит|озвуч|прослуш|воспроиз/,
+      share:/share|подел/,
+      retry:/retry|regenerat|(?:^|\s)again(?:\s|$)|повтор|заново/,
+      edit:/edit|редакт|измен/,
+      copy:/copy|копир/
+    };
+    const counts=Object.fromEntries(Object.keys(families).map(k=>[k,0]));let unknown=0;
+    for(const root of scopes)for(const b of root.querySelectorAll(controlSelector)){
+      if(!visible(b)||blocked(b,actionOutside+","+excluded)||actionInfo(b))continue;
+      const label=clean(b.getAttribute("aria-label")||b.getAttribute("title"));if(!label)continue;
+      unknown++;
+      for(const [k,re] of Object.entries(families))if(re.test(label))counts[k]++;
+    }
+    return "неизвестные метки="+unknown+"; "+Object.entries(counts).map(([k,n])=>k+"="+n).join(", ");
+  }
+  function anchorShapes(scopes){
+    // Provide bounded anonymous DOM outlines for the latest copy/edit controls:
+    // child and button counts + known action kinds, never HTML/text/attrs/IDs.
+    const summaries=new Set();
+    for(const root of scopes){
+      const anchors=actions(root,visible,true).filter(x=>["copy","edit","edit-message"].includes(x.kind)).slice(-8);
+      for(const x of anchors){
+        const chain=[];
+        for(let e=x.b.parentElement,i=0;e&&e!==root&&i<5;e=e.parentElement,i++){
+          const known=actions(e,visible,true).map(a=>a.kind);
+          const n=e.querySelectorAll(controlSelector).length;
+          const tag=e.tagName.toLowerCase();chain.push((["div","section","article","span","main","header","footer","ul","li","p"].includes(tag)?tag:"other")+":"+Math.min(e.children.length,99)+"/"+Math.min(n,99)+"/"+[...new Set(known)].join("+"));
+        }
+        summaries.add(x.kind+"="+chain.join(">"));
+      }
+    }
+    return [...summaries].slice(0,6).join("; ")||"нет";
+  }
   function diagnose(){
     const s=snapshot(),count=selector=>document.querySelectorAll(selector).length,list=turns();
     const info={...discovery};
@@ -487,7 +560,7 @@
     return "Ответ: "+s.state+"; запрос="+identity(s.user)+"; ответ="+identity(s.reply)+"; завершение="+(s.signal||s.reason||"нет")+"; причина="+(s.reason||"—")+"; MODEL_NEXT="+(s.target||"нет")+
       "\nСтруктура: main="+count(mainSelector)+"; article="+count("article")+"; turn="+count("[data-turn-id],[data-testid^='conversation-turn-']")+"; role="+count("[data-message-author-role]")+"; alt="+count(altRoles)+"; сообщения="+list.length+" (user="+list.filter(e=>role(e)==="user").length+", assistant="+list.filter(e=>role(e)==="assistant").length+"); markdown="+count(".markdown")+"; copy="+count("[data-testid='copy-turn-action-button']")+"; stop="+count("[data-testid='stop-button']")+
       "\nРаспознавание: источник="+info.source+"; причина="+info.reason+"; кандидаты переписки="+info.candidates+"; проверено контейнеров="+info.examined+"; открытые shadow="+info.shadows+"; iframe="+count("iframe")+"; data-testid="+count("[data-testid]")+"; data-role="+count("[data-role]")+"; aria-label="+count("[aria-label]")+
-      "\nДействия в main: copy="+countAction("copy")+"; edit="+(countAction("edit")+countAction("edit-message"))+"; up="+countAction("up")+"; down="+countAction("down")+"; stop="+countAction("stop")+"; icon-only="+controls.filter(x=>x.proof==="icon").length+"; скрытые hover="+controls.filter(x=>!x.shown).length+"; кнопки="+scopes.reduce((n,r)=>n+r.querySelectorAll(controlSelector).length,0)+
+      "\nДействия в main: copy="+countAction("copy")+"; edit="+(countAction("edit")+countAction("edit-message"))+"; up="+countAction("up")+"; down="+countAction("down")+"; voice="+countAction("voice")+"; share="+countAction("share")+"; regenerate="+countAction("regenerate")+"; more="+countAction("more")+"; rate="+countAction("rate")+"; stop="+countAction("stop")+"; icon-only="+controls.filter(x=>x.proof==="icon").length+"; скрытые hover="+controls.filter(x=>!x.shown).length+"; кнопки="+scopes.reduce((n,r)=>n+r.querySelectorAll(controlSelector).length,0)+
       "; с aria-label="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[aria-label],[role=button][aria-label]").length,0)+
       "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+
       "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0);
