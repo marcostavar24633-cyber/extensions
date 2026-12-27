@@ -273,9 +273,15 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     assert.match(await watchPage.evaluate(()=>PMProResponseWatcher.diagnose()),/DOM-узел \(временный\)/);
     await watchPage.waitForTimeout(1900);
     assert.deepEqual(await watchPage.evaluate(()=>noId),[]);
+    // A rerendered old transcript has fresh DOM nodes, but must not be replayed.
     await watchPage.evaluate(()=>{
-      document.querySelector("main").insertAdjacentHTML("beforeend",'<article data-turn="user">Fresh prompt</article><article data-turn="assistant"><div>MODEL_NEXT: MEDIUM</div><button data-testid="copy-turn-action-button">Copy</button></article>');
+      document.querySelector("main").innerHTML='<article data-turn="user">Old prompt</article><article data-turn="assistant"><div>MODEL_NEXT: HIGH</div><button data-testid="copy-turn-action-button">Copy</button></article>';
     });
+    await watchPage.waitForTimeout(1700);
+    assert.deepEqual(await watchPage.evaluate(()=>noId),[]);
+    await watchPage.evaluate(()=>document.querySelector("main").insertAdjacentHTML("beforeend",'<article data-turn="user">Fresh prompt</article>'));
+    await watchPage.waitForTimeout(700); // Observe the user-only phase.
+    await watchPage.evaluate(()=>document.querySelector("main").insertAdjacentHTML("beforeend",'<article data-turn="assistant"><div>MODEL_NEXT: MEDIUM</div><button data-testid="copy-turn-action-button">Copy</button></article>'));
     await watchPage.waitForFunction(()=>noId.length===1);
     assert.deepEqual(await watchPage.evaluate(()=>noId),["MEDIUM"]);
     await watchPage.waitForTimeout(1500);

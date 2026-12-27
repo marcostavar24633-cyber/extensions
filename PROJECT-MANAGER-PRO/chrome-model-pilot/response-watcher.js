@@ -105,7 +105,7 @@
   }
   function watch(onStatus,onChoice,isPaused=()=>false){
     const href=location.href,baseline=snapshot();
-    let lastUser=baseline.user,lastReply=baseline.reply,baselineKnown=!!baseline.user,stable=null,stableAt=0,running=false,stopped=false,status="";
+    let lastUser=baseline.user,lastReply=baseline.reply,baselineKnown=!!baseline.user,stable=null,stableAt=0,running=false,stopped=false,status="",pendingNodeUser=null;
     const announce=s=>{if(s!==status){status=s;onStatus(s);}};
     const stop=()=>{if(stopped)return;stopped=true;clearInterval(timer);window.removeEventListener("pagehide",stop);document.removeEventListener("visibilitychange",hidden);};
     const hidden=()=>{if(document.visibilityState!=="visible"){stop();announce("Автовыбор остановлен: вкладка скрыта.");}};
@@ -116,13 +116,17 @@
       const s=snapshot();
       // A new user turn AND a new stable assistant identity are required.
       if(!s.user){stable=null;announce("Автовыбор: ID запроса не распознан.");return;}
-      if(!baselineKnown){baselineKnown=true;lastUser=s.user;lastReply=s.reply;stable=null;announce("Автовыбор: исходный запрос распознан; ожидаю следующий запрос.");return;}
-      if(s.user===lastUser){stable=null;return;}
+      if(!baselineKnown){baselineKnown=true;lastUser=s.user;lastReply=s.reply;stable=null;pendingNodeUser=null;announce("Автовыбор: исходный запрос распознан; ожидаю следующий запрос.");return;}
+      if(s.user===lastUser){stable=null;pendingNodeUser=null;return;}
+      // DOM node identity can change on rerender. Before any ID-less
+      // automatic action, observe a distinct user-only turn first.
+      if(s.state==="waiting"&&s.user?.startsWith("node:")){pendingNodeUser=s.user;stable=null;announce("Автовыбор: новый запрос замечен, ожидаю ответ.");return;}
+      if((s.user?.startsWith("node:")||s.reply?.startsWith("node:"))&&pendingNodeUser!==s.user){stable=null;announce("Автовыбор: ожидаю новый запрос перед ответом без ID.");return;}
       if(!s.reply||s.reply===lastReply){stable=null;announce("Автовыбор: ожидаю новый ответ и его ID.");return;}
       if(s.state!=="completed"){stable=null;announce(s.state==="generating"?"Автовыбор: ответ генерируется.":"Автовыбор: ожидаю подтверждение завершения.");return;}
       if(!stable||!same(stable,s)){stable=s;stableAt=performance.now();return;}
       if(performance.now()-stableAt<1100)return;
-      lastUser=s.user;lastReply=s.reply;stable=null;
+      lastUser=s.user;lastReply=s.reply;stable=null;pendingNodeUser=null;
       if(!s.target){announce("Ответ завершён. MODEL_NEXT не найден; модель не изменена.");return;}
       if(s.target==="STOP"){stop();announce("MODEL_NEXT: STOP. Автовыбор остановлен.");return;}
       if(!PMProRecommendation.supported(s.target)){stop();announce("Режим "+s.target+" не поддерживается. Автовыбор остановлен.");return;}
@@ -139,7 +143,7 @@
     const timer=setInterval(()=>void step(),500);
     window.addEventListener("pagehide",stop);document.addEventListener("visibilitychange",hidden);
     announce("Автовыбор: ожидаю следующий ответ.");
-    function acknowledge(s){if(!stopped&&location.href===href&&s.state==="completed"&&s.user&&s.reply){baselineKnown=true;lastUser=s.user;lastReply=s.reply;stable=null;}}
+    function acknowledge(s){if(!stopped&&location.href===href&&s.state==="completed"&&s.user&&s.reply){baselineKnown=true;lastUser=s.user;lastReply=s.reply;stable=null;pendingNodeUser=null;}}
     return {stop,active:()=>!stopped,acknowledge};
   }
   function diagnose(){
