@@ -4,21 +4,41 @@ on:
     paths:
       - 'PROJECT-MANAGER-PRO/windows/**'
       - '.github/workflows/project-manager-windows.yml'
+      - '.github/workflows/project-manager-windows-sign.yml'
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   build:
     runs-on: windows-latest
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '8.0.x'
       - run: dotnet run --project PROJECT-MANAGER-PRO/windows/tests/ModelRecommendationTests.csproj -c Release
       - run: dotnet publish PROJECT-MANAGER-PRO/windows/ProjectManagerPro.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
+      - name: Install pinned installer compiler
+        run: |
+          choco install innosetup --version=6.7.1 --yes --no-progress --require-checksums
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+      - name: Build unsigned test installer
+        id: package
+        run: ./PROJECT-MANAGER-PRO/windows/installer/Build-Installer.ps1 -PublishDir publish -InstallerDir installer-output
+      - name: Verify test install, reinstall and uninstall
+        env:
+          SETUP_PATH: ${{ steps.package.outputs.setup }}
+        run: ./PROJECT-MANAGER-PRO/windows/installer/Test-Installer.ps1 -Setup $env:SETUP_PATH -PublishDir publish
       - uses: actions/upload-artifact@v4
         with:
           name: project-manager-pro-windows-x64
           path: publish/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-unsigned-installer-test-only
+          path: installer-output/*.exe
           if-no-files-found: error
