@@ -99,7 +99,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.2.1");
+    await panelClick("AutoClick Pro 0.2.2");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
@@ -190,6 +190,34 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     assert.equal(await railPage.evaluate(()=>sent),0);
     await railPage.close();
     console.log("PASS: custom slider calibration, confirmed Instant/Medium, one close attempt, close refusal, draft blocked, no sends");
+    // Owner-confirmed preset requires five real marker centres and a matching selected thumb.
+    const autoPage=await browser.newPage();
+    await autoPage.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:`<!doctype html><html><body>
+    <div id="composer" style="position:fixed;bottom:20px;left:20px"><textarea id="prompt-textarea"></textarea><button id="opener" aria-controls="popup" aria-expanded="false">Выбрать модель</button><button id="send">Send</button></div>
+    <div id="popup" role="dialog" hidden style="position:fixed;left:40px;top:80px;width:350px;padding:10px;background:#ddd"><button id="title">6.2 Sol Средний</button><div id="rail" style="width:320px;height:32px;background:#aaa;position:relative">
+    ${[5,27.5,50,72.5,95].map(x=>'<span class="dot" style="position:absolute;width:6px;height:6px;left:'+x+'%;top:50%;transform:translate(-50%,-50%);background:#555;border-radius:50%"></span>').join("")}
+    <span id="thumb" style="position:absolute;width:32px;height:32px;left:27.5%;top:50%;transform:translate(-50%,-50%);background:#fff;border-radius:50%"></span></div></div>
+    <script>window.presetClicks=0;window.sent=0;window.mode="medium";const popup=document.querySelector("#popup"),opener=document.querySelector("#opener"),rail=document.querySelector("#rail"),thumb=document.querySelector("#thumb");
+    function close(){popup.hidden=true;opener.setAttribute("aria-expanded","false");}opener.onclick=()=>{if(!popup.hidden)close();else{popup.hidden=false;opener.setAttribute("aria-expanded","true");}};
+    popup.addEventListener("keydown",e=>{if(e.key==="Escape")close();});document.querySelector("#send").onclick=()=>sent++;
+    rail.onclick=e=>{presetClicks++;const x=(e.clientX-rail.getBoundingClientRect().left)/rail.getBoundingClientRect().width;mode=x<0.16?"instant":x<0.4?"medium":"high";thumb.style.left=mode==="instant"?"5%":mode==="medium"?"27.5%":"50%";document.querySelector("#title").textContent=mode==="instant"?"6.2 Sol Instant":mode==="medium"?"6.2 Sol Средний":"6.2 Sol High";};</script></body></html>`}));
+    await autoPage.goto(url);await autoPage.bringToFront();await autoPage.addScriptTag({path:source});
+    assert.match(await autoPage.evaluate(()=>PMProModelPicker.autoBind()),/Автопривязка подтверждена/);
+    assert.equal(await autoPage.evaluate(()=>presetClicks),0);
+    for(const target of ["high","instant","medium"]){
+      assert.equal(await autoPage.evaluate(t=>PMProModelPicker.choose(t),target),"Подтверждено: "+target);
+      assert.equal(await autoPage.evaluate(()=>popup.hidden),true);
+    }
+    assert.equal(await autoPage.evaluate(()=>presetClicks),3);
+    await autoPage.evaluate(()=>thumb.style.left="72.5%");
+    assert.match(await autoPage.evaluate(()=>PMProModelPicker.choose("high")),/Автопривязка не подтверждена/);
+    assert.equal(await autoPage.evaluate(()=>presetClicks),3);
+    await autoPage.evaluate(()=>{thumb.style.left="27.5%";document.querySelector(".dot").remove();});
+    assert.match(await autoPage.evaluate(()=>PMProModelPicker.choose("high")),/Автопривязка не подтверждена/);
+    assert.equal(await autoPage.evaluate(()=>presetClicks),3);
+    assert.equal(await autoPage.evaluate(()=>sent),0);
+    await autoPage.close();
+    console.log("PASS: auto-binding five confirmed centres, direct modes, no blind clicks on mismatched thumb or missing dot");
     // Completed-response watcher: new user/assistant IDs, positive completion, stable text,
     // old responses and streaming do not trigger, STOP shuts down without a model click.
     const watchPage=await browser.newPage();

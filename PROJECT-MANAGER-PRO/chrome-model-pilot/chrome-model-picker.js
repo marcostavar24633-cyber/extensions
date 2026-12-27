@@ -227,13 +227,40 @@
     report(addHigh?"Откройте штатное меню и вручную выберите High. Дождитесь точного подтверждения.":allThree?"Калибровка 1/3: откройте меню модели и выберите Instant.":"Откройте штатное меню модели. Нажмите первую точку Instant, затем вторую Средний по подсказке.");
     return true;
   }
-  async function closeConfirmedSlider(target,guard){
+  // Owner confirmed five visible positions: Instant=1, Medium=2, High=3.
+  // Discover the actual marker centres; never assume pixel coordinates or probe an unnamed rail.
+  const presetIndex={instant:0,medium:1,high:2};
+  function presetPoints(m){
+    const current=popupMode(m);if(!Object.hasOwn(presetIndex,current))return null;
+    const candidates=[];
+    for(const rail of all(m,"div,span,[role='slider'],input[type='range']")){
+      if(!railShape(rail)||fullLevel(rail)||all(rail,"button,div,span,[role='button']").some(fullLevel))continue;
+      const r=rail.getBoundingClientRect(),marks=[];
+      for(const el of all(rail,"div,span,button,[role='button']")){
+        const q=el.getBoundingClientRect(),x=(q.left+q.width/2-r.left)/r.width,y=(q.top+q.height/2-r.top)/r.height;
+        const size=Math.max(q.width,q.height);
+        if(Math.min(q.width,q.height)<2||size>42||q.width/q.height<0.65||q.width/q.height>1.5||x<0||x>1||Math.abs(y-0.5)>0.35)continue;
+        marks.push({x,y,size});
+      }
+      marks.sort((a,b)=>a.x-b.x);const groups=[];
+      for(const mark of marks){const g=groups.at(-1);if(g&&Math.abs(g.x-mark.x)<0.04){if(mark.size>g.size)Object.assign(g,mark);}else groups.push({...mark});}
+      if(groups.length!==5||groups[0].x>0.12||groups[4].x<0.88||groups.some((g,i)=>i>0&&(g.x-groups[i-1].x<0.18||g.x-groups[i-1].x>0.28)))continue;
+      const ordered=[...groups].sort((a,b)=>b.size-a.size);
+      if(ordered[0].size<12||ordered[0].size<1.65*ordered[1].size||groups[presetIndex[current]]!==ordered[0])continue;
+      const path=pathTo(m,rail);if(!path)continue;
+      const points=Object.fromEntries(Object.entries(presetIndex).map(([name,i])=>[name,{path,x:groups[i].x,y:0.5,aspect:r.width/r.height}]));
+      if(validPoints(points))candidates.push({rail,points});
+    }
+    const deepest=candidates.filter(c=>!candidates.some(other=>other!==c&&c.rail.contains(other.rail)));
+    return deepest.length===1?deepest[0].points:null;
+  }
+  async function closeConfirmedSlider(target,guard,point=calibration?.points[target]){
     const confirmed="Подтверждено: "+target;
     const opened=all(document,menus);
     if(!opened.length)return confirmed;
     const b=opener(),m=sliderPopup(b);
     if(!guard()||!b||!m||opened.length!==1||opened[0]!==m||popupMode(m)!==target||
-       !calibration?.points[target]||!resolveRail(m,calibration.points[target].path))
+       !point||!resolveRail(m,point.path))
       return confirmed+". Меню оставлено открытым: закройте вручную.";
     // Escape addresses only the confirmed model popup; fallback once through its exact opener.
     const focus=document.activeElement;
@@ -249,9 +276,11 @@
     return confirmed;
   }
   async function selectCalibrated(m,target,guard){
-    if(!calibration||calibration.href!==location.href||!calibration.points[target])return "Нужна калибровка выбранной позиции ползунка.";
-    if(popupMode(m)===target)return await closeConfirmedSlider(target,guard);
-    const pt=calibration.points[target],rail=resolveRail(m,pt.path);
+    const manual=calibration?.href===location.href?calibration.points[target]:null;
+    const pt=manual||presetPoints(m)?.[target];
+    if(!pt)return "Автопривязка не подтверждена. Нужна калибровка выбранной позиции ползунка.";
+    if(popupMode(m)===target)return await closeConfirmedSlider(target,guard,pt);
+    const rail=resolveRail(m,pt.path);
     if(!rail)return "Ползунок изменился. Повторите калибровку.";
     const r=rail.getBoundingClientRect();
     if(Math.abs((r.width/r.height)/pt.aspect-1)>0.2||!guard())return "Ползунок изменился. Повторите калибровку.";
@@ -266,7 +295,7 @@
     if(h.isConnected&&sliderPopup(opener())===m&&popupMode(m)===before&&document.elementFromPoint(x,y)===h)h.dispatchEvent(new MouseEvent("click",init));
     const ok=await until(()=>{const current=sliderPopup(opener());return current&&popupMode(current)===target||
       !all(document,menus).length&&level(opener()||h)===target;},guard);
-    return ok?await closeConfirmedSlider(target,guard):"Ползунок не подтвердил выбор. Переключите вручную.";
+    return ok?await closeConfirmedSlider(target,guard,pt):"Ползунок не подтвердил выбор. Переключите вручную.";
   }
 
   function inspect() {
@@ -285,17 +314,18 @@
     const n = list => Math.min(99, new Set(list).size);
     const visibleEdit = all(document, editables);
     const exactModels = all(document, "button,[role='button']").filter(e => level(e));
-    return `DOM: редакторы=${n(visibleEdit)}; ID=${n(all(document,inputs))}; метка=${n(visibleEdit.filter(placeholderMatch))}; кандидаты=${n(editorCandidates())}; кнопки модели=${n(exactModels)}; меню=${n(containers)}; ползунки=${n(sliders)}; варианты=${n(candidates)}; модель=${(b && level(b)) || 'unknown'}`;
+    return `DOM: редакторы=${n(visibleEdit)}; ID=${n(all(document,inputs))}; метка=${n(visibleEdit.filter(placeholderMatch))}; кандидаты=${n(editorCandidates())}; кнопки модели=${n(exactModels)}; меню=${n(containers)}; ползунки=${n(sliders)}; варианты=${n(candidates)}; автопривязка=${b&&sliderPopup(b)&&presetPoints(sliderPopup(b))?'да':'нет'}; модель=${(b && level(b)) || 'unknown'}`;
   }
-  async function choose(target, allowed = () => true) {
+  async function choose(target, allowed = () => true, bindOnly=false) {
     await storageReady;
     if (!Object.hasOwn(labels, target) || pending || teaching || !allowed()) return "Действие недоступно.";
     const issue = preflight();
     if (issue) return issue;
     const b = opener();
     if (!b) return "Кнопка выбора модели не распознана. Выберите вручную.";
-    const existing=calibration?.href===location.href?sliderPopup(b):null;
-    if (level(b) === target && !existing) return "Уже выбрана: " + target;
+    const existing=sliderPopup(b);
+    if(existing&&all(document,menus).length!==1)return "Закройте другие открытые меню.";
+    if (!bindOnly && level(b) === target && !existing) return "Уже выбрана: " + target;
     if (!existing && (all(document, menus).length || b.getAttribute("aria-expanded") === "true" || !hit(b)))
       return "Закройте открытое меню или освободите кнопку.";
     pending = true;
@@ -314,6 +344,16 @@
       const result=await until(()=>{const standard=menuFor(b);if(standard)return {standard};
         const slider=sliderPopup(b);if(slider)return {slider};return null;},guard);
       if(!result)return "Меню или обе точные метки не подтверждены. Выберите вручную.";
+      if(bindOnly){
+        if(result.standard){const exact=Object.keys(labels).every(key=>all(result.standard,controls).filter(e=>enabled(e)&&level(e)===key).length===1);return exact?"Штатное меню всех трёх моделей распознано. Калибровка не требуется; закройте меню.":"Не все три модели подтверждены в штатном меню. Закройте меню.";}
+        const m=result.slider,mode=popupMode(m);
+        const saved=calibration?.href===href&&calibration.points.high&&Object.values(calibration.points).every(pt=>{const rail=resolveRail(m,pt.path);if(!rail)return false;const r=rail.getBoundingClientRect();return Math.abs((r.width/r.height)/pt.aspect-1)<=0.2;})?calibration.points:null;
+        const points=saved||presetPoints(m);
+        if(!points||!points[mode])return "Автопривязка не подтверждена: нужны пять различимых точек и совпадение текущей модели. Калибруйте вручную.";
+        const closed=await closeConfirmedSlider(mode,guard,points[mode]);
+        if(closed!=="Подтверждено: "+mode)return closed;
+        return saved?"Сохранённая калибровка подтверждена по структуре ползунка.":"Автопривязка подтверждена: Instant 1, Средний 2, High 3.";
+      }
       if(result.slider)return await selectCalibrated(result.slider,target,guard);
       const m=result.standard;
       const opts = all(m, controls).filter(e => level(e) === target && enabled(e));
@@ -332,6 +372,6 @@
       window.removeEventListener("pagehide", cancel);
     }
   }
-  globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose, beginCalibration });
+  globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose, beginCalibration, autoBind:()=>choose("instant",()=>true,true) });
 })();
 
