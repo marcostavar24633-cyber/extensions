@@ -19,7 +19,8 @@
     const order=compare(manifest.version,current);
     const matches=Array.isArray(artifacts)?artifacts.filter(a=>a?.name==="chrome-model-pilot-unpacked-test-only"&&a.expired===false&&validId(a.id)&&validId(a.size_in_bytes)&&(!a.workflow_run||a.workflow_run.id===run.id&&a.workflow_run.head_sha===run.head_sha)):[];
     if(matches.length!==1)throw Error("ZIP не найден, просрочен или неоднозначен.");
-    return {version:manifest.version,order,commit:run.head_sha,runUrl:web+"/actions/runs/"+run.id,downloadUrl:web+"/actions/runs/"+run.id+"/artifacts/"+matches[0].id};
+    const a=matches[0];
+    return {version:manifest.version,order,commit:run.head_sha,runId:run.id,artifactId:a.id,digest:/^sha256:[a-f0-9]{64}$/.test(a.digest||"")?a.digest:null,size:a.size_in_bytes,runUrl:web+"/actions/runs/"+run.id,downloadUrl:web+"/actions/runs/"+run.id+"/artifacts/"+matches[0].id};
   }
   async function check(current,fetcher=fetch){
     async function json(url){

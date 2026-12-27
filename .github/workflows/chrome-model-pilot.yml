@@ -20,6 +20,7 @@ jobs:
           node-version: '22'
       - run: node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/recommendation.test.cjs
       - run: node --test PROJECT-MANAGER-PRO/chrome-model-pilot/tests/update-core.test.cjs
+      - run: python3 -m unittest discover -s PROJECT-MANAGER-PRO/chrome-model-pilot/windows-updater -p "test_*.py"
       - run: |
           npm install --no-save --ignore-scripts playwright@1.62.1
           npx playwright install --with-deps chromium
@@ -30,4 +31,30 @@ jobs:
         with:
           name: chrome-model-pilot-unpacked-test-only
           path: chrome-pilot-dist/
+          if-no-files-found: error
+  windows-updater:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: python -m unittest discover -s PROJECT-MANAGER-PRO/chrome-model-pilot/windows-updater -p "test_*.py"
+      - run: python -m pip install --disable-pip-version-check pyinstaller==6.19.0
+      - run: python -m PyInstaller --onefile --console --clean --name AutoClickProUpdater --distpath windows-updater-dist PROJECT-MANAGER-PRO/chrome-model-pilot/windows-updater/updater.py
+      - name: Executable smoke test and packaging
+        shell: pwsh
+        run: |
+          $out = & ./windows-updater-dist/AutoClickProUpdater.exe --self-test
+          if ($LASTEXITCODE -ne 0 -or $out -ne "AutoClickProUpdater protocol 1") { throw "Updater executable failed" }
+          Copy-Item PROJECT-MANAGER-PRO/chrome-model-pilot/windows-updater/README.md windows-updater-dist/README.md
+          $hash = (Get-FileHash windows-updater-dist/AutoClickProUpdater.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  AutoClickProUpdater.exe" | Set-Content windows-updater-dist/SHA256.txt -Encoding ascii
+      - uses: actions/upload-artifact@v4
+        with:
+          name: autoclick-pro-chrome-windows-updater-test-only
+          path: windows-updater-dist/
           if-no-files-found: error

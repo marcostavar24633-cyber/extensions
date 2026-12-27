@@ -413,7 +413,7 @@
   // Never combine a user's copy with a distant assistant's rating.
   function anchorTranscript(scope,eligible){
     const controls=actions(scope,eligible,true),bars=new Map();
-    const stats={user:0,assistant:0,sequence:"",rows:0,parts:0,liftedPairs:0,liftedParts:0,geometry:"not-needed",outer:"",reason:"anchor-missing",outline:""};
+    const stats={user:0,assistant:0,sequence:"",rows:0,parts:0,liftedPairs:0,liftedParts:0,innerPairs:0,innerParts:0,geometry:"not-needed",outer:"",reason:"anchor-missing",outline:""};
     discovery.anchor=stats;
     if(controls.length>1200){stats.reason="anchor-budget";return null;}
     for(const x of controls){
@@ -476,16 +476,42 @@
         .map(x=>x.b.getBoundingClientRect()).filter(r=>r.width>0&&r.height>0&&Number.isFinite(r.top));
       return boxes.length?Math.min(...boxes.map(r=>r.top)):null;
     };
-    const positionParts=(user,assistant,parts)=>{
+    const positionParts=(user,assistant,parts,after=null)=>{
       const u=textBox(user),a=barTop(assistant);
       if(!u||a===null||u.bottom>=a)return {reason:"anchor-lifted-endpoints"};
       const boxes=parts.map(node=>({node,box:textBox(node)}));
       if(boxes.some(x=>!x.box))return {reason:"anchor-lifted-no-text-box"};
-      if(boxes.some(x=>x.box.top<u.bottom-1))return {reason:"anchor-lifted-before-user"};
+      if(boxes.some(x=>x.box.top<Math.max(u.bottom,after??u.bottom)-1))return {reason:"anchor-lifted-before-user"};
       if(boxes.some(x=>x.box.bottom>a+1))return {reason:"anchor-lifted-after-toolbar"};
       boxes.sort((x,y)=>x.box.top-y.box.top);
       if(boxes.some((x,i)=>i>0&&x.box.top<boxes[i-1].box.bottom-1))return {reason:"anchor-lifted-overlap"};
       return {reason:"between",parts:boxes.map(x=>x.node)};
+    };
+    // Some rows put prompt, its toolbar and the assistant body in one
+    // broad U+ branch, with the assistant toolbar as its sibling. Separate
+    // the smallest text-bearing prompt wrapper, then require all remaining
+    // text to lie AFTER the locally verified user toolbar and before A.
+    const insideUser=(ub,u,a)=>{
+      let prompt=null;
+      for(let e=u.parentElement,i=0;e&&e!==ub&&i<36;e=e.parentElement,i++){
+        if(hasText(e)){prompt=e;break;}
+      }
+      if(!prompt)return {reason:"anchor-inner-user-body"};
+      const pbox=textBox(prompt);
+      const userButtons=actions(u,eligible,true).filter(x=>x.shown&&["copy","edit-message"].includes(x.kind))
+        .map(x=>x.b.getBoundingClientRect()).filter(r=>r.width>0&&r.height>0&&Number.isFinite(r.top)&&Number.isFinite(r.bottom));
+      if(!pbox||userButtons.length<2)return {reason:"anchor-inner-user-endpoints"};
+      const upper=Math.min(...userButtons.map(r=>r.top)),lower=Math.max(...userButtons.map(r=>r.bottom));
+      if(pbox.bottom>upper+1)return {reason:"anchor-inner-user-overlap"};
+      const parts=[];
+      for(let e=prompt;e!==ub;e=e.parentElement){
+        const p=e.parentElement;
+        if(!p||bareText(p))return {reason:"anchor-inner-unbounded-text"};
+        parts.push(...[...p.children].filter(n=>n!==e&&hasText(n)));
+      }
+      if(!parts.length)return {reason:"anchor-inner-no-body"};
+      const result=positionParts(prompt,a,parts,lower);
+      return result.parts?{...result,prompt}:{reason:result.reason};
     };
     const rowGroups=new Map();
     for(const a of ordered){
@@ -549,7 +575,15 @@
         nested.unshift(...siblings.slice(0,i).filter(hasText));
       }
       parts.push(...nested,...lifted);
-      if(!parts.length||parts.length>64||parts.some(n=>n.contains(u)||n.contains(a)||
+      let userBody=ub;
+      if(!parts.length){
+        const result=insideUser(ub,u,a);
+        stats.geometry=result.reason;
+        if(!result.parts)return fail(result.reason);
+        userBody=result.prompt;parts.push(...result.parts);
+        stats.innerPairs++;stats.innerParts+=parts.length;
+      }
+      if(parts.length>64||parts.some(n=>n.contains(u)||n.contains(a)||n.contains(userBody)||userBody.contains(n)||
         actions(n,eligible,true).some(x=>["edit-message","edit","up","down","rate"].includes(x.kind))))return fail("anchor-assistant-body");
       let response=parts;
       if(lifted.length){
@@ -560,15 +594,16 @@
       }
       // The last body element is only an in-memory identity; all isolated
       // body segments are read together and checked again before selection.
-      entries.push([ub,"user",null,row],[response.at(-1),"assistant",a,row,response]);
+      entries.push([userBody,"user",null,row],[response.at(-1),"assistant",a,row,response]);
       completed++;stats.parts+=response.length;
     }
     if(completed<2)return fail("anchor-too-few-pairs");
     // One unusual interleaving is not enough to authorize a lifted body.
     // At least two separately confirmed rows must exhibit the layout.
     if(stats.liftedPairs===1)return fail("anchor-lifted-not-repeated");
+    if(stats.innerPairs===1)return fail("anchor-inner-not-repeated");
     stats.reason="ok";
-    return {parent,entries,pending,layout:stats.liftedPairs?"anchors-lifted":"anchors",rows:[...rowGroups.keys()]};
+    return {parent,entries,pending,layout:stats.innerPairs?"anchors-inner":stats.liftedPairs?"anchors-lifted":"anchors",rows:[...rowGroups.keys()]};
   }
   function completionSignal(a,boundary=learned?.parent,eligible=visible){
     // A structural turn has an already verified sibling boundary; don't
@@ -800,7 +835,7 @@
       "; с aria-label="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[aria-label],[role=button][aria-label]").length,0)+
       "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+
       "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0)+
-      "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет"):"не требовался")+
+      "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет")+"; внутренние пары="+info.anchor.innerPairs+"; внутренние части="+info.anchor.innerParts:"не требовался")+
       "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);
   }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,read,watch,diagnose,same,beginCalibration});

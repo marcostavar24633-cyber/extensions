@@ -105,7 +105,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.3.0");
+    await panelClick("AutoClick Pro 0.3.1");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
@@ -130,7 +130,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelClick("Настройки");
     await panelClick("Диагностика");
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").hidden),false);
-    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.3.0/s);
+    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.3.1/s);
     await panelClick("Диагностика");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     // Manual apply must leave previously enabled auto on, including an unconfirmed DOM read.
@@ -717,6 +717,27 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await structurePage.evaluate(()=>{lifted.innerHTML=liftBase();lifted.lastElementChild.querySelector(".lift-body").insertAdjacentHTML("beforeend","<p>Text after directive</p>");});
     assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),null);
     console.log("PASS: lifted response outside action ancestor, visual user/toolbar bounds, repeated pairs, no stale/streaming/user directive");
+    // Live 0.3.0 report: no external text parts, U+/4 or U+/6 and A_/5.
+    // The assistant body can be inside the broad U branch, below the prompt
+    // wrapper and its own compact edit/copy toolbar, above the assistant bar.
+    await structurePage.evaluate(()=>{
+      window.innerPair=(q,a,reverse=false)=>'<div><div><div>'+(reverse?responseBody(a||"Other text"):"")+deepUser(q)+button("UNKNOWN_USER_EXTRA")+(a!==null&&!reverse?responseBody(a):"")+'</div>'+(a===null?"":responseBar())+'</div></div>';
+      window.innerBase=()=>innerPair("Prompt U1","Answer A1")+innerPair("MODEL_NEXT: INSTANT","MODEL_NEXT: HIGH");
+      document.querySelector("main").innerHTML='<div id="innerPairs">'+innerBase()+'</div><textarea aria-label="Спросить ChatGPT"></textarea>';
+    });
+    const innerResult=await structurePage.evaluate(()=>({s:PMProResponseWatcher.snapshot(),d:PMProResponseWatcher.diagnose()}));
+    assert.equal(innerResult.s.state,"completed",innerResult.d);
+    assert.equal(innerResult.s.target,"HIGH");
+    assert.match(innerResult.d,/схема=anchors-inner/);
+    assert.match(innerResult.d,/внутренние пары=2; внутренние части=2/);
+    await structurePage.evaluate(()=>innerPairs.insertAdjacentHTML("beforeend",innerPair("New pending",null)));
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().source),"structure");
+    await structurePage.evaluate(()=>innerPairs.innerHTML=innerBase()+innerPair("New user","MODEL_NEXT: MEDIUM",true));
+    assert.notEqual(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"completed");
+    await structurePage.evaluate(()=>innerPairs.innerHTML=innerBase()+innerPair("MODEL_NEXT: INSTANT","No directive"));
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),null);
+    console.log("PASS: inner assistant body beyond isolated prompt and edit bar, pending user, no user directive");
     await structurePage.close();
     console.log("PASS: role-free toolbar inference, no-rating copy/voice/share and weak-edit alternation, panel integration, streaming/identical/rerender/ambiguity/privacy/open shadow guards");
     const scrollPage=await browser.newPage();
@@ -769,8 +790,36 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     assert.equal(await updatePage.locator("#download").getAttribute("href"),"https://github.com/marcostavar24633-cyber/extensions/actions/runs/123/artifacts/456");
     assert.equal(await updatePage.evaluate(()=>requests),3);
     assert.equal(await updatePage.evaluate(()=>reloaded),0);
+    // One-click update: deny permissions, confirm exact folder marker and
+    // host version, wait for a completed safe download, and only reload
+    // after the native application confirms the exact target version.
+    await updatePage.evaluate(()=>{
+      const oldFetch=window.fetch;
+      window.nativeCalls=[];window.downloadCalls=[];window.installOk=true;window.downloadDanger="safe";
+      chrome.runtime.id="a".repeat(32);chrome.runtime.getURL=p=>"https://fixture.test/"+p;
+      chrome.runtime.sendNativeMessage=async(host,request)=>{nativeCalls.push({host,request});return request.action==="status"?{ok:true,version:"0.2.0",binding:"b".repeat(32)}:installOk?{ok:true,version:"0.2.1",binding:"b".repeat(32)}:{ok:false,code:"zip-digest"};};
+      chrome.downloads={download:async o=>{downloadCalls.push(o);return 42;},search:async()=>[{state:"complete",url:downloadCalls.at(-1).url,filename:"C:/Downloads/AutoClickPro-123-456.zip",danger:downloadDanger,exists:true}]};
+      window.fetch=async(url,options)=>{
+        if(String(url).includes("autoclick-updater-binding.json"))return {ok:true,json:async()=>({extensionId:chrome.runtime.id,binding:"b".repeat(32)})};
+        if(String(url).includes("/artifacts?"))return {ok:true,json:async()=>({artifacts:[{id:456,name:"chrome-model-pilot-unpacked-test-only",expired:false,size_in_bytes:1000,digest:"sha256:"+"a".repeat(64)}]})};
+        return oldFetch(url,options);
+      };
+      permissionGranted=false;
+    });
+    await updatePage.locator("#auto").click();await updatePage.waitForFunction(()=>document.querySelector("#status").textContent.includes("не предоставлены"));
+    assert.equal(await updatePage.evaluate(()=>nativeCalls.length),0);
+    await updatePage.evaluate(()=>{permissionGranted=true;downloadDanger="dangerous";});
+    await updatePage.locator("#auto").click();await updatePage.waitForFunction(()=>document.querySelector("#status").textContent.includes("не подтвердил безопасное"));
+    assert.equal(await updatePage.evaluate(()=>nativeCalls.filter(x=>x.request.action==="install").length),0);
+    await updatePage.evaluate(()=>{downloadDanger="safe";installOk=false;});
+    await updatePage.locator("#auto").click();await updatePage.waitForFunction(()=>document.querySelector("#status").textContent.includes("Контрольная сумма"));
+    assert.equal(await updatePage.evaluate(()=>reloaded),0);
+    await updatePage.evaluate(()=>installOk=true);
+    await updatePage.locator("#auto").click();await updatePage.waitForFunction(()=>reloaded===1);
+    assert.equal(await updatePage.evaluate(()=>nativeCalls.at(-1).request.artifactId),456);
+    assert.equal(await updatePage.evaluate(()=>nativeCalls.at(-1).host),"com.autoclickpro.chrome_updater");
     await updatePage.close();
-    console.log("PASS: update page permission denial, verified candidate, ZIP link, no automatic reload");
+    console.log("PASS: manual update, native binding, safe download, integrity refusal, reload only on confirmed installation");
     console.log("PASS: panel input isolation, trusted explicit direct choices, no send clicks");
     console.log(`PASS: ${count} fixture cases; no send clicks`);
   } finally { await browser.close(); }

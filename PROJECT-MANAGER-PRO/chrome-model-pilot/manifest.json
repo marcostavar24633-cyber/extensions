@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AutoClick Pro — Chrome MODEL_NEXT (pilot)",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Локальная проверка и выбор модели в активном ChatGPT. Не отправляет сообщения.",
   "minimum_chrome_version": "114",
   "content_scripts": [
@@ -35,5 +35,9 @@
   },
   "action": {
     "default_title": "AutoClick Pro — обновления"
-  }
+  },
+  "optional_permissions": [
+    "downloads",
+    "nativeMessaging"
+  ]
 }
