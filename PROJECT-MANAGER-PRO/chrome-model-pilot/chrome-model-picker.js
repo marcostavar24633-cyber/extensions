@@ -44,11 +44,58 @@
     return attrs(e).some(v => knownPlaceholder.has(v)) ||
       [...e.querySelectorAll("[data-placeholder]")].some(x => attrs(x).some(v => knownPlaceholder.has(v)));
   }
-  function editorCandidates() {
-    const known = all(document, inputs).filter(e => e.matches(editables));
-    const placeholder = all(document, editables).filter(placeholderMatch);
-    return [...new Set([...known,...placeholder])];
+  // 0.3.4 physical report: exactly one visible editable, but neither old
+  // ID nor placeholder. Require independent proof of its composer: a real
+  // model opener in the same bounded, transcript-free subtree. A lone
+  // arbitrary editable is never sufficient (e.g. title or message edit).
+  const transcriptActions=new Set(["copy","copy message","копировать","копировать сообщение",
+    "edit","edit message","редактировать","редактировать сообщение","изменить сообщение",
+    "good response","bad response","хороший ответ","плохой ответ","share","поделиться"]);
+  const transcriptSelector="[data-message-author-role],article[data-turn],[data-testid^='conversation-turn-'],[data-testid='copy-turn-action-button'],[data-testid='edit-message-button']";
+  function spansTranscript(p){
+    return !!p.querySelector(transcriptSelector)||all(p,"button,[role='button']").some(b=>
+      names(b).some(n=>transcriptActions.has(n)));
   }
+  function safeEditor(e){
+    return e&&enabled(e)&&!e.readOnly&&!e.closest("nav,aside,header,[role='navigation'],[role='complementary'],"+menus+","+transcriptSelector);
+  }
+  function composerScopes(e){
+    const result=[];
+    for(let p=e.parentElement,i=0;p&&i<18;p=p.parentElement,i++){
+      if(p.matches("main,[role='main'],body,html,nav,aside")||spansTranscript(p)||
+         all(p,editables).some(other=>other!==e&&!e.contains(other)))break;
+      result.push(p);
+    }
+    return result;
+  }
+  function modelControl(b){
+    const n=names(b),exact=level(b);
+    return enabled(b)&&(exact||n.some(x=>["select model","выбрать модель","выбор модели"].includes(x)))&&
+      (!n.some(x=>["instant","medium","средний","high","высокий"].includes(x))||
+        b.hasAttribute("aria-controls")||b.getAttribute("aria-haspopup")==="menu")&&!b.closest(menus);
+  }
+  function composerModel(e){
+    for(const p of composerScopes(e)){
+      const candidates=all(p,"button,[role='button']").filter(modelControl);
+      if(candidates.length>1)return {button:null,reason:"ambiguous-model-control"};
+      if(candidates.length===1)return {button:candidates[0],reason:"composer-model-confirmed"};
+    }
+    return {button:null,reason:"model-control-outside-composer"};
+  }
+  function editorAudit(){
+    const known=[...new Set([...all(document,inputs).filter(e=>e.matches(editables)),...all(document,editables).filter(placeholderMatch)])];
+    if(known.length)return {candidates:known,reason:"known-id-or-label"};
+    const visibleEdits=all(document,editables);
+    // Reject competing fields even if one is a simple editable. Never search
+    // an iframe or unknown closed shadow root or guess from screen position.
+    if(visibleEdits.length!==1)return {candidates:[],reason:"unnamed-editor-not-unique"};
+    const e=visibleEdits[0];
+    if(!safeEditor(e))return {candidates:[],reason:"unnamed-editor-unsafe-context"};
+    const proof=composerModel(e);
+    if(!proof.button)return {candidates:[],reason:proof.reason};
+    return {candidates:[e],reason:"unique-editor-with-model-control"};
+  }
+  function editorCandidates(){return editorAudit().candidates;}
   function editor() {
     const list = editorCandidates();
     return list.length === 1 ? list[0] : null;
@@ -65,21 +112,9 @@
   }
   function idle() { return editorIssue() === null; }
   function preflight() { return contextIssue() || editorIssue(); }
-  function opener() {
-    const e = editor();
-    if (!e) return null;
-    // Do not search the whole document, the transcript, or arbitrary buttons.
-    for (let p = e.parentElement, i = 0; p && i < 7; p = p.parentElement, i++) {
-      if (p.matches("main,body,html") || p.querySelector("[data-message-author-role]")) break;
-      const candidates = all(p, "button,[role='button']").filter(b =>
-        enabled(b) && (level(b) || names(b).some(n => ["select model","выбрать модель","выбор модели"].includes(n))) &&
-        (!names(b).some(n => ["instant","medium","средний","high","высокий"].includes(n)) ||
-          b.hasAttribute("aria-controls") || b.getAttribute("aria-haspopup")==="menu") &&
-        !b.closest(menus));
-      if (candidates.length > 1) return null;
-      if (candidates.length === 1) return candidates[0];
-    }
-    return null;
+  function opener(){
+    const e=editor();
+    return e?composerModel(e).button:null;
   }
   const selected = e => e.getAttribute("aria-checked") === "true" || e.getAttribute("aria-selected") === "true";
   function menuFor(button) {
@@ -338,7 +373,7 @@
     const exactModels = all(document, "button,[role='button']").filter(e => level(e));
     const popup=b&&sliderPopup(b),autoReason=popup?presetAudit(popup):{points:null,reason:b?"model-popup-not-open-or-unrecognized":"model-opener-not-found"};
     const stored=!!(calibration&&validPoints(calibration.points));
-    return `DOM: редакторы=${n(visibleEdit)}; ID=${n(all(document,inputs))}; метка=${n(visibleEdit.filter(placeholderMatch))}; кандидаты=${n(editorCandidates())}; кнопки модели=${n(exactModels)}; меню=${n(containers)}; ползунки=${n(sliders)}; варианты=${n(candidates)}; автопривязка=${autoReason.points?'да':'нет'}; причина=${autoReason.reason}; ${autoReason.details||""} сохранённая калибровка=${stored?'да':'нет'}; последняя привязка=${lastBinding}; команда=${lastQuickReason}; модель=${(b && level(b)) || 'unknown'}`;
+    return `DOM: редакторы=${n(visibleEdit)}; ID=${n(all(document,inputs))}; метка=${n(visibleEdit.filter(placeholderMatch))}; кандидаты=${n(editorCandidates())}; редактор-причина=${editorAudit().reason}; кнопки модели=${n(exactModels)}; меню=${n(containers)}; ползунки=${n(sliders)}; варианты=${n(candidates)}; автопривязка=${autoReason.points?'да':'нет'}; причина=${autoReason.reason}; ${autoReason.details||""} сохранённая калибровка=${stored?'да':'нет'}; последняя привязка=${lastBinding}; команда=${lastQuickReason}; модель=${(b && level(b)) || 'unknown'}`;
   }
   async function choose(target, allowed = () => true, bindOnly=false) {
     await storageReady;
@@ -427,14 +462,7 @@
   const sendLabels=new Set(["send","send message","send prompt","отправить","отправить сообщение","отправить запрос"]);
   const stopControls="[data-testid='stop-button'],button[aria-label='Stop generating'],button[aria-label='Остановить генерацию'],button[aria-label='Остановить'],button[aria-label='Stop']";
   const attachmentControls="[data-testid*='attachment'],[data-testid*='upload-preview'],[data-testid*='file-preview'],button[aria-label^='Remove attachment'],button[aria-label^='Удалить вложение']";
-  function composerChain(e){
-    const parents=[];
-    for(let p=e.parentElement,i=0;p&&i<12;p=p.parentElement,i++){
-      if(p.matches("main,body,html")||p.querySelector("[data-message-author-role],article[data-turn]")||all(p,editables).some(other=>other!==e&&!e.contains(other)))break;
-      parents.push(p);
-    }
-    return parents;
-  }
+  function composerChain(e){return composerScopes(e);}
   function sendButton(e){
     const buttons=[...new Set(composerChain(e).flatMap(p=>all(p,"button,[role='button']").filter(b=>!b.closest(menus)&&
         (b.getAttribute("data-testid")==="send-button"||names(b).some(n=>sendLabels.has(n))))))];

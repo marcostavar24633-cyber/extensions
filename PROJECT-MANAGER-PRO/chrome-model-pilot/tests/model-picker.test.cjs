@@ -105,7 +105,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.3.3");
+    await panelClick("AutoClick Pro 0.3.4");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=340));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
@@ -130,7 +130,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelClick("Настройки");
     await panelClick("Диагностика");
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").hidden),false);
-    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.3.3/s);
+    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.3.4/s);
     await panelClick("Диагностика");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=340));
     // Manual apply must leave previously enabled auto on, including an unconfirmed DOM read.
@@ -210,12 +210,12 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       await panelPage.waitForFunction(()=>document.getElementById("pmp-chrome-model-pilot").style.left!=="");
     }
     await reloadPanel();
-    await panelClick("AutoClick Pro 0.3.3");
+    await panelClick("AutoClick Pro 0.3.4");
     assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(b=>b.textContent==="Автовыбор: вкл")?.getAttribute("aria-pressed")),"true");
     assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(b=>b.textContent==="Автопрокрутка: вкл")?.getAttribute("aria-pressed")),"true");
     await panelClick("Автовыбор: вкл");await panelClick("Автопрокрутка: вкл");
     await panelPage.waitForFunction(()=>localStorage.chromeAutoSelectEnabledV1==="false"&&localStorage.chromeAutoScrollEnabledV1==="false");
-    await panelClick("AutoClick Pro 0.3.3");
+    await panelClick("AutoClick Pro 0.3.4");
     const handle=await panelPage.evaluate(()=>{
       const host=document.getElementById("pmp-chrome-model-pilot");
       const box=fixturePilot.querySelector(".handle").getBoundingClientRect();
@@ -232,9 +232,9 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
         fixturePilot.querySelector("section").hidden,clicks.send,Object.keys(localStorage).sort(),
         [...fixturePilot.querySelectorAll("button")].filter(b=>/Автовыбор: выкл|Автопрокрутка: выкл/.test(b.textContent)).length];
     }),["180px","130px","",true,0,["chromeAutoScrollEnabledV1","chromeAutoSelectEnabledV1","compactPanelPositionV1"],2]);
-    await panelClick("AutoClick Pro 0.3.3");await panelClick("Автовыбор: выкл");await panelClick("Автопрокрутка: выкл");
+    await panelClick("AutoClick Pro 0.3.4");await panelClick("Автовыбор: выкл");await panelClick("Автопрокрутка: выкл");
     await panelPage.waitForFunction(()=>localStorage.chromeAutoSelectEnabledV1==="true"&&localStorage.chromeAutoScrollEnabledV1==="true");
-    await panelClick("AutoClick Pro 0.3.3");
+    await panelClick("AutoClick Pro 0.3.4");
     await reloadPanel();
     assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].filter(b=>/Автовыбор: вкл|Автопрокрутка: вкл/.test(b.textContent)).length),2);
     await panelPage.evaluate(()=>history.pushState({},"","/c/other"));
@@ -244,10 +244,12 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelPage.close();
     // Isolated quick-command fixture: only a trusted panel click may send;
     // no old reply, arbitrary payload, double click, draft, busy or duplicate button.
-    for(const modern of [false,true]){
+    for(const layout of ["legacy","modern","unnamed"]){
+      const modern=layout!=="legacy";
       const q=await browser.newPage();
       await q.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:fixture({modern})}));
       await q.goto(url);await q.bringToFront();
+      if(layout==="unnamed")await q.evaluate(()=>document.querySelector("[contenteditable=true]").removeAttribute("aria-label"));
       await q.evaluate(()=>{
         const attach=Element.prototype.attachShadow;
         Element.prototype.attachShadow=function(options){const z=attach.call(this,options);if(this.id==="pmp-chrome-model-pilot")window.fixturePilot=z;return z;};
@@ -257,11 +259,12 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       });
       for(const f of require("../manifest.json").content_scripts[0].js)
         await q.addScriptTag({path:f==="model-picker.js"?source:path.resolve(__dirname,"..",f)});
+      if(layout==="unnamed")assert.match(await q.evaluate(()=>PMProModelPicker.diagnose()),/ID=0; метка=0; кандидаты=1; редактор-причина=unique-editor-with-model-control/);
       const press=async(label,trusted=true)=>{
         const xy=await q.evaluate(([label,trusted])=>{const b=[...fixturePilot.querySelectorAll("button")].find(x=>x.textContent===label);if(!trusted){b.click();return null;}const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2];},[label,trusted]);
         if(xy)await q.mouse.click(...xy);
       };
-      await press("AutoClick Pro 0.3.3");
+      await press("AutoClick Pro 0.3.4");
       await press("П · Продолжай",false);
       await q.waitForTimeout(150);
       assert.deepEqual(await q.evaluate(()=>delivered),[]);
@@ -299,6 +302,40 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       await q.close();
     }
     console.log("PASS: trusted quick commands, exact Cyrillic in both editors, draft/busy/ambiguous send refusal, no retry");
+    // Physical 0.3.3 report: one nameless editor, one known model opener.
+    // A valid shared composer passes; a lone editable or transcript edit never does.
+    for(const scenario of ["valid","orphan","duplicate","transcript","modal"]){
+      const page=await browser.newPage();
+      await page.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:fixture({modern:true})}));
+      await page.goto(url);await page.bringToFront();
+      await page.evaluate(scenario=>{
+        const e=document.querySelector("[contenteditable=true]"),composer=document.querySelector("#composer");
+        e.removeAttribute("aria-label");
+        if(scenario==="orphan"){const main=document.createElement("main");document.body.append(main);main.append(e);}
+        if(scenario==="duplicate"){const other=e.cloneNode();composer.append(other);}
+        if(scenario==="transcript")composer.insertAdjacentHTML("beforeend",'<button aria-label="Edit message">Edit</button><button aria-label="Copy">Copy</button>');
+        if(scenario==="modal")composer.setAttribute("role","dialog");
+        if(scenario==="valid"){
+          document.querySelector("#model-menu").insertAdjacentHTML("beforeend",'<button role="menuitemradio">High</button>');
+          // Model button remains in the same composer, even after a deeper
+          // wrapper change; the precise model menu is still checked separately.
+          for(let i=0;i<9;i++){const wrapper=document.createElement("div");e.replaceWith(wrapper);wrapper.append(e);}
+        }
+      },scenario);
+      await page.addScriptTag({path:source});
+      if(scenario==="valid"){
+        assert.match(await page.evaluate(()=>PMProModelPicker.diagnose()),/ID=0; метка=0; кандидаты=1; редактор-причина=unique-editor-with-model-control/);
+        assert.match(await page.evaluate(()=>PMProModelPicker.autoBind()),/Штатное меню всех трёх моделей распознано/);
+        await page.evaluate(()=>{document.querySelector("#model-menu").hidden=true;document.querySelector("#model").setAttribute("aria-expanded","false");});
+        assert.equal(await page.evaluate(()=>PMProModelPicker.choose("medium")),"Подтверждено: medium");
+      }else{
+        assert.match(await page.evaluate(()=>PMProModelPicker.autoBind()),/Редактор не распознан/);
+        assert.deepEqual(await page.evaluate(()=>clicks),{menu:0,option:0,send:0});
+      }
+      assert.equal(await page.evaluate(()=>clicks.send),0);
+      await page.close();
+    }
+    console.log("PASS: anonymous editor with independently verified composer; orphan, duplicate, transcript editing and modal refused");
     // Custom rail without role=slider: trusted manual calibration then bounded test gesture.
     const railPage=await browser.newPage();
     await railPage.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:`<!doctype html><html><body>
