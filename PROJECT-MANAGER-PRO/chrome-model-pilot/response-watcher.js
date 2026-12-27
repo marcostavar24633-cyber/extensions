@@ -563,7 +563,8 @@
       "\nДействия в main: copy="+countAction("copy")+"; edit="+(countAction("edit")+countAction("edit-message"))+"; up="+countAction("up")+"; down="+countAction("down")+"; voice="+countAction("voice")+"; share="+countAction("share")+"; regenerate="+countAction("regenerate")+"; more="+countAction("more")+"; rate="+countAction("rate")+"; stop="+countAction("stop")+"; icon-only="+controls.filter(x=>x.proof==="icon").length+"; скрытые hover="+controls.filter(x=>!x.shown).length+"; кнопки="+scopes.reduce((n,r)=>n+r.querySelectorAll(controlSelector).length,0)+
       "; с aria-label="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[aria-label],[role=button][aria-label]").length,0)+
       "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+
-      "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0);
+      "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0)+
+      "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);
   }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,read,watch,diagnose,same,beginCalibration});
 })();
