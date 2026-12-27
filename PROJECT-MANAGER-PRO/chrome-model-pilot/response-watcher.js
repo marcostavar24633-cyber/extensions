@@ -12,7 +12,7 @@
   const roles=legacyRoles+","+altRoles;
   const outside="nav,aside,header,footer,form,dialog,[role=dialog],[role=menu],[role=navigation],pre,code,blockquote,textarea,[contenteditable]";
   let learned=null, teaching=false;
-  let detected=new WeakMap(), completionRoots=new WeakMap(), pairRoots=new WeakMap(), discovery={source:"none",reason:"not-scanned",candidates:0,examined:0,shadows:0};
+  let detected=new WeakMap(), completionRoots=new WeakMap(), pairRoots=new WeakMap(), responseParts=new WeakMap(), discovery={source:"none",reason:"not-scanned",candidates:0,examined:0,shadows:0};
   const mainSelector="main,[role='main']";
   const signature=e=>e.tagName+"|"+[...e.classList].sort().join(" ");
   function semanticRole(e){
@@ -80,7 +80,7 @@
     return {found:true,list};
   }
   function turns(duringSelection=false){
-    detected=new WeakMap();completionRoots=new WeakMap();pairRoots=new WeakMap();discovery={source:"none",reason:"turn-role-not-recognized",candidates:0,examined:0,shadows:0};
+    detected=new WeakMap();completionRoots=new WeakMap();pairRoots=new WeakMap();responseParts=new WeakMap();discovery={source:"none",reason:"turn-role-not-recognized",candidates:0,examined:0,shadows:0};
     const eligible=duringSelection?present:visible;
     const mains=[...document.querySelectorAll(mainSelector)].filter(e=>eligible(e)&&!e.parentElement?.closest(mainSelector));
     if(mains.length>1){discovery.reason="ambiguous-main";return [];}
@@ -104,14 +104,21 @@
     }
     if(!mains.length)return [];
     const discovered=scopes.flatMap(s=>structuralCandidates(s,eligible));
-    if(discovered.some(c=>c.layout==="grouped-rejected")){
-      discovery.reason="grouped-transcript-ambiguous";return [];
-    }
+    const rejected=discovered.some(c=>c.layout==="grouped-rejected");
     const groupedCandidates=discovered.filter(c=>c.layout==="grouped");
     // A flat pair discovered inside a verified grouped transcript is not a
     // separate transcript. Only exact matching nodes/roles may be absorbed.
-    const candidates=discovered.filter(c=>c.layout==="grouped"||!groupedCandidates.some(g=>
-      g.rows.some(row=>row.contains(c.parent))&&c.entries.every(([e,r])=>g.entries.some(([n,role])=>n===e&&role===r))));
+    let candidates=discovered.filter(c=>c.layout!=="grouped-rejected"&&(c.layout==="grouped"||!groupedCandidates.some(g=>
+      g.rows.some(row=>row.contains(c.parent))&&c.entries.every(([e,r])=>g.entries.some(([n,role])=>n===e&&role===r)))));
+    // A strict anchor-first fallback is independent of the immediate sibling
+    // shape. Do not use it to resolve two competing verified transcripts.
+    if(!candidates.length||rejected){
+      const anchored=scopes.map(s=>anchorTranscript(s,eligible)).filter(Boolean);
+      if(anchored.length===1&&(!candidates.length||candidates.every(c=>
+        anchored[0].rows.some(row=>row.contains(c.parent))&&c.entries.every(([e,r])=>anchored[0].entries.some(([n,role])=>n===e&&role===r)))))candidates=anchored;
+      else if(rejected){discovery.reason="grouped-transcript-ambiguous";return [];}
+      else if(anchored.length>1)candidates=anchored;
+    }
     discovery.candidates=candidates.length;
     if(candidates.length!==1){
       discovery.reason=candidates.length?"ambiguous-transcript":
@@ -119,7 +126,7 @@
       return [];
     }
     const chosen=candidates[0];
-    for(const [e,r,completion,row] of chosen.entries){detected.set(e,r);if(completion)completionRoots.set(e,completion);if(row)pairRoots.set(e,row);}
+    for(const [e,r,completion,row,parts] of chosen.entries){detected.set(e,r);if(completion)completionRoots.set(e,completion);if(row)pairRoots.set(e,row);if(parts)responseParts.set(e,parts);}
     discovery.container=chosen.parent;discovery.layout=chosen.layout||"flat";
     discovery.source="structure";discovery.reason=chosen.pending?"unknown-streaming-tail":"ok";
     return chosen.entries.map(([e])=>e);
@@ -402,6 +409,107 @@
     }
     return result;
   }
+  // Resolve compact local action bars before climbing message ancestors.
+  // Never combine a user's copy with a distant assistant's rating.
+  function anchorTranscript(scope,eligible){
+    const controls=actions(scope,eligible,true),bars=new Map();
+    const stats={user:0,assistant:0,sequence:"",rows:0,parts:0,reason:"anchor-missing",outline:""};
+    discovery.anchor=stats;
+    if(controls.length>1200){stats.reason="anchor-budget";return null;}
+    for(const x of controls){
+      if(x.kind!=="edit-message"&&x.kind!=="copy")continue;
+      for(let e=x.b.parentElement,depth=0;e&&e!==scope&&depth<8;e=e.parentElement,depth++){
+        if(e.querySelectorAll(controlSelector).length>12||contentPresent(e))break;
+        const t=toolbar(e,eligible);
+        if(t.conflict)break;
+        if(t.all.filter(a=>a.kind==="copy").length!==1)continue;
+        const r=x.kind==="edit-message"&&t.user&&t.all.some(a=>a.kind==="edit-message")?"user":
+          x.kind==="copy"&&t.assistant?"assistant":null;
+        if(r){bars.set(e,r);break;}
+      }
+    }
+    const ordered=[...bars].map(([e,r])=>({e,r})).sort((a,b)=>a.e.compareDocumentPosition(b.e)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
+    stats.user=ordered.filter(a=>a.r==="user").length;stats.assistant=ordered.filter(a=>a.r==="assistant").length;
+    stats.sequence=ordered.slice(-16).map(a=>a.r==="user"?"U":"A").join("");
+    const fail=reason=>{stats.reason=reason;return null;};
+    if(stats.assistant<2||stats.user<2)return fail("anchor-too-few-pairs");
+    if(ordered.length>120||ordered.some((a,i)=>i>0&&a.r===ordered[i-1].r||i===0&&a.r!=="user")||
+      ordered.some((a,i)=>ordered.some((b,j)=>i!==j&&a.e.contains(b.e))))return fail("anchor-order-conflict");
+    function common(nodes){
+      for(let e=nodes[0],i=0;e&&i<36;e=e.parentElement,i++)if(nodes.every(n=>e.contains(n)))return e;
+      return null;
+    }
+    function branch(root,node){
+      for(let e=node,i=0;e&&i<36;e=e.parentElement,i++)if(e.parentElement===root)return e;
+      return null;
+    }
+    const parent=common(ordered.map(a=>a.e));
+    if(!parent||parent===scope||blocked(parent,outside)||parent.querySelector("textarea,[contenteditable=true],[contenteditable=plaintext-only],nav,[role=navigation],form"))
+      return fail("anchor-transcript-boundary");
+    const shown=e=>eligible(e);
+    const hasText=e=>shown(e)&&contentPresent(e);
+    const bareText=e=>[...e.childNodes].some(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim());
+    const meaningful=e=>hasText(e)||shown(e)&&(e.matches(controlSelector)||e.querySelector(controlSelector+",img,svg,canvas,video,iframe"));
+    const rowGroups=new Map();
+    for(const a of ordered){
+      const row=branch(parent,a.e);if(!row)return fail("anchor-row-boundary");
+      if(!rowGroups.has(row))rowGroups.set(row,[]);rowGroups.get(row).push(a);
+    }
+    stats.rows=rowGroups.size;
+    // Report only counts, role symbols and text-presence bits, no content,
+    // selectors, aria values, class names, URL, account or conversation IDs.
+    const shape=e=>[...e.children].filter(shown).slice(0,16).map(n=>{
+      const found=ordered.filter(a=>n.contains(a.e)).map(a=>a.r==="user"?"U":"A").join("");
+      return (found||"-")+(hasText(n)?"+":"_")+"/"+Math.min(n.querySelectorAll(controlSelector).length,99);
+    }).join(",");
+    stats.outline=[...rowGroups].slice(-4).map(([row,group])=>{
+      const b=group.length===2?common(group.map(a=>a.e)):row;
+      return b?shape(b):"-";
+    }).join(" | ");
+    // All meaningful direct rows must belong to the same verified transcript;
+    // no silently skipped later content or second competing transcript.
+    if(bareText(parent)||[...parent.children].some(e=>meaningful(e)&&!rowGroups.has(e)))return fail("anchor-extra-transcript-row");
+    const entries=[];let pending=false,completed=0;
+    for(const [row,group] of rowGroups){
+      if(group.length===1&&group[0].r==="user"&&row===Array.from(rowGroups.keys()).at(-1)&&hasText(row)){
+        entries.push([row,"user",null,row]);pending=true;continue;
+      }
+      if(group.length!==2||group[0].r!=="user"||group[1].r!=="assistant")return fail("anchor-pair-order");
+      const u=group[0].e,a=group[1].e,boundary=common([u,a]);
+      if(!boundary||!row.contains(boundary)||bareText(boundary))return fail("anchor-pair-boundary");
+      // Outermost wrappers around the pair must not hide extra text.
+      for(let e=boundary;e!==row;e=e.parentElement){
+        const p=e.parentElement;
+        if(!p||bareText(p)||[...p.children].some(n=>n!==e&&hasText(n)))return fail("anchor-extra-pair-content");
+      }
+      const ub=branch(boundary,u),ab=branch(boundary,a),children=[...boundary.children].filter(shown);
+      const ui=children.indexOf(ub),ai=children.indexOf(ab);
+      if(ui<0||ai<=ui||!hasText(ub))return fail("anchor-user-body");
+      if(children.slice(0,ui).some(hasText)||children.slice(ai+1).some(hasText))return fail("anchor-outside-pair-content");
+      const parts=children.slice(ui+1,ai).filter(hasText);
+      // Gather the complete response path BEFORE the locally verified
+      // assistant toolbar, even if its body is spread across several blocks.
+      // Extra UI buttons without a role anchor do not by themselves erase
+      // an otherwise proven body. Never include the user branch or toolbar.
+      const nested=[];
+      for(let e=a;e!==ab;e=e.parentElement){
+        const p=e.parentElement;if(!p||bareText(p))return fail("anchor-unbounded-text");
+        const siblings=[...p.children].filter(shown),i=siblings.indexOf(e);
+        if(i<0||siblings.slice(i+1).some(hasText))return fail("anchor-after-toolbar-text");
+        nested.unshift(...siblings.slice(0,i).filter(hasText));
+      }
+      parts.push(...nested);
+      if(!parts.length||parts.length>64||parts.some(n=>n.contains(u)||n.contains(a)||
+        actions(n,eligible,true).some(x=>["edit-message","edit","up","down","rate"].includes(x.kind))))return fail("anchor-assistant-body");
+      // The last body element is only an in-memory identity; all isolated
+      // body segments are read together and checked again before selection.
+      entries.push([ub,"user",null,row],[parts.at(-1),"assistant",a,row,parts]);
+      completed++;stats.parts+=parts.length;
+    }
+    if(completed<2)return fail("anchor-too-few-pairs");
+    stats.reason="ok";
+    return {parent,entries,pending,layout:"anchors",rows:[...rowGroups.keys()]};
+  }
   function completionSignal(a,boundary=learned?.parent,eligible=visible){
     // A structural turn has an already verified sibling boundary; don't
     // borrow another response's copy button from a shared ancestor.
@@ -455,24 +563,25 @@
     if(!list.length)return {state:"waiting",user:null,reply:null,reason:"turn-role-not-recognized",discovery:discovery.reason,source};
     if(role(last)!=="assistant"||(!duringSelection&&!visible(last)))return {state:"waiting",user:key(user),userNode,container,reply:null,source,reason:"assistant-turn-not-visible"};
     const reply=key(last);
-    if(busy(last,duringSelection?present:visible))return {state:"generating",user:key(user),userNode,container,reply,node:last,source};
+    const parts=responseParts.get(last)||[last],elig=duringSelection?present:visible;
+    if(parts.some(e=>busy(e,elig))||busy(completionRoots.get(last)||last,elig))return {state:"generating",user:key(user),userNode,container,reply,node:last,source};
     const signal=completionSignal(last,learned?.parent,duringSelection?present:visible);
     if((!duringSelection||source==="structure")&&!signal)return {state:"unconfirmed",user:key(user),userNode,container,reply,node:last,source,reason:"completion-marker-missing"};
     // Read the entire explicitly identified assistant turn, never a picked fragment.
-    const text=assistantText(last,signal);
+    const text=parts.map(e=>assistantText(e,signal)).join("\n");
     if(typeof text!=="string"||!text.trim()||text.length>100000)return {state:"unconfirmed",user:key(user),reply};
     // Exact command at the end of the assistant's own content; never use a user turn.
     // Rendered Markdown loses fence and quote syntax. Never treat those
     // descendants or interactive captions as model instructions.
     const parsed=PMProRecommendation.parse(text);
-    const unsafe=parsed&&[...last.querySelectorAll(excluded+",button,[role=button]")].some(e=>
-      /MODEL_NEXT:/.test(e.textContent||""));
+    const unsafe=parsed&&parts.some(part=>[part,...part.querySelectorAll(excluded+",button,[role=button]")].some(e=>
+      e.matches(excluded+",button,[role=button]")&&/MODEL_NEXT:/.test(e.textContent||"")));
     const target=unsafe?null:parsed;
     // Store only an ephemeral fingerprint for stability (not content or conversation IDs on disk).
     let hash=2166136261;for(let i=0;i<text.length;i++)hash=Math.imul(hash^text.charCodeAt(i),16777619);
-    return {state:"completed",user:key(user),userNode,container,reply,node:last,source,stamp:text.length+":"+String(hash>>>0),target,signal,completionRoot:completionRoots.get(last)||last,reason:unsafe?"directive-in-quote-code-or-control":null};
+    return {state:"completed",user:key(user),userNode,container,reply,node:last,source,stamp:text.length+":"+String(hash>>>0),target,signal,completionRoot:completionRoots.get(last)||last,parts,reason:unsafe?"directive-in-quote-code-or-control":null};
   }
-  const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.reply===b.reply&&(a.reply!==null||a.node===b.node)&&a.user===b.user&&a.stamp===b.stamp&&a.target===b.target&&(a.source!=="structure"||b.source==="structure"&&a.node===b.node&&a.container===b.container&&a.userNode===b.userNode&&a.completionRoot===b.completionRoot);
+  const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.reply===b.reply&&(a.reply!==null||a.node===b.node)&&a.user===b.user&&a.stamp===b.stamp&&a.target===b.target&&(a.source!=="structure"||b.source==="structure"&&a.node===b.node&&a.container===b.container&&a.userNode===b.userNode&&a.completionRoot===b.completionRoot&&a.parts.length===b.parts.length&&a.parts.every((p,i)=>p===b.parts[i]));
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   async function read(){
     const href=location.href,a=snapshot();
@@ -631,6 +740,7 @@
       "; с aria-label="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[aria-label],[role=button][aria-label]").length,0)+
       "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+
       "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0)+
+      "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет"):"не требовался")+
       "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);
   }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,read,watch,diagnose,same,beginCalibration});

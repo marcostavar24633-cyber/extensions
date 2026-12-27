@@ -105,7 +105,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.2.8");
+    await panelClick("AutoClick Pro 0.2.9");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
@@ -130,7 +130,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelClick("Настройки");
     await panelClick("Диагностика");
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").hidden),false);
-    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.2.8/s);
+    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.2.9/s);
     await panelClick("Диагностика");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     // Manual apply must leave previously enabled auto on, including an unconfirmed DOM read.
@@ -605,6 +605,56 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await structurePage.evaluate(()=>pairs.innerHTML=pairRow("Prompt 1","Answer 1",true)+pairRow("Prompt 2","MODEL_NEXT: MEDIUM",true));
     assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),"MEDIUM");
     console.log("PASS: repeated grouped pairs, separate assistant body/actions, stable row identity, streaming, ambiguity, no stale or user directive");
+    // Physical 0.2.8 report: user action chain is deeper than the answer
+    // chain; there are extra UI actions and a final user-only row. The
+    // anchor fallback must find a local bar first, not a fixed child count.
+    await structurePage.evaluate(()=>{
+      window.deepUser=t=>'<div><div><div><div><div><div><p>'+t+'</p><div><div>'+button("Скопировать сообщение")+button("Редактировать сообщение")+button("UNKNOWN_USER_ACTION")+'</div></div></div></div></div></div></div></div>';
+      window.extraBody=t=>'<div><p>Answer introduction</p>'+button("Поделиться")+'</div><div><p>'+t+'</p></div>';
+      window.deepPair=(q,a)=>'<div><div><div><div><div>'+deepUser(q)+(a===null?'':extraBody(a)+responseBar()+button("UNKNOWN_ROW_ACTION"))+'</div></div></div></div></div>';
+      window.anchorBase=()=>deepPair("Prompt 1","Answer 1")+deepPair("Prompt 2","MODEL_NEXT: HIGH");
+      document.querySelector("main").innerHTML='<div id="anchors">'+anchorBase()+deepPair("MODEL_NEXT: HIGH",null)+'</div><textarea aria-label="Спросить ChatGPT"></textarea>';
+    });
+    const anchorPending=await structurePage.evaluate(()=>({s:PMProResponseWatcher.snapshot(),d:PMProResponseWatcher.diagnose()}));
+    assert.equal(anchorPending.s.state,"waiting",anchorPending.d);
+    assert.equal(anchorPending.s.source,"structure",anchorPending.d);
+    assert.match(anchorPending.d,/схема=anchors/);
+    assert.match(anchorPending.d,/сообщения=5 \(user=3, assistant=2\)/);
+    assert.match(anchorPending.d,/Якорный поиск: user=3; assistant=2; порядок=UAUAU/);
+    assert.doesNotMatch(anchorPending.d,/Prompt 1|Answer introduction|UNKNOWN_ROW_ACTION/);
+    await structurePage.evaluate(()=>anchors.innerHTML=anchorBase());
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),"HIGH");
+    await structurePage.evaluate(()=>{window.anchorObserved=[];window.anchorWatch=PMProResponseWatcher.watch(()=>{},async(t,g)=>{if(!g())throw Error("stale anchor guard");anchorObserved.push(t);return "Подтверждено: "+t.toLowerCase();});});
+    await structurePage.waitForTimeout(1500);
+    assert.deepEqual(await structurePage.evaluate(()=>anchorObserved),[]);
+    await structurePage.evaluate(()=>anchors.insertAdjacentHTML("beforeend",deepPair("MODEL_NEXT: INSTANT",null)));
+    await structurePage.waitForTimeout(800);
+    await structurePage.evaluate(()=>{const b=anchors.lastElementChild.firstElementChild.firstElementChild.firstElementChild.firstElementChild;b.insertAdjacentHTML("beforeend",extraBody("MODEL_NEXT: MEDIUM"));document.querySelector("main").insertAdjacentHTML("beforeend",'<button id="anchorStop" aria-label="Stop generating"></button>');});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
+    await structurePage.evaluate(()=>anchors.lastElementChild.firstElementChild.firstElementChild.firstElementChild.firstElementChild.insertAdjacentHTML("beforeend",responseBar()+button("UNKNOWN_ROW_ACTION")));
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"generating");
+    await structurePage.waitForTimeout(1500);
+    assert.deepEqual(await structurePage.evaluate(()=>anchorObserved),[]);
+    await structurePage.evaluate(()=>anchorStop.remove());
+    await structurePage.waitForFunction(()=>anchorObserved.length===1,null,{timeout:6500});
+    assert.deepEqual(await structurePage.evaluate(()=>anchorObserved),["MEDIUM"]);
+    await structurePage.evaluate(()=>anchors.innerHTML=anchors.innerHTML);
+    await structurePage.waitForTimeout(1700);
+    assert.deepEqual(await structurePage.evaluate(()=>anchorObserved),["MEDIUM"]);
+    await structurePage.evaluate(()=>{anchorWatch.stop();anchors.innerHTML=anchorBase()+deepPair("MODEL_NEXT: HIGH","No directive");});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),null);
+    // A directive in an earlier block, followed by another part, cannot fire.
+    await structurePage.evaluate(()=>{const b=anchors.lastElementChild.firstElementChild.firstElementChild.firstElementChild.firstElementChild;b.children[1].querySelector("p").textContent="MODEL_NEXT: HIGH";});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),null);
+    // Quoted directives, unrecognized text AFTER the assistant bar, and a
+    // second transcript remain non-actionable.
+    await structurePage.evaluate(()=>{anchors.innerHTML=anchorBase();const b=anchors.lastElementChild.firstElementChild.firstElementChild.firstElementChild.firstElementChild;b.children[2].innerHTML="<blockquote>MODEL_NEXT: HIGH</blockquote>";});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),null);
+    await structurePage.evaluate(()=>{anchors.innerHTML=anchorBase();anchors.lastElementChild.firstElementChild.firstElementChild.firstElementChild.firstElementChild.insertAdjacentHTML("beforeend","<div>Unknown trailing text</div>");});
+    assert.notEqual(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"completed");
+    await structurePage.evaluate(()=>{anchors.innerHTML=anchorBase();anchors.insertAdjacentHTML("afterend","<div>"+anchorBase()+"</div>");});
+    assert.notEqual(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"completed");
+    console.log("PASS: anchor-first deep branches, two confirmed pairs plus pending request, multi-block read, no stale/quoted/user directive");
     await structurePage.close();
     console.log("PASS: role-free toolbar inference, no-rating copy/voice/share and weak-edit alternation, panel integration, streaming/identical/rerender/ambiguity/privacy/open shadow guards");
     const scrollPage=await browser.newPage();
