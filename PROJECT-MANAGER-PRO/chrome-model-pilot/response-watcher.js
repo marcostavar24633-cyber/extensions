@@ -26,6 +26,7 @@
   function turns(duringSelection=false){
     const eligible=e=>duringSelection?e.isConnected&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0:visible(e);
     const mains=[...document.querySelectorAll("main")].filter(eligible);
+    if(mains.length>1)return [];
     const scope=mains.length===1?mains[0]:document;
     const all=[...scope.querySelectorAll(roles)].filter(eligible);
     if(all.some(e=>!role(e)))return [];
@@ -59,17 +60,20 @@
     const t=owner?.getAttribute("data-testid");
     return /^conversation-turn-[a-z0-9_-]{1,128}$/i.test(t||"")?t+":"+role(e):nodeKey(e);
   }
-  const busy=()=>[...document.querySelectorAll("[data-testid='stop-button'],button,[role='button']")].some(b=>visible(b)&&(b.getAttribute("data-testid")==="stop-button"||
-    ["stop generating","остановить генерацию","stop","остановить"].includes(clean(b.getAttribute("aria-label")))));
+  const busy=last=>!!last.closest("[aria-busy=true],[data-is-streaming=true]")||!!last.querySelector("[aria-busy=true],[data-is-streaming=true],.result-streaming")||[...document.querySelectorAll("[data-testid='stop-button'],button,[role='button']")].some(b=>visible(b)&&(b.getAttribute("data-testid")==="stop-button"||
+    ["stop generating","stop response","остановить ответ","остановить генерацию","stop","остановить"].includes(clean(b.getAttribute("aria-label")))));
   const named=(b,set)=>set.includes(clean(b.getAttribute("aria-label")))||set.includes(clean(b.getAttribute("title")));
+  const copyNames=["copy","copy response","копировать","копировать ответ"];
+  const ratingNames=["good response","bad response","like","dislike","хороший ответ","плохой ответ","нравится","не нравится"];
+  const excluded="pre,code,blockquote,q,a,textarea,[contenteditable=true]";
   function completionSignal(a){
     for(let owner=a,i=0;owner&&i<12;owner=owner.parentElement,i++){
       if(owner.matches("main,body,html")||[...owner.querySelectorAll(roles)].some(e=>e!==a&&!a.contains(e)&&!e.contains(a)))break;
-      const buttons=[...owner.querySelectorAll("button,[role='button']")].filter(b=>visible(b)&&!b.closest("pre,code"));
+      const buttons=[...owner.querySelectorAll("button,[role='button']")].filter(b=>visible(b)&&!b.closest(excluded));
       const copy=buttons.some(b=>b.getAttribute("data-testid")==="copy-turn-action-button");
-      const generic=buttons.some(b=>named(b,["copy","copy response","копировать","копировать ответ"]));
+      const generic=buttons.some(b=>named(b,copyNames));
       const feedback=buttons.some(b=>["good-response-turn-action-button","bad-response-turn-action-button"].includes(b.getAttribute("data-testid"))||
-        named(b,["good response","bad response","like","dislike","хороший ответ","плохой ответ","нравится","не нравится"]));
+        named(b,ratingNames));
       if(copy)return "copy-testid";
       if(generic&&feedback)return "copy+feedback";
     }
@@ -77,18 +81,28 @@
   }
   // Remove only verified turn-action button captions at the end of a turn.
   // Do not sample one markdown fragment or search text from another message.
-  function assistantText(a){
+  function assistantText(a,signal){
     let text=a.innerText;
     if(typeof text!=="string")return text;
     const actions=[...a.querySelectorAll("button,[role='button']")].filter(b=>
-      !b.closest("pre,code")&&["copy-turn-action-button","good-response-turn-action-button","bad-response-turn-action-button"].includes(b.getAttribute("data-testid")));
+      visible(b)&&!b.closest(excluded)&&(["copy-turn-action-button","good-response-turn-action-button","bad-response-turn-action-button"].includes(b.getAttribute("data-testid"))||
+      (signal==="copy+feedback"&&(named(b,copyNames)||named(b,ratingNames)))));
+    // Adjacent inline buttons can render as "CopyLike" without a separator.
+    // Strip only a verified trailing toolbar, never matching prose elsewhere.
+    const tail=document.createRange();
+    tail.selectNodeContents(a);
+    let end=null;
     for(const button of actions.reverse()){
+      tail.setStartAfter(button);
+      if(end)tail.setEndBefore(end);
+      if(tail.toString().trim())break;
       const caption=button.innerText?.trim();
-      if(!caption)continue;
-      const trimmed=text.trimEnd();
-      if(trimmed.endsWith(caption)&&
-        (trimmed.length===caption.length||/\s/.test(trimmed[trimmed.length-caption.length-1])))
+      if(caption){
+        const trimmed=text.trimEnd();
+        if(!trimmed.endsWith(caption))break;
         text=trimmed.slice(0,-caption.length).trimEnd();
+      }
+      end=button;
     }
     return text;
   }
@@ -99,17 +113,22 @@
     if(!list.length)return {state:"waiting",user:null,reply:null,reason:"turn-role-not-recognized"};
     if(role(last)!=="assistant"||(!duringSelection&&!visible(last)))return {state:"waiting",user:key(user),reply:null,reason:"assistant-turn-not-visible"};
     const reply=key(last);
-    if(busy())return {state:"generating",user:key(user),reply};
+    if(busy(last))return {state:"generating",user:key(user),reply};
     const signal=completionSignal(last);
     if(!duringSelection&&!signal)return {state:"unconfirmed",user:key(user),reply,reason:"completion-marker-missing"};
     // Read the entire explicitly identified assistant turn, never a picked fragment.
-    const text=assistantText(last);
+    const text=assistantText(last,signal);
     if(typeof text!=="string"||!text.trim()||text.length>100000)return {state:"unconfirmed",user:key(user),reply};
     // Exact command at the end of the assistant's own content; never use a user turn.
-    const target=PMProRecommendation.parse(text);
+    // Rendered Markdown loses fence and quote syntax. Never treat those
+    // descendants or interactive captions as model instructions.
+    const parsed=PMProRecommendation.parse(text);
+    const unsafe=parsed&&[...last.querySelectorAll(excluded+",button,[role=button]")].some(e=>
+      /MODEL_NEXT:/.test(e.textContent||""));
+    const target=unsafe?null:parsed;
     // Store only an ephemeral fingerprint for stability (not content or conversation IDs on disk).
     let hash=2166136261;for(let i=0;i<text.length;i++)hash=Math.imul(hash^text.charCodeAt(i),16777619);
-    return {state:"completed",user:key(user),reply,node:last,stamp:text.length+":"+String(hash>>>0),target,signal};
+    return {state:"completed",user:key(user),reply,node:last,stamp:text.length+":"+String(hash>>>0),target,signal,reason:unsafe?"directive-in-quote-code-or-control":null};
   }
   const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.reply===b.reply&&(a.reply!==null||a.node===b.node)&&a.user===b.user&&a.stamp===b.stamp&&a.target===b.target;
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -137,14 +156,14 @@
       if(s.user===lastUser){stable=null;pendingNodeUser=null;return;}
       // DOM node identity can change on rerender. Before any ID-less
       // automatic action, observe a distinct user-only turn first.
-      if(s.state==="waiting"&&s.user?.startsWith("node:")){pendingNodeUser=s.user;stable=null;announce("Автовыбор: новый запрос замечен, ожидаю ответ.");return;}
-      if((s.user?.startsWith("node:")||s.reply?.startsWith("node:"))&&pendingNodeUser!==s.user){stable=null;announce("Автовыбор: ожидаю новый запрос перед ответом без ID.");return;}
+      if(s.state==="waiting"&&!s.reply){pendingNodeUser=s.user;stable=null;announce("Автовыбор: новый запрос замечен, ожидаю ответ.");return;}
+      if((s.user.startsWith("node:")||s.reply?.startsWith("node:"))&&pendingNodeUser!==s.user){stable=null;announce("Автовыбор: ожидаю новый запрос перед ответом без ID.");return;}
       if(!s.reply||s.reply===lastReply){stable=null;announce("Автовыбор: ожидаю новый ответ и его ID.");return;}
       if(s.state!=="completed"){stable=null;announce(s.state==="generating"?"Автовыбор: ответ генерируется.":"Автовыбор: ожидаю подтверждение завершения.");return;}
       if(!stable||!same(stable,s)){stable=s;stableAt=performance.now();return;}
       if(performance.now()-stableAt<1100)return;
       lastUser=s.user;lastReply=s.reply;stable=null;pendingNodeUser=null;
-      if(!s.target){announce("Ответ завершён. MODEL_NEXT не найден; модель не изменена.");return;}
+      if(!s.target){announce(s.reason?"Команда в цитате, коде или элементе управления. Выбор отменён.":"Ответ завершён. MODEL_NEXT не найден; модель не изменена.");return;}
       if(s.target==="STOP"){stop();announce("MODEL_NEXT: STOP. Автовыбор остановлен.");return;}
       if(!PMProRecommendation.supported(s.target)){stop();announce("Режим "+s.target+" не поддерживается. Автовыбор остановлен.");return;}
       running=true;
@@ -166,7 +185,7 @@
   function diagnose(){
     const s=snapshot(),count=selector=>document.querySelectorAll(selector).length,list=turns();
     const identity=k=>!k?"нет":k.startsWith("node:")?"DOM-узел (временный)":"атрибут";
-    return "Ответ: "+s.state+"; запрос="+identity(s.user)+"; ответ="+identity(s.reply)+"; завершение="+(s.signal||s.reason||"нет")+"; MODEL_NEXT="+(s.target||"нет")+
+    return "Ответ: "+s.state+"; запрос="+identity(s.user)+"; ответ="+identity(s.reply)+"; завершение="+(s.signal||s.reason||"нет")+"; причина="+(s.reason||"—")+"; MODEL_NEXT="+(s.target||"нет")+
       "\nСтруктура: main="+count("main")+"; article="+count("article")+"; turn="+count("[data-turn-id],[data-testid^='conversation-turn-']")+"; role="+count("[data-message-author-role]")+"; alt="+count(altRoles)+"; сообщения="+list.length+" (user="+list.filter(e=>role(e)==="user").length+", assistant="+list.filter(e=>role(e)==="assistant").length+"); markdown="+count(".markdown")+"; copy="+count("[data-testid='copy-turn-action-button']")+"; stop="+count("[data-testid='stop-button']");
   }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,read,watch,diagnose,same});

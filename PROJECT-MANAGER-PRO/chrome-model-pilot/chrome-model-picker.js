@@ -10,8 +10,8 @@
   const inputs = "#prompt-textarea,[data-testid='prompt-textarea']";
   const editables = "textarea,[contenteditable='true'],[contenteditable='plaintext-only']";
   const knownPlaceholder = new Set(["спросить chatgpt", "ask chatgpt", "ask anything", "спросить что угодно"]);
-  const controls = "button,[role='button'],[role='menuitemradio'],[role='option']";
-  const menus = "[role='menu'],[role='listbox'],[role='dialog']";
+  const controls = "[role=radio],button,[role='button'],[role='menuitemradio'],[role='option']";
+  const menus = "[role=radiogroup],[role='menu'],[role='listbox'],[role='dialog']";
   const visible = e => {
     if (!e?.isConnected || e.closest("[hidden],[aria-hidden='true'],[inert],[data-message-author-role]")) return false;
     const r = e.getBoundingClientRect(), s = getComputedStyle(e);
@@ -55,7 +55,7 @@
   }
   function editorIssue() {
     const e = editor();
-    if (!e) return "Редактор не распознан.";
+    if (!e) return editorCandidates().length>1?"Редактор не распознан. Несколько полей.":"Редактор не распознан.";
     const value = e.value ?? e.innerText;
     if (typeof value !== "string") return "Редактор не распознан.";
     if (clean(value)) return "Редактор содержит текст.";
@@ -243,14 +243,19 @@
         const q=el.getBoundingClientRect(),x=(q.left+q.width/2-r.left)/r.width,y=(q.top+q.height/2-r.top)/r.height;
         const size=Math.max(q.width,q.height);
         if(Math.min(q.width,q.height)<2||size>42||q.width/q.height<0.65||q.width/q.height>1.5||x<0||x>1||Math.abs(y-0.5)>0.35)continue;
-        marks.push({x,y,size});
+        marks.push({x,y,size,active:selected(el)||el.getAttribute("aria-current")==="true"});
       }
       marks.sort((a,b)=>a.x-b.x);const groups=[];
-      for(const mark of marks){const g=groups.at(-1);if(g&&Math.abs(g.x-mark.x)<0.04){if(mark.size>g.size)Object.assign(g,mark);}else groups.push({...mark});}
+      for(const mark of marks){const g=groups.at(-1);if(g&&Math.abs(g.x-mark.x)<0.04){const active=g.active||mark.active;if(mark.size>g.size)Object.assign(g,mark);g.active=active;}else groups.push({...mark});}
       if(groups.length!==5){missingMarks++;continue;}
       if(groups[0].x>0.12||groups[4].x<0.88||groups.some((g,i)=>i>0&&(g.x-groups[i-1].x<0.18||g.x-groups[i-1].x>0.28))){badGeometry++;continue;}
       const ordered=[...groups].sort((a,b)=>b.size-a.size);
-      if(ordered[0].size<12||ordered[0].size<1.65*ordered[1].size||groups[presetIndex[current]]!==ordered[0]){thumbMismatch++;continue;}
+      const active=groups.filter(g=>g.active),expected=groups[presetIndex[current]];
+      const distinctThumb=ordered[0].size>=12&&ordered[0].size>=1.65*ordered[1].size;
+      // Equal-size DOM marks require a single accessible selected state.
+      // Conflicting geometry and accessibility signals always veto selection.
+      if((!distinctThumb&&!active.length)||(distinctThumb&&ordered[0]!==expected)||
+         (active.length&&(active.length!==1||active[0]!==expected))){thumbMismatch++;continue;}
       const path=pathTo(m,rail);if(!path)continue;
       const points=Object.fromEntries(Object.entries(presetIndex).map(([name,i])=>[name,{path,x:groups[i].x,y:0.5,aspect:r.width/r.height}]));
       if(validPoints(points))candidates.push({rail,points});
@@ -264,7 +269,7 @@
     if(missingMarks)return {points:null,reason:"five-dom-markers-missing"};
     return {points:null,reason:"rail-path-unverified"};
   }
-  const presetPoints=m=>presetAudit(m).points;
+
   async function closeConfirmedSlider(target,guard,point=calibration?.points[target]){
     const confirmed="Подтверждено: "+target;
     const opened=all(document,menus);
@@ -288,8 +293,10 @@
   }
   async function selectCalibrated(m,target,guard){
     const manual=calibration?.href===location.href?calibration.points[target]:null;
-    const pt=manual||presetPoints(m)?.[target];
-    if(!pt)return "Автопривязка не подтверждена. Нужна калибровка выбранной позиции ползунка.";
+    const audit=presetAudit(m);
+    const conflict=["selected-thumb-mismatch","ambiguous-rail","five-marker-geometry-mismatch"].includes(audit.reason);
+    const pt=audit.points?.[target]||(!conflict&&manual);
+    if(!pt)return "Автопривязка не подтверждена ("+audit.reason+"). Нужна калибровка выбранной позиции ползунка.";
     if(popupMode(m)===target)return await closeConfirmedSlider(target,guard,pt);
     const rail=resolveRail(m,pt.path);
     if(!rail)return "Ползунок изменился. Повторите калибровку.";
@@ -361,15 +368,17 @@
         if(result.standard){const exact=Object.keys(labels).every(key=>all(result.standard,controls).filter(e=>enabled(e)&&level(e)===key).length===1);return exact?"Штатное меню всех трёх моделей распознано. Калибровка не требуется; закройте меню.":"Не все три модели подтверждены в штатном меню. Закройте меню.";}
         const m=result.slider,mode=popupMode(m);
         const saved=calibration?.href===href&&calibration.points.high&&Object.values(calibration.points).every(pt=>{const rail=resolveRail(m,pt.path);if(!rail)return false;const r=rail.getBoundingClientRect();return Math.abs((r.width/r.height)/pt.aspect-1)<=0.2;})?calibration.points:null;
-        const points=saved||presetPoints(m);
+        const audit=presetAudit(m);
+        const points=audit.points||(["five-dom-markers-missing","rail-path-unverified"].includes(audit.reason)&&saved);
         if(!points||!points[mode])return "Автопривязка не подтверждена ("+presetAudit(m).reason+"). Требуются пять различимых DOM-точек и подтверждённая текущая модель. Калибруйте вручную.";
         const closed=await closeConfirmedSlider(mode,guard,points[mode]);
         if(closed!=="Подтверждено: "+mode)return closed;
-        return saved?"Сохранённая калибровка подтверждена по структуре ползунка.":"Автопривязка подтверждена: Instant 1, Средний 2, High 3.";
+        return !audit.points&&saved?"Сохранённая калибровка подтверждена по структуре ползунка.":"Автопривязка подтверждена: Instant 1, Средний 2, High 3.";
       }
       if(result.slider)return await selectCalibrated(result.slider,target,guard);
       const m=result.standard;
       const opts = all(m, controls).filter(e => level(e) === target && enabled(e));
+      if (!opts.length) return "Модель недоступна в открытом меню ("+target+"). Выберите вручную.";
       if (opts.length !== 1 || !hit(opts[0]) || !guard())
         return "Выбор неоднозначен или перекрыт. Выберите вручную.";
       const option = opts[0];

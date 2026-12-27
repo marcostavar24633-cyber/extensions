@@ -99,7 +99,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.2.3");
+    await panelClick("AutoClick Pro 0.2.4");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
@@ -138,6 +138,16 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelPage.waitForFunction(()=>fixturePilot.querySelector("output").textContent==="Подтверждено: medium");
     assert.ok(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].some(b=>b.textContent==="Автовыбор: вкл")));
     assert.equal(await panelPage.evaluate(()=>clicks.send),0);
+    // Actual panel -> watcher -> picker. No manual paste and no send.
+    await panelPage.evaluate(()=>{
+      document.querySelector("[data-message-author-role]").remove();
+      document.body.insertAdjacentHTML("beforeend",'<main><article data-turn="user" data-turn-id="base-u">Old</article><article data-turn="assistant" data-turn-id="base-a">OK<button data-testid="copy-turn-action-button">Copy</button></article></main>');
+    });
+    await panelPage.waitForTimeout(800);
+    await panelPage.evaluate(()=>document.querySelector("main").insertAdjacentHTML("beforeend",'<article data-turn="user" data-turn-id="next-u">New</article><article data-turn="assistant" data-turn-id="next-a"><p>MODEL_NEXT: INSTANT</p><button data-testid="copy-turn-action-button">Copy</button></article>'));
+    await panelPage.waitForFunction(()=>clicks.option===4,null,{timeout:6000});
+    await panelPage.waitForTimeout(1300);
+    assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:4,option:4,send:0});
     await panelPage.close();
     // Custom rail without role=slider: trusted manual calibration then bounded test gesture.
     const railPage=await browser.newPage();
@@ -217,6 +227,14 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     assert.equal(await autoPage.evaluate(()=>presetClicks),3);
     assert.equal(await autoPage.evaluate(()=>sent),0);
     assert.match(await autoPage.evaluate(()=>PMProModelPicker.diagnose()),/причина=five-dom-markers-missing/);
+    await autoPage.evaluate(()=>{
+      const rail=document.querySelector("#rail");
+      rail.innerHTML=[5,27.5,50,72.5,95].map((x,i)=>'<span aria-current="'+(i===1)+'" style="display:block;position:absolute;width:8px;height:8px;left:'+x+'%;top:50%;transform:translate(-50%,-50%)"></span>').join("");
+    });
+    assert.match(await autoPage.evaluate(()=>PMProModelPicker.autoBind()),/Автопривязка подтверждена/);
+    await autoPage.evaluate(()=>document.querySelector("#rail span").setAttribute("aria-current","true"));
+    assert.match(await autoPage.evaluate(()=>PMProModelPicker.choose("high")),/selected-thumb-mismatch/);
+    assert.equal(await autoPage.evaluate(()=>presetClicks),3);
     await autoPage.close();
     console.log("PASS: auto-binding five confirmed centres, direct modes, no blind clicks on mismatched thumb or missing dot");
     // Completed-response watcher: new user/assistant IDs, positive completion, stable text,
@@ -297,6 +315,33 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     const falseCommand=await watchPage.evaluate(()=>PMProResponseWatcher.snapshot());
     assert.equal(falseCommand.state,"completed");
     assert.equal(falseCommand.target,null);
+    // Toolbars without test IDs, quoted commands, streaming and mixed identity.
+    await watchPage.evaluate(()=>{
+      w2.stop();
+      document.querySelector("main").innerHTML='<article data-turn="user" data-turn-id="u0">Prompt</article><article data-turn="assistant" data-turn-id="a0"><p>MODEL_NEXT: HIGH</p><button aria-label="Copy response">Copy</button><button aria-label="Good response">Like</button></article>';
+    });
+    assert.equal(await watchPage.evaluate(()=>PMProResponseWatcher.snapshot().target),"HIGH");
+    for(const tag of ["blockquote","code","pre","button","a"]){
+      await watchPage.evaluate(tag=>{document.querySelector('[data-turn="assistant"]').innerHTML='<'+tag+'>MODEL_NEXT: HIGH</'+tag+'><button data-testid="copy-turn-action-button"></button>';},tag);
+      assert.equal(await watchPage.evaluate(()=>PMProResponseWatcher.snapshot().target),null,tag);
+    }
+    await watchPage.evaluate(()=>{
+      const a=document.querySelector('[data-turn="assistant"]');
+      a.innerHTML='<p>MODEL_NEXT: INSTANT</p><button data-testid="copy-turn-action-button">Copy</button>';
+      a.setAttribute("aria-busy","true");
+    });
+    assert.equal(await watchPage.evaluate(()=>PMProResponseWatcher.snapshot().state),"generating");
+    await watchPage.evaluate(()=>{
+      document.querySelector('[data-turn="assistant"]').removeAttribute("aria-busy");
+      window.mixed=[];
+      window.w4=PMProResponseWatcher.watch(()=>{},async(t,g)=>{if(g())mixed.push(t);return "Подтверждено: medium";});
+      document.querySelector("main").insertAdjacentHTML("beforeend",'<article data-turn="user" data-turn-id="u1">Fresh</article>');
+    });
+    await watchPage.waitForTimeout(700);
+    await watchPage.evaluate(()=>document.querySelector("main").insertAdjacentHTML("beforeend",'<article data-turn="assistant"><p>MODEL_NEXT: MEDIUM</p><button data-testid="copy-turn-action-button">Copy</button></article>'));
+    await watchPage.waitForFunction(()=>mixed.length===1,null,{timeout:4500});
+    await watchPage.waitForTimeout(1200);
+    assert.deepEqual(await watchPage.evaluate(()=>{w4.stop();return mixed;}),["MEDIUM"]);
     await watchPage.close();
     console.log("PASS: response watcher manual read, no stale/streaming trigger, fallback node identity, completion guard, STOP, no sends");
     const scrollPage=await browser.newPage();
