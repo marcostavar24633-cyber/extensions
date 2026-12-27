@@ -1,20 +1,21 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { chromium } = require("playwright");
-const source = path.resolve(__dirname, "../../shared/model-picker.js");
+const source = path.resolve(__dirname, "../chrome-model-picker.js");
 const url = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
-function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed=false,busy=false,navigate=false}={}) {
+function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed=false,busy=false,navigate=false,modern=false,ambiguousEditor=false}={}) {
   return `<!doctype html><html><head><meta charset="utf-8"></head><body>
   <div id="composer" style="position:fixed;bottom:20px;left:20px">
-  <textarea id="prompt-textarea">${draft}</textarea>
-  <button id="model" aria-controls="model-menu" aria-expanded="false">6.2 Sol Instant</button>
+  ${modern?`<div contenteditable="true" style="min-height:20px;min-width:180px" aria-label="Спросить ChatGPT">${draft}</div>`:`<textarea id="prompt-textarea">${draft}</textarea>`}
+  ${ambiguousEditor?'<textarea placeholder="Ask ChatGPT"></textarea>':''}
+  <button id="model" aria-controls="model-menu" aria-expanded="false">${modern?"Instant":"6.2 Sol Instant"}</button>
   ${duplicate?'<button>6.2 Sol Instant</button>':''}
   ${busy?'<button data-testid="stop-button">Stop</button>':''}
   <button id="send">Send</button></div>
   <div data-message-author-role="assistant"><button>6.2 Sol Средний</button></div>
   <div id="model-menu" role="menu" hidden style="position:fixed;left:30px;top:80px">
     ${slider?'<div role="slider" aria-valuenow="0" aria-valuemin="0" aria-valuemax="4">6.2 Sol</div>':
-    '<button role="menuitemradio" aria-checked="true" id="instant">6.2 Sol Instant</button><button role="menuitemradio" aria-checked="false" id="medium" '+(hidden?'hidden':'')+'>6.2 Sol Средний</button>'}
+    '<button role="menuitemradio" aria-checked="true" id="instant">'+(modern?"Instant":"6.2 Sol Instant")+'</button><button role="menuitemradio" aria-checked="false" id="medium" '+(hidden?'hidden':'')+'>'+(modern?"Средний":"6.2 Sol Средний")+'</button>'}
   </div>
   <script>
   window.clicks={menu:0,option:0,send:0};
@@ -68,6 +69,9 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await run({slider:true},/не подтверждены/,1,0);
     await run({unconfirmed:true},/Результат не подтверждён/,1,1);
     await run({navigate:true},/не подтверждены/,1,0);
+    await run({modern:true},/Подтверждено: medium/,1,1,"medium",true);
+    await run({modern:true,draft:"do not touch"},/Редактор содержит текст/,0,0);
+    await run({modern:true,ambiguousEditor:true},/Редактор не распознан/,0,0);
     // Test the pilot panel with a real browser gesture. Intercept its closed
     // root ONLY in the offline test fixture; production remains closed.
     const panelPage=await browser.newPage();
@@ -93,7 +97,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("PM · Модель 0.1.1");
+    await panelClick("PM · Модель 0.1.2");
     await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(x=>x.textContent==="Средний").click());
     assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:0,option:0,send:0});
     const inputPos=await panelPage.evaluate(()=>{const r=fixturePilot.querySelector("textarea").getBoundingClientRect();return {x:r.left+8,y:r.top+8};});
