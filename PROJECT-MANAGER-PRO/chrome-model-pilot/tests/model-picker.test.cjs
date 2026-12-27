@@ -99,7 +99,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.2.0");
+    await panelClick("AutoClick Pro 0.2.1");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
@@ -221,6 +221,19 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await watchPage.evaluate(()=>addTurn(5,"MODEL_NEXT: STOP",true,false));
     await watchPage.waitForFunction(()=>!w.active());
     assert.deepEqual(await watchPage.evaluate(()=>chosen),["MEDIUM","HIGH"]);
+    // Modern turn-level role attributes without any data-message-author-role.
+    await watchPage.evaluate(()=>{document.querySelector("main").innerHTML='<article data-turn="user" data-turn-id="new-u">Запрос</article><article data-turn="assistant" data-turn-id="new-a"><div class="markdown">Готово<br>MODEL_NEXT: HIGH</div><button data-testid="copy-turn-action-button" aria-label="Copy"></button></article>';});
+    assert.equal(await watchPage.evaluate(async()=>(await PMProResponseWatcher.read()).target),"HIGH");
+    assert.match(await watchPage.evaluate(()=>PMProResponseWatcher.diagnose()),/role=0; alt=2; сообщения=2/);
+    await watchPage.evaluate(()=>{document.querySelector('[data-turn="assistant"]').setAttribute("data-message-role","user");});
+    assert.equal(await watchPage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
+    await watchPage.evaluate(()=>{document.querySelector('[data-turn="assistant"]').removeAttribute("data-message-role");document.querySelector("main").innerHTML="";window.late=[];window.w2=PMProResponseWatcher.watch(()=>{},async target=>{late.push(target);return "Подтверждено: "+target.toLowerCase();});});
+    await watchPage.evaluate(()=>{document.querySelector("main").innerHTML='<article data-turn="user" data-turn-id="old-u">Запрос</article><article data-turn="assistant" data-turn-id="old-a"><div class="markdown">MODEL_NEXT: HIGH</div><button data-testid="copy-turn-action-button" aria-label="Copy"></button></article>';});
+    await watchPage.waitForTimeout(1900);
+    assert.deepEqual(await watchPage.evaluate(()=>late),[]);
+    await watchPage.evaluate(()=>document.querySelector("main").insertAdjacentHTML("beforeend",'<article data-turn="user" data-turn-id="new-u2">Запрос</article><article data-turn="assistant" data-turn-id="new-a2"><div class="markdown">MODEL_NEXT: INSTANT</div><button data-testid="copy-turn-action-button" aria-label="Copy"></button></article>'));
+    await watchPage.waitForFunction(()=>late.length===1);
+    assert.deepEqual(await watchPage.evaluate(()=>late),["INSTANT"]);
     await watchPage.close();
     console.log("PASS: response watcher manual read, no stale/streaming trigger, one fresh selection, STOP, no sends");
     const scrollPage=await browser.newPage();

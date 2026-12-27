@@ -1,12 +1,46 @@
 /* Local, opt-in MODEL_NEXT reading. Never sends or stores conversation contents. */
 (() => {
   "use strict";
-  const roles="[data-message-author-role='user'],[data-message-author-role='assistant']";
+  const legacyRoles="[data-message-author-role='user'],[data-message-author-role='assistant']";
+  const containers="article,[data-turn-id],[data-testid^='conversation-turn-']";
+  const roleAttrs=["data-turn","data-message-role","data-author-role"];
+  const altRoles=roleAttrs.flatMap(attr=>["user","assistant"].map(v=>containers.split(",").map(tag=>tag+"["+attr+"='"+v+"']").join(","))).join(",");
+  const roles=legacyRoles+","+altRoles;
+  function role(e){
+    if(!e)return null;
+    const declared=[e.getAttribute("data-message-author-role"),...roleAttrs.map(attr=>e.getAttribute(attr))].filter(v=>v==="user"||v==="assistant");
+    return declared.length&&declared.every(v=>v===declared[0])?declared[0]:null;
+  }
   const clean=s=>(s||"").normalize("NFKC").trim().toLowerCase();
   const visible=e=>{if(!e?.isConnected||e.closest("[hidden],[aria-hidden='true'],[inert]"))return false;
     const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=="none"&&s.visibility==="visible";};
   const active=()=>location.origin==="https://chatgpt.com"&&/^\/(?:g\/[^/]+\/)?c\/[a-z0-9-]+\/?$/i.test(location.pathname)&&document.visibilityState==="visible"&&document.hasFocus();
-  function turns(){return [...document.querySelectorAll(roles)].filter(e=>!e.parentElement?.closest(roles));}
+  function turns(duringSelection=false){
+    const eligible=e=>duringSelection?e.isConnected&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0:visible(e);
+    const mains=[...document.querySelectorAll("main")].filter(eligible);
+    const scope=mains.length===1?mains[0]:document;
+    const all=[...scope.querySelectorAll(roles)].filter(eligible);
+    if(all.some(e=>!role(e)))return [];
+    const set=new Set(all),groups=new Map();
+    function parentIn(e,selected){
+      for(let p=e.parentElement;p&&p!==scope;p=p.parentElement)if(selected.has(p))return p;
+      return null;
+    }
+    for(const e of all){
+      let root=e,parent;
+      while((parent=parentIn(root,set)))root=parent;
+      if(role(e)!==role(root))return [];
+      if(!groups.has(root))groups.set(root,[]);
+      if(e.matches(legacyRoles))groups.get(root).push(e);
+    }
+    const result=[];
+    for(const [root,legacy] of groups){
+      const selected=new Set(legacy),unique=legacy.filter(e=>!parentIn(e,selected));
+      if(unique.length>1)return [];
+      result.push(unique[0]||root);
+    }
+    return result;
+  }
   function key(e){
     if(!e)return null;
     const id=e.getAttribute("data-message-id")||e.closest("[data-message-id]")?.getAttribute("data-message-id");
@@ -17,13 +51,12 @@
     const t=owner?.getAttribute("data-testid");
     return /^conversation-turn-[a-z0-9_-]{1,128}$/i.test(t||"")?t+":"+role(e):null;
   }
-  const role=e=>e?.getAttribute("data-message-author-role");
   const busy=()=>[...document.querySelectorAll("[data-testid='stop-button'],button,[role='button']")].some(b=>visible(b)&&(b.getAttribute("data-testid")==="stop-button"||
     ["stop generating","остановить генерацию","stop","остановить"].includes(clean(b.getAttribute("aria-label")))));
   const named=(b,set)=>set.includes(clean(b.getAttribute("aria-label")))||set.includes(clean(b.getAttribute("title")));
   function completionSignal(a){
     for(let owner=a,i=0;owner&&i<12;owner=owner.parentElement,i++){
-      if(owner.matches("main,body,html")||[...owner.querySelectorAll(roles)].some(e=>e!==a&&!a.contains(e)))break;
+      if(owner.matches("main,body,html")||[...owner.querySelectorAll(roles)].some(e=>e!==a&&!a.contains(e)&&!e.contains(a)))break;
       const buttons=[...owner.querySelectorAll("button,[role='button']")].filter(b=>visible(b)&&!b.closest("pre,code"));
       const copy=buttons.some(b=>b.getAttribute("data-testid")==="copy-turn-action-button");
       const generic=buttons.some(b=>named(b,["copy","copy response","копировать","копировать ответ"]));
@@ -35,7 +68,7 @@
     return null;
   }
   function snapshot(duringSelection=false){
-    const list=turns(),last=list.at(-1),prior=list.slice(0,-1).findLast(e=>role(e)==="user");
+    const list=turns(duringSelection),last=list.at(-1),prior=list.slice(0,-1).findLast(e=>role(e)==="user");
     const user=role(last)==="user"?last:prior;
     if(!active())return {state:"inactive",user:key(user),reply:key(last)};
     if(role(last)!=="assistant"||(!duringSelection&&!visible(last)))return {state:"waiting",user:key(user),reply:null};
@@ -43,6 +76,7 @@
     if(busy())return {state:"generating",user:key(user),reply};
     const signal=completionSignal(last);
     if(!duringSelection&&!signal)return {state:"unconfirmed",user:key(user),reply,reason:"completion-marker-missing"};
+    // Read the entire explicitly identified assistant turn, never a picked fragment.
     const text=last.innerText;
     if(typeof text!=="string"||!text.trim()||text.length>100000)return {state:"unconfirmed",user:key(user),reply};
     // Exact command at the end of the assistant's own content; never use a user turn.
@@ -62,7 +96,7 @@
   }
   function watch(onStatus,onChoice,isPaused=()=>false){
     const href=location.href,baseline=snapshot();
-    let lastUser=baseline.user,lastReply=baseline.reply,stable=null,stableAt=0,running=false,stopped=false,status="";
+    let lastUser=baseline.user,lastReply=baseline.reply,baselineKnown=!!baseline.user,stable=null,stableAt=0,running=false,stopped=false,status="";
     const announce=s=>{if(s!==status){status=s;onStatus(s);}};
     const stop=()=>{if(stopped)return;stopped=true;clearInterval(timer);window.removeEventListener("pagehide",stop);document.removeEventListener("visibilitychange",hidden);};
     const hidden=()=>{if(document.visibilityState!=="visible"){stop();announce("Автовыбор остановлен: вкладка скрыта.");}};
@@ -73,6 +107,7 @@
       const s=snapshot();
       // A new user turn AND a new stable assistant identity are required.
       if(!s.user){stable=null;announce("Автовыбор: ID запроса не распознан.");return;}
+      if(!baselineKnown){baselineKnown=true;lastUser=s.user;lastReply=s.reply;stable=null;announce("Автовыбор: исходный запрос распознан; ожидаю следующий запрос.");return;}
       if(s.user===lastUser){stable=null;return;}
       if(!s.reply||s.reply===lastReply){stable=null;announce("Автовыбор: ожидаю новый ответ и его ID.");return;}
       if(s.state!=="completed"){stable=null;announce(s.state==="generating"?"Автовыбор: ответ генерируется.":"Автовыбор: ожидаю подтверждение завершения.");return;}
@@ -95,9 +130,13 @@
     const timer=setInterval(()=>void step(),500);
     window.addEventListener("pagehide",stop);document.addEventListener("visibilitychange",hidden);
     announce("Автовыбор: ожидаю следующий ответ.");
-    function acknowledge(s){if(!stopped&&location.href===href&&s.state==="completed"&&s.user&&s.reply){lastUser=s.user;lastReply=s.reply;stable=null;}}
+    function acknowledge(s){if(!stopped&&location.href===href&&s.state==="completed"&&s.user&&s.reply){baselineKnown=true;lastUser=s.user;lastReply=s.reply;stable=null;}}
     return {stop,active:()=>!stopped,acknowledge};
   }
-  function diagnose(){const s=snapshot();return "Ответ: "+s.state+"; ID пользователя="+(s.user?"есть":"нет")+"; ID ответа="+(s.reply?"есть":"нет")+"; завершение="+(s.signal||s.reason||"нет")+"; MODEL_NEXT="+(s.target||"нет");}
+  function diagnose(){
+    const s=snapshot(),count=selector=>document.querySelectorAll(selector).length,list=turns();
+    return "Ответ: "+s.state+"; ID пользователя="+(s.user?"есть":"нет")+"; ID ответа="+(s.reply?"есть":"нет")+"; завершение="+(s.signal||s.reason||"нет")+"; MODEL_NEXT="+(s.target||"нет")+
+      "\nСтруктура: main="+count("main")+"; article="+count("article")+"; turn="+count("[data-turn-id],[data-testid^='conversation-turn-']")+"; role="+count("[data-message-author-role]")+"; alt="+count(altRoles)+"; сообщения="+list.length+" (user="+list.filter(e=>role(e)==="user").length+", assistant="+list.filter(e=>role(e)==="assistant").length+"); markdown="+count(".markdown")+"; copy="+count("[data-testid='copy-turn-action-button']")+"; stop="+count("[data-testid='stop-button']");
+  }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,read,watch,diagnose,same});
 })();
