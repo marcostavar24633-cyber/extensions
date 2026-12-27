@@ -1,3 +1,7 @@
+#if Ver < EncodeVer(6,7,1,0) || Ver >= EncodeVer(6,7,2,0)
+  #error Inno Setup 6.7.1 is required
+#endif
+
 #ifndef AppVersion
   #error AppVersion is required
 #endif
