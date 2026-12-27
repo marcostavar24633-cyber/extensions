@@ -1,0 +1,44 @@
+name: AutoClick Pro Windows signed candidate
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  signed-candidate:
+    # Never sign unreviewed PR or arbitrary branch content.
+    if: github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    environment: windows-release
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - run: dotnet run --project PROJECT-MANAGER-PRO/windows/tests/ModelRecommendationTests.csproj -c Release
+      - run: dotnet publish PROJECT-MANAGER-PRO/windows/ProjectManagerPro.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o publish
+      - name: Install pinned installer compiler
+        run: |
+          choco install innosetup --version=6.7.1 --yes --no-progress --require-checksums
+          if ($LASTEXITCODE -ne 0) { throw 'Inno Setup installation failed' }
+      - name: Sign application and installer and verify pinned publisher
+        id: package
+        env:
+          WINDOWS_SIGNING_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_PFX_BASE64 }}
+          WINDOWS_SIGNING_PFX_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PFX_PASSWORD }}
+          WINDOWS_SIGNER_SHA256: ${{ vars.WINDOWS_SIGNER_SHA256 }}
+        run: ./PROJECT-MANAGER-PRO/windows/installer/Build-Installer.ps1 -PublishDir publish -InstallerDir installer-output -Signed
+      - name: Smoke-test signed candidate (no application launch)
+        env:
+          SETUP_PATH: ${{ steps.package.outputs.setup }}
+        run: ./PROJECT-MANAGER-PRO/windows/installer/Test-Installer.ps1 -Setup $env:SETUP_PATH -PublishDir publish
+      - name: Save candidate for authorized review, not release
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-signed-candidate-${{ steps.package.outputs.version }}
+          path: installer-output/*.exe
+          if-no-files-found: error
+          retention-days: 7
