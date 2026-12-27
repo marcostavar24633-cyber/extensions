@@ -230,11 +230,14 @@
   // Owner confirmed five visible positions: Instant=1, Medium=2, High=3.
   // Discover the actual marker centres; never assume pixel coordinates or probe an unnamed rail.
   const presetIndex={instant:0,medium:1,high:2};
-  function presetPoints(m){
-    const current=popupMode(m);if(!Object.hasOwn(presetIndex,current))return null;
+  function presetAudit(m){
+    const current=popupMode(m);
+    if(!Object.hasOwn(presetIndex,current))return {points:null,reason:"current-model-unknown"};
     const candidates=[];
+    let rails=0,missingMarks=0,badGeometry=0,thumbMismatch=0;
     for(const rail of all(m,"div,span,[role='slider'],input[type='range']")){
       if(!railShape(rail)||fullLevel(rail)||all(rail,"button,div,span,[role='button']").some(fullLevel))continue;
+      rails++;
       const r=rail.getBoundingClientRect(),marks=[];
       for(const el of all(rail,"div,span,button,[role='button']")){
         const q=el.getBoundingClientRect(),x=(q.left+q.width/2-r.left)/r.width,y=(q.top+q.height/2-r.top)/r.height;
@@ -244,16 +247,24 @@
       }
       marks.sort((a,b)=>a.x-b.x);const groups=[];
       for(const mark of marks){const g=groups.at(-1);if(g&&Math.abs(g.x-mark.x)<0.04){if(mark.size>g.size)Object.assign(g,mark);}else groups.push({...mark});}
-      if(groups.length!==5||groups[0].x>0.12||groups[4].x<0.88||groups.some((g,i)=>i>0&&(g.x-groups[i-1].x<0.18||g.x-groups[i-1].x>0.28)))continue;
+      if(groups.length!==5){missingMarks++;continue;}
+      if(groups[0].x>0.12||groups[4].x<0.88||groups.some((g,i)=>i>0&&(g.x-groups[i-1].x<0.18||g.x-groups[i-1].x>0.28))){badGeometry++;continue;}
       const ordered=[...groups].sort((a,b)=>b.size-a.size);
-      if(ordered[0].size<12||ordered[0].size<1.65*ordered[1].size||groups[presetIndex[current]]!==ordered[0])continue;
+      if(ordered[0].size<12||ordered[0].size<1.65*ordered[1].size||groups[presetIndex[current]]!==ordered[0]){thumbMismatch++;continue;}
       const path=pathTo(m,rail);if(!path)continue;
       const points=Object.fromEntries(Object.entries(presetIndex).map(([name,i])=>[name,{path,x:groups[i].x,y:0.5,aspect:r.width/r.height}]));
       if(validPoints(points))candidates.push({rail,points});
     }
     const deepest=candidates.filter(c=>!candidates.some(other=>other!==c&&c.rail.contains(other.rail)));
-    return deepest.length===1?deepest[0].points:null;
+    if(deepest.length===1)return {points:deepest[0].points,reason:"ok"};
+    if(deepest.length>1)return {points:null,reason:"ambiguous-rail"};
+    if(!rails)return {points:null,reason:"rail-not-found"};
+    if(thumbMismatch)return {points:null,reason:"selected-thumb-mismatch"};
+    if(badGeometry)return {points:null,reason:"five-marker-geometry-mismatch"};
+    if(missingMarks)return {points:null,reason:"five-dom-markers-missing"};
+    return {points:null,reason:"rail-path-unverified"};
   }
+  const presetPoints=m=>presetAudit(m).points;
   async function closeConfirmedSlider(target,guard,point=calibration?.points[target]){
     const confirmed="Подтверждено: "+target;
     const opened=all(document,menus);
@@ -314,7 +325,9 @@
     const n = list => Math.min(99, new Set(list).size);
     const visibleEdit = all(document, editables);
     const exactModels = all(document, "button,[role='button']").filter(e => level(e));
-    return `DOM: редакторы=${n(visibleEdit)}; ID=${n(all(document,inputs))}; метка=${n(visibleEdit.filter(placeholderMatch))}; кандидаты=${n(editorCandidates())}; кнопки модели=${n(exactModels)}; меню=${n(containers)}; ползунки=${n(sliders)}; варианты=${n(candidates)}; автопривязка=${b&&sliderPopup(b)&&presetPoints(sliderPopup(b))?'да':'нет'}; модель=${(b && level(b)) || 'unknown'}`;
+    const popup=b&&sliderPopup(b),autoReason=popup?presetAudit(popup):{points:null,reason:b?"model-popup-not-open-or-unrecognized":"model-opener-not-found"};
+    const stored=!!(calibration?.href===location.href&&validPoints(calibration.points));
+    return `DOM: редакторы=${n(visibleEdit)}; ID=${n(all(document,inputs))}; метка=${n(visibleEdit.filter(placeholderMatch))}; кандидаты=${n(editorCandidates())}; кнопки модели=${n(exactModels)}; меню=${n(containers)}; ползунки=${n(sliders)}; варианты=${n(candidates)}; автопривязка=${autoReason.points?'да':'нет'}; причина=${autoReason.reason}; сохранённая калибровка=${stored?'да':'нет'}; модель=${(b && level(b)) || 'unknown'}`;
   }
   async function choose(target, allowed = () => true, bindOnly=false) {
     await storageReady;
@@ -349,7 +362,7 @@
         const m=result.slider,mode=popupMode(m);
         const saved=calibration?.href===href&&calibration.points.high&&Object.values(calibration.points).every(pt=>{const rail=resolveRail(m,pt.path);if(!rail)return false;const r=rail.getBoundingClientRect();return Math.abs((r.width/r.height)/pt.aspect-1)<=0.2;})?calibration.points:null;
         const points=saved||presetPoints(m);
-        if(!points||!points[mode])return "Автопривязка не подтверждена: нужны пять различимых точек и совпадение текущей модели. Калибруйте вручную.";
+        if(!points||!points[mode])return "Автопривязка не подтверждена ("+presetAudit(m).reason+"). Требуются пять различимых DOM-точек и подтверждённая текущая модель. Калибруйте вручную.";
         const closed=await closeConfirmedSlider(mode,guard,points[mode]);
         if(closed!=="Подтверждено: "+mode)return closed;
         return saved?"Сохранённая калибровка подтверждена по структуре ползунка.":"Автопривязка подтверждена: Instant 1, Средний 2, High 3.";

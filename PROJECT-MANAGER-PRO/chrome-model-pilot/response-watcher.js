@@ -12,6 +12,14 @@
     return declared.length&&declared.every(v=>v===declared[0])?declared[0]:null;
   }
   const clean=s=>(s||"").normalize("NFKC").trim().toLowerCase();
+  // IDs are not always exposed by the page. A verified turn node can still
+  // have an ephemeral, page-lifetime identity; never persist it or derive
+  // an identity from conversation text.
+  const nodeKeys=new WeakMap();let nextNodeKey=0;
+  function nodeKey(e){if(!e?.isConnected||!role(e))return null;
+    if(!nodeKeys.has(e))nodeKeys.set(e,++nextNodeKey);
+    return "node:"+role(e)+":"+nodeKeys.get(e);
+  }
   const visible=e=>{if(!e?.isConnected||e.closest("[hidden],[aria-hidden='true'],[inert]"))return false;
     const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=="none"&&s.visibility==="visible";};
   const active=()=>location.origin==="https://chatgpt.com"&&/^\/(?:g\/[^/]+\/)?c\/[a-z0-9-]+\/?$/i.test(location.pathname)&&document.visibilityState==="visible"&&document.hasFocus();
@@ -49,7 +57,7 @@
     const tid=owner?.getAttribute("data-turn-id");
     if(tid&&/^[a-z0-9_-]{1,128}$/i.test(tid))return "turn:"+tid+":"+role(e);
     const t=owner?.getAttribute("data-testid");
-    return /^conversation-turn-[a-z0-9_-]{1,128}$/i.test(t||"")?t+":"+role(e):null;
+    return /^conversation-turn-[a-z0-9_-]{1,128}$/i.test(t||"")?t+":"+role(e):nodeKey(e);
   }
   const busy=()=>[...document.querySelectorAll("[data-testid='stop-button'],button,[role='button']")].some(b=>visible(b)&&(b.getAttribute("data-testid")==="stop-button"||
     ["stop generating","остановить генерацию","stop","остановить"].includes(clean(b.getAttribute("aria-label")))));
@@ -70,8 +78,9 @@
   function snapshot(duringSelection=false){
     const list=turns(duringSelection),last=list.at(-1),prior=list.slice(0,-1).findLast(e=>role(e)==="user");
     const user=role(last)==="user"?last:prior;
-    if(!active())return {state:"inactive",user:key(user),reply:key(last)};
-    if(role(last)!=="assistant"||(!duringSelection&&!visible(last)))return {state:"waiting",user:key(user),reply:null};
+    if(!active())return {state:"inactive",user:key(user),reply:key(last),reason:"tab-not-active"};
+    if(!list.length)return {state:"waiting",user:null,reply:null,reason:"turn-role-not-recognized"};
+    if(role(last)!=="assistant"||(!duringSelection&&!visible(last)))return {state:"waiting",user:key(user),reply:null,reason:"assistant-turn-not-visible"};
     const reply=key(last);
     if(busy())return {state:"generating",user:key(user),reply};
     const signal=completionSignal(last);
@@ -135,7 +144,8 @@
   }
   function diagnose(){
     const s=snapshot(),count=selector=>document.querySelectorAll(selector).length,list=turns();
-    return "Ответ: "+s.state+"; ID пользователя="+(s.user?"есть":"нет")+"; ID ответа="+(s.reply?"есть":"нет")+"; завершение="+(s.signal||s.reason||"нет")+"; MODEL_NEXT="+(s.target||"нет")+
+    const identity=k=>!k?"нет":k.startsWith("node:")?"DOM-узел (временный)":"атрибут";
+    return "Ответ: "+s.state+"; запрос="+identity(s.user)+"; ответ="+identity(s.reply)+"; завершение="+(s.signal||s.reason||"нет")+"; MODEL_NEXT="+(s.target||"нет")+
       "\nСтруктура: main="+count("main")+"; article="+count("article")+"; turn="+count("[data-turn-id],[data-testid^='conversation-turn-']")+"; role="+count("[data-message-author-role]")+"; alt="+count(altRoles)+"; сообщения="+list.length+" (user="+list.filter(e=>role(e)==="user").length+", assistant="+list.filter(e=>role(e)==="assistant").length+"); markdown="+count(".markdown")+"; copy="+count("[data-testid='copy-turn-action-button']")+"; stop="+count("[data-testid='stop-button']");
   }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,read,watch,diagnose,same});

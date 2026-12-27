@@ -99,7 +99,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.2.2");
+    await panelClick("AutoClick Pro 0.2.3");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
@@ -216,6 +216,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     assert.match(await autoPage.evaluate(()=>PMProModelPicker.choose("high")),/Автопривязка не подтверждена/);
     assert.equal(await autoPage.evaluate(()=>presetClicks),3);
     assert.equal(await autoPage.evaluate(()=>sent),0);
+    assert.match(await autoPage.evaluate(()=>PMProModelPicker.diagnose()),/причина=five-dom-markers-missing/);
     await autoPage.close();
     console.log("PASS: auto-binding five confirmed centres, direct modes, no blind clicks on mismatched thumb or missing dot");
     // Completed-response watcher: new user/assistant IDs, positive completion, stable text,
@@ -262,8 +263,31 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await watchPage.evaluate(()=>document.querySelector("main").insertAdjacentHTML("beforeend",'<article data-turn="user" data-turn-id="new-u2">Запрос</article><article data-turn="assistant" data-turn-id="new-a2"><div class="markdown">MODEL_NEXT: INSTANT</div><button data-testid="copy-turn-action-button" aria-label="Copy"></button></article>'));
     await watchPage.waitForFunction(()=>late.length===1);
     assert.deepEqual(await watchPage.evaluate(()=>late),["INSTANT"]);
+    // Modern visible turns may have no stable data-message-id or data-turn-id.
+    // Use ephemeral DOM node identity, never user text or a guessed transcript index.
+    await watchPage.evaluate(()=>{
+      document.querySelector("main").innerHTML='<article data-turn="user">Old prompt</article><article data-turn="assistant"><div>MODEL_NEXT: HIGH</div><button data-testid="copy-turn-action-button">Copy</button></article>';
+      window.noId=[];window.w3=PMProResponseWatcher.watch(()=>{},async(target,guard)=>{if(!guard())throw Error("stale guard");noId.push(target);return "Подтверждено: "+target.toLowerCase();});
+    });
+    assert.equal(await watchPage.evaluate(async()=>(await PMProResponseWatcher.read()).target),"HIGH");
+    assert.match(await watchPage.evaluate(()=>PMProResponseWatcher.diagnose()),/DOM-узел \(временный\)/);
+    await watchPage.waitForTimeout(1900);
+    assert.deepEqual(await watchPage.evaluate(()=>noId),[]);
+    await watchPage.evaluate(()=>{
+      document.querySelector("main").insertAdjacentHTML("beforeend",'<article data-turn="user">Fresh prompt</article><article data-turn="assistant"><div>MODEL_NEXT: MEDIUM</div><button data-testid="copy-turn-action-button">Copy</button></article>');
+    });
+    await watchPage.waitForFunction(()=>noId.length===1);
+    assert.deepEqual(await watchPage.evaluate(()=>noId),["MEDIUM"]);
+    await watchPage.waitForTimeout(1500);
+    assert.deepEqual(await watchPage.evaluate(()=>noId),["MEDIUM"]);
+    await watchPage.evaluate(()=>{
+      w3.stop();
+      document.querySelector("main").innerHTML='<article data-turn="user">No marker</article><article data-turn="assistant"><div>MODEL_NEXT: HIGH</div></article>';
+    });
+    assert.equal(await watchPage.evaluate(()=>PMProResponseWatcher.snapshot().state),"unconfirmed");
+    assert.match(await watchPage.evaluate(()=>PMProResponseWatcher.diagnose()),/completion-marker-missing/);
     await watchPage.close();
-    console.log("PASS: response watcher manual read, no stale/streaming trigger, one fresh selection, STOP, no sends");
+    console.log("PASS: response watcher manual read, no stale/streaming trigger, fallback node identity, completion guard, STOP, no sends");
     const scrollPage=await browser.newPage();
     await scrollPage.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:`<!doctype html><html><body style="margin:0;display:flex">
       <aside id="side" style="width:240px;height:500px;overflow:auto"><div style="height:1800px">Side</div></aside>
