@@ -75,6 +75,23 @@
     }
     return null;
   }
+  // Remove only verified turn-action button captions at the end of a turn.
+  // Do not sample one markdown fragment or search text from another message.
+  function assistantText(a){
+    let text=a.innerText;
+    if(typeof text!=="string")return text;
+    const actions=[...a.querySelectorAll("button,[role='button']")].filter(b=>
+      !b.closest("pre,code")&&["copy-turn-action-button","good-response-turn-action-button","bad-response-turn-action-button"].includes(b.getAttribute("data-testid")));
+    for(const button of actions.reverse()){
+      const caption=button.innerText?.trim();
+      if(!caption)continue;
+      const trimmed=text.trimEnd();
+      if(trimmed.endsWith(caption)&&
+        (trimmed.length===caption.length||/\\s/.test(trimmed[trimmed.length-caption.length-1])))
+        text=trimmed.slice(0,-caption.length).trimEnd();
+    }
+    return text;
+  }
   function snapshot(duringSelection=false){
     const list=turns(duringSelection),last=list.at(-1),prior=list.slice(0,-1).findLast(e=>role(e)==="user");
     const user=role(last)==="user"?last:prior;
@@ -86,7 +103,7 @@
     const signal=completionSignal(last);
     if(!duringSelection&&!signal)return {state:"unconfirmed",user:key(user),reply,reason:"completion-marker-missing"};
     // Read the entire explicitly identified assistant turn, never a picked fragment.
-    const text=last.innerText;
+    const text=assistantText(last);
     if(typeof text!=="string"||!text.trim()||text.length>100000)return {state:"unconfirmed",user:key(user),reply};
     // Exact command at the end of the assistant's own content; never use a user turn.
     const target=PMProRecommendation.parse(text);

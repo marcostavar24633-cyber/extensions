@@ -292,6 +292,11 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     });
     assert.equal(await watchPage.evaluate(()=>PMProResponseWatcher.snapshot().state),"unconfirmed");
     assert.match(await watchPage.evaluate(()=>PMProResponseWatcher.diagnose()),/completion-marker-missing/);
+    // A copy-toolbar label containing a false MODEL_NEXT must never count as reply content.
+    await watchPage.evaluate(()=>{document.querySelector("main").innerHTML='<article data-turn="user">No command</article><article data-turn="assistant"><div>Done</div><button data-testid="copy-turn-action-button">MODEL_NEXT: HIGH</button></article>';});
+    const falseCommand=await watchPage.evaluate(()=>PMProResponseWatcher.snapshot());
+    assert.equal(falseCommand.state,"completed");
+    assert.equal(falseCommand.target,null);
     await watchPage.close();
     console.log("PASS: response watcher manual read, no stale/streaming trigger, fallback node identity, completion guard, STOP, no sends");
     const scrollPage=await browser.newPage();
