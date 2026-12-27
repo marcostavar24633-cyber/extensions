@@ -64,21 +64,53 @@ class PanelWindow : Form {
  var engine=new SessionEngine();
  CancellationTokenSource? session=null;
  var diagnostic=new Label{AutoSize=true,Text="Остановлено"};details.Controls.Add(diagnostic);
+ var recommendationBox=new TextBox{Multiline=true,Width=205,Height=65,ScrollBars=ScrollBars.Vertical};
+ details.Controls.Add(new Label{Text="MODEL_NEXT: вставьте завершённый ответ",AutoSize=true});
+ details.Controls.Add(recommendationBox);
+ var modelStatus=new Label{AutoSize=true,MaximumSize=new Size(240,0),Text="Нет рекомендации"};details.Controls.Add(modelStatus);
+ var applyModel=new Button{Text="Выбрать рекомендованную модель",AutoSize=true,Enabled=false};details.Controls.Add(applyModel);
+ CancellationTokenSource? modelAction=null;
+ void UpdateRecommendation(){
+  var next=ModelRecommendation.Parse(recommendationBox.Text);
+  modelStatus.Text=next switch {null=>"Нет однозначной рекомендации",ModelRecommendation.Level.Stop=>"STOP: автоматическое действие запрещено",_=>"Следующий режим: "+next};
+  if(next==ModelRecommendation.Level.Stop)session?.Cancel();
+  applyModel.Enabled=next!=null&&next!=ModelRecommendation.Level.Stop&&session==null&&modelAction==null;
+ }
+ recommendationBox.TextChanged+=(_,_)=>UpdateRecommendation();
+ applyModel.Click+=async (_,_)=>{
+  if(session!=null||modelAction!=null||targets.SelectedItem is not WindowDiscovery.Target target)return;
+  if(ModelRecommendation.Parse(recommendationBox.Text) is not ModelRecommendation.Level wanted||wanted==ModelRecommendation.Level.Stop)return;
+  using var cts=new CancellationTokenSource();modelAction=cts;
+  applyModel.Enabled=false;toggle.Enabled=false;targets.Enabled=false;refresh.Enabled=false;recommendationBox.Enabled=false;
+  modelStatus.Text="Вернитесь в выбранное окно ChatGPT (8 сек.)";
+  try{
+   var result=await Task.Run(()=>WindowsModelPicker.ApplyAsync(target,wanted,cts.Token),cts.Token);
+   if(!IsDisposed&&!Disposing)modelStatus.Text=result.Message;
+  }catch(OperationCanceledException){}
+  finally{
+   modelAction=null;
+   if(!IsDisposed&&!Disposing){targets.Enabled=true;refresh.Enabled=true;toggle.Enabled=true;recommendationBox.Enabled=true;applyModel.Enabled=false;}
+  }
+ };
+ FormClosing+=(_,_)=>modelAction?.Cancel();
+
  toggle.Click+=async (_,_)=>{
   if(session!=null){session.Cancel();return;}
+  if(modelAction!=null)return;
+  if(!string.IsNullOrWhiteSpace(recommendationBox.Text)){MessageBox.Show("MODEL_NEXT: выбор модели тестируется отдельно. Очистите поле только после ручной проверки режима и решения о запуске обычной сессии.");return;}
   if(targets.SelectedItem is not WindowDiscovery.Target target){MessageBox.Show("Выберите окно ChatGPT");return;}
   if(!string.Equals(target.Name,"ChatGPT",StringComparison.OrdinalIgnoreCase)){MessageBox.Show("Поддерживается только ChatGPT");return;}
   using var cts=new CancellationTokenSource();session=cts;
   var inspector=new AutomationInspector();
-  targets.Enabled=false;refresh.Enabled=false;
+  targets.Enabled=false;refresh.Enabled=false;applyModel.Enabled=false;
   details.Visible=false;expand.Text="▼";
   try{
    await engine.RunAsync(()=>new SessionEngine.Config(command.Text,(int)interval.Value,(int)limit.Value),
     (text,token)=>Task.Run(()=>{token.ThrowIfCancellationRequested();return inspector.Prepare(target,text,token);},token),
     state=>{if(IsDisposed||Disposing)return;toggle.Text=state.Running?"РАБОТАЕТ":"СТОП";toggle.BackColor=state.Running?Color.ForestGreen:Color.Firebrick;diagnostic.Text=$"Отправлено: {state.Completed} {state.Reason}"+(state.RemainingSeconds>0?$" · {state.RemainingSeconds} с":"");},cts.Token);
-  }finally{session=null;if(!IsDisposed&&!Disposing){targets.Enabled=true;refresh.Enabled=true;}}
+  }finally{session=null;if(!IsDisposed&&!Disposing){targets.Enabled=true;refresh.Enabled=true;UpdateRecommendation();}}
  };
- trayMenu.Items.Insert(2,new ToolStripMenuItem("Остановить сессию",null,(_,_)=>session?.Cancel()));
+ trayMenu.Items.Insert(2,new ToolStripMenuItem("Остановить сессию",null,(_,_)=>{session?.Cancel();modelAction?.Cancel();}));
  FormClosing+=(_,_)=>session?.Cancel();
  }
 }
