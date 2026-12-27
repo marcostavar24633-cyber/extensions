@@ -148,6 +148,44 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelPage.waitForFunction(()=>clicks.option===4,null,{timeout:6000});
     await panelPage.waitForTimeout(1300);
     assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:4,option:4,send:0});
+    // A same-ID extension reload retains position, never conversation or live consent.
+    await panelPage.addInitScript(()=>{
+      window.chrome=window.chrome||{};
+      window.chrome.storage={local:{
+        get:async key=>({[key]:JSON.parse(localStorage.getItem(key)||"null")}),
+        set:async data=>{for(const [key,value] of Object.entries(data))localStorage.setItem(key,JSON.stringify(value));}
+      }};
+      const attach=Element.prototype.attachShadow;
+      Element.prototype.attachShadow=function(options){
+        const root=attach.call(this,options);
+        if(this.id==="pmp-chrome-model-pilot")window.fixturePilot=root;
+        return root;
+      };
+    });
+    await panelPage.evaluate(()=>localStorage.setItem("compactPanelPositionV1",JSON.stringify({x:120,y:90})));
+    async function reloadPanel(){
+      await panelPage.reload();await panelPage.bringToFront();
+      for(const f of require("../manifest.json").content_scripts[0].js)
+        await panelPage.addScriptTag({path:f==="model-picker.js"?source:path.resolve(__dirname,"..",f)});
+      await panelPage.waitForFunction(()=>document.getElementById("pmp-chrome-model-pilot").style.left!=="");
+    }
+    await reloadPanel();
+    const handle=await panelPage.evaluate(()=>{
+      const host=document.getElementById("pmp-chrome-model-pilot");
+      const box=fixturePilot.querySelector(".handle").getBoundingClientRect();
+      return [host.style.left,host.style.top,box.x+8,box.y+8];
+    });
+    assert.deepEqual(handle.slice(0,2),["120px","90px"]);
+    await panelPage.mouse.move(handle[2],handle[3]);await panelPage.mouse.down();
+    await panelPage.mouse.move(handle[2]+60,handle[3]+40);await panelPage.mouse.up();
+    await panelPage.waitForFunction(()=>JSON.parse(localStorage.compactPanelPositionV1).x===180);
+    await reloadPanel();
+    assert.deepEqual(await panelPage.evaluate(()=>{
+      const host=document.getElementById("pmp-chrome-model-pilot");
+      return [host.style.left,host.style.top,fixturePilot.querySelector("textarea").value,
+        fixturePilot.querySelector("section").hidden,clicks.send,Object.keys(localStorage)];
+    }),["180px","130px","",true,0,["compactPanelPositionV1"]]);
+    console.log("PASS: same storage panel reload, position restored, empty input and no send");
     await panelPage.close();
     // Custom rail without role=slider: trusted manual calibration then bounded test gesture.
     const railPage=await browser.newPage();
