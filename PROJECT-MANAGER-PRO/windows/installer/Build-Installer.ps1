@@ -29,7 +29,13 @@ if (Test-Path -LiteralPath $setup) { throw 'Refusing to overwrite an existing in
 # Pin the compiler in the workflow; do not download arbitrary tooling here.
 $compiler = Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'
 if (-not (Test-Path -LiteralPath $compiler -PathType Leaf)) { throw 'Inno Setup compiler missing' }
-if ((Get-Item -LiteralPath $compiler).VersionInfo.ProductVersion -notmatch '^6\.7\.1(?:\.|$)') { throw 'Unexpected Inno Setup compiler version' }
+$compilerInfo = (Get-Item -LiteralPath $compiler).VersionInfo
+$fileCompilerVersion = "$($compilerInfo.FileMajorPart).$($compilerInfo.FileMinorPart).$($compilerInfo.FileBuildPart)"
+$productCompilerVersion = "$($compilerInfo.ProductMajorPart).$($compilerInfo.ProductMinorPart).$($compilerInfo.ProductBuildPart)"
+Write-Host "Inno Setup version: file=$fileCompilerVersion; product=$productCompilerVersion"
+if ($fileCompilerVersion -cne '6.7.1' -and $productCompilerVersion -cne '6.7.1') {
+    throw 'Unexpected Inno Setup compiler version'
+}
 
 $cert = $null
 $pfxPath = $null
