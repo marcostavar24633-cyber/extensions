@@ -68,6 +68,48 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await run({slider:true},/не подтверждены/,1,0);
     await run({unconfirmed:true},/Результат не подтверждён/,1,1);
     await run({navigate:true},/не подтверждены/,1,0);
+    // Test the pilot panel with a real browser gesture. Intercept its closed
+    // root ONLY in the offline test fixture; production remains closed.
+    const panelPage=await browser.newPage();
+    await panelPage.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:fixture()}));
+    await panelPage.goto(url);await panelPage.bringToFront();
+    await panelPage.evaluate(()=>{
+      const original=Element.prototype.attachShadow;
+      Element.prototype.attachShadow=function(options){
+        const shadow=original.call(this,options);
+        if(this.id==="pmp-chrome-model-pilot")window.fixturePilot=shadow;
+        return shadow;
+      };
+      window.fixtureKeyEvents=0;
+      document.addEventListener("keydown",()=>window.fixtureKeyEvents++);
+    });
+    await panelPage.addScriptTag({path:source});
+    await panelPage.addScriptTag({path:path.resolve(__dirname,"../recommendation.js")});
+    await panelPage.addScriptTag({path:path.resolve(__dirname,"../panel.js")});
+    async function panelClick(label){
+      const pos=await panelPage.evaluate(text=>{
+        const b=[...fixturePilot.querySelectorAll("button")].find(x=>x.textContent===text);
+        const r=b.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};
+      },label);
+      await panelPage.mouse.click(pos.x,pos.y);
+    }
+    await panelClick("PM · Модель 0.1.1");
+    await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(x=>x.textContent==="Средний").click());
+    assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:0,option:0,send:0});
+    const inputPos=await panelPage.evaluate(()=>{const r=fixturePilot.querySelector("textarea").getBoundingClientRect();return {x:r.left+8,y:r.top+8};});
+    await panelPage.mouse.click(inputPos.x,inputPos.y);
+    await panelPage.keyboard.type("MODEL_NEXT: MEDIUM");
+    assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector("textarea").value),"MODEL_NEXT: MEDIUM");
+    assert.equal(await panelPage.evaluate(()=>document.querySelector("#prompt-textarea").value),"");
+    assert.equal(await panelPage.evaluate(()=>fixtureKeyEvents),0);
+    await panelClick("Средний");
+    await panelPage.waitForFunction(()=>fixturePilot.querySelector("output").textContent==="Подтверждено: medium");
+    assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:1,option:1,send:0});
+    await panelClick("Instant");
+    await panelPage.waitForFunction(()=>fixturePilot.querySelector("output").textContent==="Подтверждено: instant");
+    assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:2,option:2,send:0});
+    await panelPage.close();
+    console.log("PASS: panel input isolation, trusted explicit direct choices, no send clicks");
     console.log(`PASS: ${count} fixture cases; no send clicks`);
   } finally { await browser.close(); }
 })().catch(err=>{console.error(err);process.exitCode=1;});
