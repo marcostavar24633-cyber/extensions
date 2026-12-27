@@ -12,6 +12,8 @@
   const roles=legacyRoles+","+altRoles;
   const outside="nav,aside,header,footer,form,dialog,[role=dialog],[role=menu],[role=navigation],pre,code,blockquote,textarea,[contenteditable]";
   let learned=null, teaching=false;
+  let detected=new WeakMap(), discovery={source:"none",reason:"not-scanned",candidates:0,examined:0,shadows:0};
+  const mainSelector="main,[role='main']";
   const signature=e=>e.tagName+"|"+[...e.classList].sort().join(" ");
   function semanticRole(e){
     if(!e)return null;
@@ -24,7 +26,7 @@
     const sig=signature(e);
     return sig===learned.user?"user":sig===learned.assistant?"assistant":null;
   }
-  function role(e){return semanticRole(e)||learnedRole(e);}
+  function role(e){return semanticRole(e)||learnedRole(e)||detected.get(e)||null;}
   const clean=s=>(s||"").normalize("NFKC").trim().toLowerCase();
   // IDs are not always exposed by the page. A verified turn node can still
   // have an ephemeral, page-lifetime identity; never persist it or derive
@@ -34,25 +36,28 @@
     if(!nodeKeys.has(e))nodeKeys.set(e,++nextNodeKey);
     return "node:"+role(e)+":"+nodeKeys.get(e);
   }
-  const visible=e=>{if(!e?.isConnected||e.closest("[hidden],[aria-hidden='true'],[inert]"))return false;
+  const present=e=>!!e?.isConnected&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0;
+  // Traverse only open, rendered shadow trees. Hidden hosts cannot prove a turn.
+  function blocked(e,selector){
+    for(let n=e;n;n=n.getRootNode()?.host)if(n.closest?.(selector))return true;
+    return false;
+  }
+  const visible=e=>{if(!e?.isConnected||blocked(e,"[hidden],[aria-hidden='true'],[inert]"))return false;
     const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=="none"&&s.visibility==="visible";};
   const active=()=>location.origin==="https://chatgpt.com"&&/^\/(?:g\/[^/]+\/)?c\/[a-z0-9-]+\/?$/i.test(location.pathname)&&document.visibilityState==="visible"&&document.hasFocus();
-  function turns(duringSelection=false){
-    const eligible=e=>duringSelection?e.isConnected&&e.getBoundingClientRect().width>0&&e.getBoundingClientRect().height>0:visible(e);
-    const mains=[...document.querySelectorAll("main")].filter(eligible);
-    if(mains.length>1)return [];
-    const scope=mains.length===1?mains[0]:document;
-    const all=[...scope.querySelectorAll(roles)].filter(e=>eligible(e)&&!e.closest(outside));
-    // Page-lifetime teaching is allowed only in the absence of semantic roles.
-    // Reject any unknown visible text-bearing sibling rather than reusing a stale reply.
-    if(!all.length&&learned?.href===location.href&&learned.parent.isConnected&&scope.contains(learned.parent)){
-      const siblings=[...learned.parent.children].filter(eligible);
-      if(siblings.some(e=>!learnedRole(e)&&e.innerText?.trim()))return [];
-      const list=siblings.filter(learnedRole);
-      if(list.some((e,i)=>i>0&&learnedRole(e)===learnedRole(list[i-1])))return [];
-      return list;
+  function openScopes(root,eligible){
+    const scopes=[root];
+    for(let i=0;i<scopes.length&&scopes.length<16;i++){
+      for(const e of scopes[i].querySelectorAll("*")){
+        if(e.shadowRoot&&eligible(e)&&!blocked(e,outside)&&scopes.length<16)scopes.push(e.shadowRoot);
+      }
     }
-    if(all.some(e=>!role(e)))return [];
+    return scopes;
+  }
+  function explicitTurns(scope,eligible){
+    const all=[...scope.querySelectorAll(roles)].filter(e=>eligible(e)&&!blocked(e,outside));
+    if(!all.length)return {found:false,list:[]};
+    if(all.some(e=>!semanticRole(e)))return {found:true,list:[]};
     const set=new Set(all),groups=new Map();
     function parentIn(e,selected){
       for(let p=e.parentElement;p&&p!==scope;p=p.parentElement)if(selected.has(p))return p;
@@ -61,21 +66,56 @@
     for(const e of all){
       let root=e,parent;
       while((parent=parentIn(root,set)))root=parent;
-      if(role(e)!==role(root))return [];
+      if(semanticRole(e)!==semanticRole(root))return {found:true,list:[]};
       if(!groups.has(root))groups.set(root,[]);
       if(e.matches(legacyRoles))groups.get(root).push(e);
     }
-    const result=[];
+    const list=[];
     for(const [root,legacy] of groups){
       const selected=new Set(legacy),unique=legacy.filter(e=>!parentIn(e,selected));
-      if(unique.length>1)return [];
-      result.push(unique[0]||root);
+      if(unique.length>1)return {found:true,list:[]};
+      list.push(unique[0]||root);
     }
-    return result;
+    return {found:true,list};
+  }
+  function turns(duringSelection=false){
+    detected=new WeakMap();discovery={source:"none",reason:"turn-role-not-recognized",candidates:0,examined:0,shadows:0};
+    const eligible=duringSelection?present:visible;
+    const mains=[...document.querySelectorAll(mainSelector)].filter(e=>eligible(e)&&!e.parentElement?.closest(mainSelector));
+    if(mains.length>1){discovery.reason="ambiguous-main";return [];}
+    const scope=mains[0]||document;
+    const scopes=mains.length?openScopes(scope,eligible):[scope];
+    discovery.shadows=scopes.length-1;
+    const explicit=scopes.map(s=>explicitTurns(s,eligible)).filter(x=>x.found);
+    if(explicit.length){
+      discovery.source="semantic";
+      if(explicit.length!==1||!explicit[0].list.length){discovery.reason="ambiguous-semantic-turns";return [];}
+      discovery.reason="ok";return explicit[0].list;
+    }
+    // User-confirmed page-lifetime binding still takes precedence over inference.
+    if(learned?.href===location.href&&learned.parent.isConnected&&scopes.some(s=>s.contains(learned.parent))){
+      discovery.source="manual";
+      const siblings=[...learned.parent.children].filter(eligible);
+      if(siblings.some(e=>!learnedRole(e)&&e.innerText?.trim())){discovery.reason="unknown-sibling";return [];}
+      const list=siblings.filter(learnedRole);
+      if(list.some((e,i)=>i>0&&learnedRole(e)===learnedRole(list[i-1]))){discovery.reason="ambiguous-order";return [];}
+      discovery.reason="ok";return list;
+    }
+    if(!mains.length)return [];
+    const candidates=scopes.flatMap(s=>structuralCandidates(s,eligible));
+    discovery.candidates=candidates.length;
+    if(candidates.length!==1){
+      discovery.reason=candidates.length?"ambiguous-transcript":discovery.reason==="structure-budget"?"structure-budget":"no-confirmed-transcript";
+      return [];
+    }
+    const chosen=candidates[0];
+    for(const [e,r] of chosen.entries)detected.set(e,r);
+    discovery.source="structure";discovery.reason=chosen.pending?"unknown-streaming-tail":"ok";
+    return chosen.entries.map(([e])=>e);
   }
   function key(e){
     if(!e)return null;
-    if(learnedRole(e)&&!semanticRole(e))return nodeKey(e);
+    if((learnedRole(e)||detected.has(e))&&!semanticRole(e))return nodeKey(e);
     const id=e.getAttribute("data-message-id")||e.closest("[data-message-id]")?.getAttribute("data-message-id");
     if(id&&/^[a-z0-9_-]{1,128}$/i.test(id))return "message:"+id;
     const owner=e.closest("[data-turn-id],[data-testid^='conversation-turn-']");
@@ -84,22 +124,176 @@
     const t=owner?.getAttribute("data-testid");
     return /^conversation-turn-[a-z0-9_-]{1,128}$/i.test(t||"")?t+":"+role(e):nodeKey(e);
   }
-  const busy=last=>!!last.closest("[aria-busy=true],[data-is-streaming=true]")||!!last.querySelector("[aria-busy=true],[data-is-streaming=true],.result-streaming")||[...document.querySelectorAll("[data-testid='stop-button'],button,[role='button']")].some(b=>visible(b)&&(b.getAttribute("data-testid")==="stop-button"||
-    ["stop generating","stop response","остановить ответ","остановить генерацию","stop","остановить"].includes(clean(b.getAttribute("aria-label")))));
-  const named=(b,set)=>set.includes(clean(b.getAttribute("aria-label")))||set.includes(clean(b.getAttribute("title")));
-  const copyNames=["copy","copy response","копировать","копировать ответ"];
-  const ratingNames=["good response","bad response","like","dislike","хороший ответ","плохой ответ","нравится","не нравится"];
+  const controlSelector="button,[role='button']";
+  const copyNames=["copy","copy response","copy message","копировать","копировать ответ","копировать сообщение"];
+  const upNames=["good response","like","thumbs up","helpful","positive feedback","хороший ответ","нравится","поставить лайк"];
+  const downNames=["bad response","dislike","thumbs down","not helpful","negative feedback","плохой ответ","не нравится","поставить дизлайк"];
+  const editNames=["edit message","edit prompt","edit user message","редактировать сообщение","изменить сообщение","редактировать запрос","изменить запрос"];
+  const genericEdit=["edit","редактировать","изменить"];
+  const stopNames=["stop generating","stop response","остановить ответ","остановить генерацию","stop","остановить"];
+  const otherNames=["read aloud","share","regenerate","retry","more actions","more options","прочитать вслух","поделиться","повторить","другие действия","ещё","еще"];
   const excluded="pre,code,blockquote,q,a,textarea,[contenteditable=true]";
-  function completionSignal(a,boundary=learned?.parent){
+  const kinds=[
+    ["copy",copyNames,["copy-turn-action-button","copy-message-button"],["copy"]],
+    ["up",upNames,["good-response-turn-action-button"],["thumbs-up","thumb-up"]],
+    ["down",downNames,["bad-response-turn-action-button"],["thumbs-down","thumb-down"]],
+    ["edit-message",editNames,["edit-message-button","edit-turn-action-button"],[]],
+    ["edit",genericEdit,[],["pencil","pencil-line","edit","edit-2","square-pen"]],
+    ["stop",stopNames,["stop-button"],["square","square-stop"]],
+    ["other",otherNames,[],["volume-2","share","share-2","refresh-cw","rotate-ccw","ellipsis","ellipsis-vertical","more-horizontal","more-vertical"]]
+  ];
+  function actionInfo(b){
+    const refs=(b.getAttribute("aria-labelledby")||"").split(/\s+/).filter(Boolean).slice(0,3);
+    const root=b.getRootNode();
+    const labelled=refs.map(id=>root.getElementById?.(id)?.textContent||"").join(" ");
+    const names=[b.getAttribute("aria-label"),b.getAttribute("title"),b.getAttribute("data-tooltip"),b.getAttribute("data-tooltip-content"),labelled].map(clean).filter(Boolean);
+    const test=b.getAttribute("data-testid");
+    // Never export labels, icons, selectors or values. Exact allowlists only;
+    // arbitrary SVG paths or anonymous graphics are not proof of an action.
+    const exact=kinds.filter(([,labels,ids])=>ids.includes(test)||names.some(n=>labels.includes(n)));
+    if(exact.length===1)return {kind:exact[0][0],proof:"label"};
+    if(exact.length>1||names.length)return null;
+    const body=clean(b.innerText);
+    const textMatch=kinds.filter(([,labels])=>labels.includes(body));
+    if(textMatch.length===1)return {kind:textMatch[0][0],proof:"label"};
+    if(body)return null;
+    const icons=[...b.querySelectorAll("svg,[data-icon]")].slice(0,4);
+    const explicit=kinds.filter(([, , , names])=>names.some(name=>icons.some(e=>
+      e.getAttribute("data-icon")===name||e.classList.contains("lucide-"+name)||e.classList.contains("icon-"+name))));
+    // A square icon alone could be a layout control, not a stop button.
+    return explicit.length===1&&explicit[0][0]!=="stop"?{kind:explicit[0][0],proof:"icon"}:null;
+  }
+  function actions(root,eligible=visible){
+    return [...root.querySelectorAll(controlSelector)].filter(b=>eligible(b)&&!blocked(b,outside+","+excluded))
+      .map(b=>({b,...actionInfo(b)})).filter(x=>x.kind);
+  }
+  function grouped(a,b,root){
+    // Two controls must belong to the same compact toolbar, not distant
+    // sections of a transcript or unrelated controls inside generated content.
+    for(let e=a.parentElement,i=0;e&&i<4;e=e.parentElement,i++){
+      if(!root.contains(e))return false;
+      if(e.contains(b))return e.querySelectorAll(controlSelector).length<=12;
+      if(e===root)break;
+    }
+    return false;
+  }
+  function toolbar(root,eligible=visible){
+    const all=actions(root,eligible),copy=all.filter(x=>x.kind==="copy"),up=all.filter(x=>x.kind==="up"),down=all.filter(x=>x.kind==="down");
+    const edits=all.filter(x=>x.kind==="edit-message"||x.kind==="edit");
+    const assistants=copy.filter(c=>{
+      const peers=[...up,...down].filter(r=>grouped(c.b,r.b,root));
+      // When names are unavailable, require all three identifiable icons:
+      // Copy + Thumbs up + Thumbs down. One anonymous icon is not enough.
+      return peers.some(r=>c.proof==="label"&&r.proof==="label")||
+        peers.some(r=>r.kind==="up")&&peers.some(r=>r.kind==="down");
+    });
+    const users=edits.filter(e=>e.kind==="edit-message"||copy.some(c=>grouped(c.b,e.b,root)));
+    return {assistant:assistants.length===1,user:users.length===1,conflict:assistants.length>1||users.length>1||!!assistants.length&&!!users.length,all};
+  }
+  const busy=(last,eligible=visible)=>!!last?.closest("[aria-busy=true],[data-is-streaming=true]")||
+    !!last?.querySelector("[aria-busy=true],[data-is-streaming=true],.result-streaming")||
+    [document,...(last?.getRootNode() instanceof ShadowRoot?[last.getRootNode()]:[])].some(root=>
+      [...root.querySelectorAll("[data-testid='stop-button'],"+controlSelector)].some(b=>eligible(b)&&!blocked(b,excluded)&&actionInfo(b)?.kind==="stop"));
+  const classRoles={user:["user-message","message-user","message--user","user-turn","chat-message-user","user-message-bubble"],
+    assistant:["assistant-message","message-assistant","message--assistant","assistant-turn","chat-message-assistant"]};
+  function wrapperRole(e){
+    const role=Object.keys(classRoles).filter(r=>classRoles[r].some(c=>e.classList.contains(c)));
+    if(role.length>1)return "conflict";
+    // Hidden accessibility headings are UI metadata. Do not match ordinary
+    // visible headings that happen to say "You said" inside a prompt.
+    const labels={"you said:":"user","you said":"user","вы сказали:":"user","вы сказали":"user","chatgpt said:":"assistant","chatgpt said":"assistant","chatgpt ответил:":"assistant","chatgpt ответил":"assistant"};
+    const headings=[...e.children].filter(n=>n.matches("h1,h2,h3,h4,h5,h6,[role=heading]")&&(n.classList.contains("sr-only")||n.classList.contains("visually-hidden")));
+    const found=[...new Set(headings.map(n=>Object.hasOwn(labels,clean(n.textContent))?labels[clean(n.textContent)]:null).filter(Boolean))];
+    const markers=[...new Set([...role,...found])];
+    return markers.length===1?markers[0]:markers.length?"conflict":null;
+  }
+  function contentPresent(e){
+    const walker=document.createTreeWalker(e,NodeFilter.SHOW_TEXT);
+    let n,i=0;
+    while((n=walker.nextNode())&&i++<500)if(n.textContent.trim()&&!n.parentElement?.closest(controlSelector+",script,style,[hidden],[aria-hidden=true],.sr-only,.visually-hidden"))return true;
+    return false;
+  }
+  function structuralCandidates(scope,eligible){
+    // Only assistant action anchors and known wrapper markers inside one
+    // visible main region can nominate a transcript; never scan prose for roles.
+    const branches=new Map(),anchors=actions(scope,eligible).filter(x=>["copy","up","down","edit-message","edit"].includes(x.kind));
+    if(anchors.length>1200){discovery.reason="structure-budget";return [];}
+    for(const {b,kind} of anchors){
+      for(let p=b.parentElement,i=0;p&&p!==scope&&i<10;p=p.parentElement,i++){
+        // p is a direct branch of the possible transcript parent. Controls
+        // next to each other inside a toolbar cannot themselves be turns.
+        const parent=p.parentElement;
+        if(!parent||!scope.contains(parent)||parent.children.length<2||parent.children.length>600)continue;
+        let map=branches.get(parent);if(!map)branches.set(parent,map=new Map());
+        let set=map.get(p);if(!set)map.set(p,set=new Set());
+        set.add(kind);
+      }
+    }
+    const parents=[...branches].filter(([parent,children])=>{
+      const hasAssistant=[...children.values()].some(s=>s.has("copy")&&(s.has("up")||s.has("down")));
+      return hasAssistant&&(children.size>1||[...parent.children].some(e=>wrapperRole(e)==="user"));
+    }).map(([parent])=>parent);
+    discovery.examined+=parents.length;
+    if(parents.length>160){discovery.reason="structure-budget";return [];}
+    const cache=new WeakMap(),result=[];
+    function inspect(e){
+      if(cache.has(e))return cache.get(e);
+      const t=toolbar(e,eligible),marker=wrapperRole(e);
+      const conflict=t.conflict||marker==="conflict"||marker==="user"&&t.assistant||marker==="assistant"&&t.user;
+      const r=conflict?"conflict":marker||(t.assistant?"assistant":t.user?"user":null);
+      const item={r,marker,completion:t.assistant,explicitEdit:t.all.some(x=>x.kind==="edit-message"),content:contentPresent(e)};
+      cache.set(e,item);return item;
+    }
+    for(const parent of parents){
+      if(parent.matches("body,html")||blocked(parent,outside)||parent.querySelector("textarea,[contenteditable=true],[contenteditable=plaintext-only],nav,[role=navigation],form"))continue;
+      const rows=[...parent.children].filter(e=>eligible(e)&&!blocked(e,outside))
+        .map(e=>({e,...inspect(e)})).filter(x=>x.content||x.e.querySelector(controlSelector+",img,svg,canvas,video,iframe"));
+      if(rows.length<2||rows.some(x=>x.r==="conflict"))continue;
+      const anchors=rows.filter(x=>x.content&&x.r);
+      const assistantCount=anchors.filter(x=>x.r==="assistant"&&x.completion).length;
+      const userCount=anchors.filter(x=>x.r==="user").length;
+      if(!assistantCount||!userCount)continue;
+      // A single pair needs a positive user-message edit label or an explicit
+      // user wrapper. With generic Pencil + Copy, require two observed pairs.
+      if((assistantCount<2||userCount<2)&&!anchors.some(x=>x.r==="user"&&(x.explicitEdit||x.marker==="user")))continue;
+      // Reuse a role-specific wrapper fingerprint only if two strong examples
+      // of each role agree and no observed role conflicts. No parity inference.
+      const profiles=new Map();
+      for(const x of anchors){
+        if(!x.e.classList.length||x.r==="assistant"&&!x.completion)continue;
+        const sig=signature(x.e);let v=profiles.get(sig);if(!v)profiles.set(sig,v={user:0,assistant:0});v[x.r]++;
+      }
+      const entries=[];let failed=false,pending=false;
+      for(let i=0;i<rows.length;i++){
+        const x=rows[i];let r=x.r;
+        if(!r&&x.content&&assistantCount>=2&&userCount>=2){
+          const v=profiles.get(signature(x.e));
+          if(v?.user>=2&&!v.assistant)r="user";
+          if(v?.assistant>=2&&!v.user)r="assistant";
+        }
+        if(!r||!x.content){
+          if(i===rows.length-1&&entries.at(-1)?.[1]==="user"&&busy(x.e,eligible)){pending=true;break;}
+          failed=true;break;
+        }
+        if(entries.at(-1)?.[1]===r){failed=true;break;}
+        entries.push([x.e,r]);
+      }
+      if(failed||entries.length<2||!entries.some(([e,r],i)=>r==="assistant"&&inspect(e).completion&&entries[i-1]?.[1]==="user"))continue;
+      // An earlier abandoned answer may be missing completion, but the last
+      // assistant must prove completion separately before reading MODEL_NEXT.
+      result.push({parent,entries,pending});
+    }
+    return result;
+  }
+  function completionSignal(a,boundary=learned?.parent,eligible=visible){
+    // A structural turn has an already verified sibling boundary; don't
+    // borrow another response's copy button from a shared ancestor.
+    if(detected.has(a))return toolbar(a,eligible).assistant?"toolbar-copy-feedback":null;
     for(let owner=a,i=0;owner&&i<12;owner=owner.parentElement,i++){
-      if(owner.matches("main,body,html")||owner===boundary||[...owner.querySelectorAll(roles)].some(e=>e!==a&&!a.contains(e)&&!e.contains(a)))break;
-      const buttons=[...owner.querySelectorAll("button,[role='button']")].filter(b=>visible(b)&&!b.closest(excluded));
-      const copy=buttons.some(b=>b.getAttribute("data-testid")==="copy-turn-action-button");
-      const generic=buttons.some(b=>named(b,copyNames));
-      const feedback=buttons.some(b=>["good-response-turn-action-button","bad-response-turn-action-button"].includes(b.getAttribute("data-testid"))||
-        named(b,ratingNames));
-      if(copy)return "copy-testid";
-      if(generic&&feedback)return "copy+feedback";
+      if(owner.matches("main,body,html,[role=main]")||owner===boundary||[...owner.querySelectorAll(roles)].some(e=>e!==a&&!a.contains(e)&&!e.contains(a)))break;
+      const buttons=[...owner.querySelectorAll(controlSelector)].filter(b=>eligible(b)&&!blocked(b,excluded));
+      if(buttons.some(b=>b.getAttribute("data-testid")==="copy-turn-action-button"))return "copy-testid";
+      if(toolbar(owner,eligible).assistant)return "copy+feedback";
     }
     return null;
   }
@@ -108,9 +302,11 @@
   function assistantText(a,signal){
     let text=a.innerText;
     if(typeof text!=="string")return text;
-    const actions=[...a.querySelectorAll("button,[role='button']")].filter(b=>
-      visible(b)&&!b.closest(excluded)&&(["copy-turn-action-button","good-response-turn-action-button","bad-response-turn-action-button"].includes(b.getAttribute("data-testid"))||
-      (signal==="copy+feedback"&&(named(b,copyNames)||named(b,ratingNames)))));
+    const buttons=[...a.querySelectorAll(controlSelector)].filter(b=>present(b)&&!blocked(b,excluded));
+    const copy=buttons.filter(b=>actionInfo(b)?.kind==="copy"&&
+      (b.getAttribute("data-testid")==="copy-turn-action-button"||toolbar(a,present).assistant));
+    const actions=buttons.filter(b=>["copy","up","down","other"].includes(actionInfo(b)?.kind)&&
+      copy.some(c=>c===b||grouped(c,b,a)));
     // Adjacent inline buttons can render as "CopyLike" without a separator.
     // Strip only a verified trailing toolbar, never matching prose elsewhere.
     const tail=document.createRange();
@@ -133,13 +329,14 @@
   function snapshot(duringSelection=false){
     const list=turns(duringSelection),last=list.at(-1),prior=list.slice(0,-1).findLast(e=>role(e)==="user");
     const user=role(last)==="user"?last:prior;
+    const source=discovery.source;
     if(!active())return {state:"inactive",user:key(user),reply:key(last),reason:"tab-not-active"};
-    if(!list.length)return {state:"waiting",user:null,reply:null,reason:"turn-role-not-recognized"};
-    if(role(last)!=="assistant"||(!duringSelection&&!visible(last)))return {state:"waiting",user:key(user),reply:null,reason:"assistant-turn-not-visible"};
+    if(!list.length)return {state:"waiting",user:null,reply:null,reason:"turn-role-not-recognized",discovery:discovery.reason,source};
+    if(role(last)!=="assistant"||(!duringSelection&&!visible(last)))return {state:"waiting",user:key(user),userNode:user,reply:null,source,reason:"assistant-turn-not-visible"};
     const reply=key(last);
-    if(busy(last))return {state:"generating",user:key(user),reply};
-    const signal=completionSignal(last);
-    if(!duringSelection&&!signal)return {state:"unconfirmed",user:key(user),reply,reason:"completion-marker-missing"};
+    if(busy(last,duringSelection?present:visible))return {state:"generating",user:key(user),userNode:user,reply,node:last,source};
+    const signal=completionSignal(last,learned?.parent,duringSelection?present:visible);
+    if((!duringSelection||source==="structure")&&!signal)return {state:"unconfirmed",user:key(user),userNode:user,reply,node:last,source,reason:"completion-marker-missing"};
     // Read the entire explicitly identified assistant turn, never a picked fragment.
     const text=assistantText(last,signal);
     if(typeof text!=="string"||!text.trim()||text.length>100000)return {state:"unconfirmed",user:key(user),reply};
@@ -152,9 +349,9 @@
     const target=unsafe?null:parsed;
     // Store only an ephemeral fingerprint for stability (not content or conversation IDs on disk).
     let hash=2166136261;for(let i=0;i<text.length;i++)hash=Math.imul(hash^text.charCodeAt(i),16777619);
-    return {state:"completed",user:key(user),reply,node:last,stamp:text.length+":"+String(hash>>>0),target,signal,reason:unsafe?"directive-in-quote-code-or-control":null};
+    return {state:"completed",user:key(user),userNode:user,reply,node:last,source,stamp:text.length+":"+String(hash>>>0),target,signal,reason:unsafe?"directive-in-quote-code-or-control":null};
   }
-  const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.reply===b.reply&&(a.reply!==null||a.node===b.node)&&a.user===b.user&&a.stamp===b.stamp&&a.target===b.target;
+  const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.reply===b.reply&&(a.reply!==null||a.node===b.node)&&a.user===b.user&&a.stamp===b.stamp&&a.target===b.target&&(a.source!=="structure"||b.source==="structure"&&a.node===b.node);
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   async function read(){
     const href=location.href,a=snapshot();
@@ -165,7 +362,7 @@
   }
   function watch(onStatus,onChoice,isPaused=()=>false){
     const href=location.href,baseline=snapshot();
-    let lastUser=baseline.user,lastReply=baseline.reply,baselineKnown=!!baseline.user,stable=null,stableAt=0,running=false,stopped=false,status="",pendingNodeUser=null;
+    let lastUser=baseline.user,lastReply=baseline.reply,lastUserNode=baseline.userNode,baselineKnown=!!baseline.user,stable=null,stableAt=0,running=false,stopped=false,status="",pendingNodeUser=null;
     const announce=s=>{if(s!==status){status=s;onStatus(s);}};
     const stop=()=>{if(stopped)return;stopped=true;clearInterval(timer);window.removeEventListener("pagehide",stop);document.removeEventListener("visibilitychange",hidden);};
     const hidden=()=>{if(document.visibilityState!=="visible"){stop();announce("Автовыбор остановлен: вкладка скрыта.");}};
@@ -176,17 +373,27 @@
       const s=snapshot();
       // A new user turn AND a new stable assistant identity are required.
       if(!s.user){stable=null;announce("Автовыбор: сообщения не распознаны. Настройки → Привязать сообщения.");return;}
-      if(!baselineKnown){baselineKnown=true;lastUser=s.user;lastReply=s.reply;stable=null;pendingNodeUser=null;announce("Автовыбор: исходный запрос распознан; ожидаю следующий запрос.");return;}
+      if(!baselineKnown){baselineKnown=true;lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;stable=null;pendingNodeUser=null;announce("Автовыбор: исходный запрос распознан; ожидаю следующий запрос.");return;}
       if(s.user===lastUser){stable=null;pendingNodeUser=null;return;}
+      // Without stable IDs, structural inference needs causal continuity:
+      // a new user wrapper must be appended after the previously seen user
+      // in the same transcript. A virtualized/rerendered transcript is rebased.
+      if(s.source==="structure"&&(!lastUserNode?.isConnected||!s.userNode?.isConnected||
+         lastUserNode.parentElement!==s.userNode.parentElement||
+         !(lastUserNode.compareDocumentPosition(s.userNode)&Node.DOCUMENT_POSITION_FOLLOWING))){
+        stable=null;pendingNodeUser=null;
+        if(s.state==="completed"){lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;announce("Автовыбор: структура обновилась; ожидаю новый запрос.");}
+        return;
+      }
       // DOM node identity can change on rerender. Before any ID-less
       // automatic action, observe a distinct user-only turn first.
-      if(s.state==="waiting"&&!s.reply){pendingNodeUser=s.user;stable=null;announce("Автовыбор: новый запрос замечен, ожидаю ответ.");return;}
+      if((s.state==="waiting"&&!s.reply)||(s.source==="structure"&&s.state==="generating")){pendingNodeUser=s.user;stable=null;announce("Автовыбор: новый запрос замечен, ожидаю ответ.");return;}
       if((s.user.startsWith("node:")||s.reply?.startsWith("node:"))&&pendingNodeUser!==s.user){stable=null;announce("Автовыбор: ожидаю новый запрос перед ответом без ID.");return;}
       if(!s.reply||s.reply===lastReply){stable=null;announce("Автовыбор: ожидаю новый ответ и его ID.");return;}
       if(s.state!=="completed"){stable=null;announce(s.state==="generating"?"Автовыбор: ответ генерируется.":"Автовыбор: ожидаю подтверждение завершения.");return;}
       if(!stable||!same(stable,s)){stable=s;stableAt=performance.now();return;}
       if(performance.now()-stableAt<1100)return;
-      lastUser=s.user;lastReply=s.reply;stable=null;pendingNodeUser=null;
+      lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;stable=null;pendingNodeUser=null;
       if(!s.target){announce(s.reason?"Команда в цитате, коде или элементе управления. Выбор отменён.":"Ответ завершён. MODEL_NEXT не найден; модель не изменена.");return;}
       if(s.target==="STOP"){stop();announce("MODEL_NEXT: STOP. Автовыбор остановлен.");return;}
       if(!PMProRecommendation.supported(s.target)){stop();announce("Режим "+s.target+" не поддерживается. Автовыбор остановлен.");return;}
@@ -203,13 +410,13 @@
     const timer=setInterval(()=>void step(),500);
     window.addEventListener("pagehide",stop);document.addEventListener("visibilitychange",hidden);
     announce("Автовыбор: ожидаю следующий ответ.");
-    function acknowledge(s){if(!stopped&&location.href===href&&s.state==="completed"&&s.user&&s.reply){baselineKnown=true;lastUser=s.user;lastReply=s.reply;stable=null;pendingNodeUser=null;}}
+    function acknowledge(s){if(!stopped&&location.href===href&&s.state==="completed"&&s.user&&s.reply){baselineKnown=true;lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;stable=null;pendingNodeUser=null;}}
     return {stop,active:()=>!stopped,acknowledge};
   }
   // Learn two distinct sibling wrappers from trusted user clicks. Never click
   // the site, store transcript text, or infer authors from text/alignment.
   function beginCalibration(report){
-    if(teaching||!active()||document.querySelector(roles))return false;
+    if(teaching||!active()||turns().length&&discovery.source!=="manual")return false;
     teaching=true;const href=location.href;let user=null;
     function finish(message){
       teaching=false;clearTimeout(timer);document.removeEventListener("click",capture,true);
@@ -254,9 +461,19 @@
   }
   function diagnose(){
     const s=snapshot(),count=selector=>document.querySelectorAll(selector).length,list=turns();
+    const info={...discovery};
+    const mains=[...document.querySelectorAll(mainSelector)].filter(visible),scope=mains.length===1?mains[0]:null;
+    const scopes=scope?openScopes(scope,visible):[];
+    const controls=scopes.flatMap(r=>actions(r));
+    const countAction=k=>controls.filter(x=>x.kind===k).length;
     const identity=k=>!k?"нет":k.startsWith("node:")?"DOM-узел (временный)":"атрибут";
     return "Ответ: "+s.state+"; запрос="+identity(s.user)+"; ответ="+identity(s.reply)+"; завершение="+(s.signal||s.reason||"нет")+"; причина="+(s.reason||"—")+"; MODEL_NEXT="+(s.target||"нет")+
-      "\nСтруктура: main="+count("main")+"; article="+count("article")+"; turn="+count("[data-turn-id],[data-testid^='conversation-turn-']")+"; role="+count("[data-message-author-role]")+"; alt="+count(altRoles)+"; сообщения="+list.length+" (user="+list.filter(e=>role(e)==="user").length+", assistant="+list.filter(e=>role(e)==="assistant").length+"); markdown="+count(".markdown")+"; copy="+count("[data-testid='copy-turn-action-button']")+"; stop="+count("[data-testid='stop-button']");
+      "\nСтруктура: main="+count(mainSelector)+"; article="+count("article")+"; turn="+count("[data-turn-id],[data-testid^='conversation-turn-']")+"; role="+count("[data-message-author-role]")+"; alt="+count(altRoles)+"; сообщения="+list.length+" (user="+list.filter(e=>role(e)==="user").length+", assistant="+list.filter(e=>role(e)==="assistant").length+"); markdown="+count(".markdown")+"; copy="+count("[data-testid='copy-turn-action-button']")+"; stop="+count("[data-testid='stop-button']")+
+      "\nРаспознавание: источник="+info.source+"; причина="+info.reason+"; кандидаты переписки="+info.candidates+"; проверено контейнеров="+info.examined+"; открытые shadow="+info.shadows+"; iframe="+count("iframe")+"; data-testid="+count("[data-testid]")+"; data-role="+count("[data-role]")+"; aria-label="+count("[aria-label]")+
+      "\nДействия в main: copy="+countAction("copy")+"; edit="+(countAction("edit")+countAction("edit-message"))+"; up="+countAction("up")+"; down="+countAction("down")+"; stop="+countAction("stop")+"; icon-only="+controls.filter(x=>x.proof==="icon").length+"; кнопки="+scopes.reduce((n,r)=>n+r.querySelectorAll(controlSelector).length,0)+
+      "; с aria-label="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[aria-label],[role=button][aria-label]").length,0)+
+      "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+
+      "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0);
   }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,read,watch,diagnose,same,beginCalibration});
 })();

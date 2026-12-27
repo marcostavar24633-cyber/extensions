@@ -99,7 +99,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.2.5");
+    await panelClick("AutoClick Pro 0.2.6");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
@@ -124,6 +124,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelClick("Настройки");
     await panelClick("Диагностика");
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").hidden),false);
+    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.2.6/s);
     await panelClick("Диагностика");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     // Manual apply must leave previously enabled auto on, including an unconfirmed DOM read.
@@ -148,6 +149,22 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelPage.waitForFunction(()=>clicks.option===4,null,{timeout:6000});
     await panelPage.waitForTimeout(1300);
     assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:4,option:4,send:0});
+    // Replace semantic turns with a role-free transcript. Rebase the existing
+    // watcher, then confirm a new request changes only the model.
+    await panelPage.evaluate(()=>{
+      window.roleFreeUser=t=>'<div class="request"><p>'+t+'</p><div><button aria-label="Edit message"></button><button aria-label="Copy"></button></div></div>';
+      window.roleFreeAssistant=t=>'<div class="reply"><p>'+t+'</p><div><button title="Copy"></button><button title="Good response"></button><button title="Bad response"></button></div></div>';
+      document.querySelector("main").innerHTML='<div id="role-free">'+roleFreeUser("Old user")+roleFreeAssistant("Old answer")+'</div>';
+    });
+    await panelPage.waitForTimeout(1800);
+    assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:4,option:4,send:0});
+    await panelPage.evaluate(()=>document.querySelector("#role-free").insertAdjacentHTML("beforeend",roleFreeUser("New user")));
+    await panelPage.waitForTimeout(850);
+    await panelPage.evaluate(()=>document.querySelector("#role-free").insertAdjacentHTML("beforeend",roleFreeAssistant("MODEL_NEXT: MEDIUM")));
+    await panelPage.waitForFunction(()=>clicks.option===5,null,{timeout:6500});
+    assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:5,option:5,send:0});
+    await panelPage.waitForTimeout(1300);
+    assert.equal(await panelPage.evaluate(()=>clicks.option),5);
     // A same-ID extension reload retains position, never conversation or live consent.
     await panelPage.addInitScript(()=>{
       window.chrome=window.chrome||{};
@@ -415,6 +432,68 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     assert.equal(await watchPage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
     await watchPage.close();
     console.log("PASS: response watcher manual read, no stale/streaming trigger, fallback node identity, completion guard, STOP, no sends");
+    // Site variant with zero role/turn/markdown/testid attributes. Named
+    // icons plus repeated distinguishable sibling wrappers prove the roles.
+    const structurePage=await browser.newPage();
+    await structurePage.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:`<!doctype html><html><body><main><div id="transcript"></div><textarea aria-label="Спросить ChatGPT"></textarea></main>
+      <script>
+      window.icon=n=>'<button><svg class="lucide-'+n+'" width="16" height="16"></svg></button>';
+      window.human=(text,controls=true)=>'<div class="row human"><p>'+text+'</p>'+(controls?'<div>'+icon("pencil")+icon("copy")+'</div>':'')+'</div>';
+      window.bot=(text,controls=true)=>'<div class="row bot"><p>'+text+'</p>'+(controls?'<div>'+icon("copy")+icon("thumbs-up")+icon("thumbs-down")+'</div>':'')+'</div>';
+      window.base=human("PRIVATE_SENTINEL_113")+bot("Old answer")+human("Prompt 2")+bot("MODEL_NEXT: HIGH");
+      document.querySelector("#transcript").innerHTML=base;
+      </script></body></html>`}));
+    await structurePage.goto(url);await structurePage.bringToFront();
+    await structurePage.addScriptTag({path:path.resolve(__dirname,"../recommendation.js")});
+    await structurePage.addScriptTag({path:path.resolve(__dirname,"../response-watcher.js")});
+    const structural=await structurePage.evaluate(()=>({s:PMProResponseWatcher.snapshot(),d:PMProResponseWatcher.diagnose()}));
+    assert.equal(structural.s.source,"structure");
+    assert.equal(structural.s.target,"HIGH");
+    assert.match(structural.d,/role=0; alt=0; сообщения=4/);
+    assert.match(structural.d,/источник=structure/);
+    assert.doesNotMatch(structural.d,/PRIVATE_SENTINEL_113|#transcript|row human|row bot/);
+    await structurePage.evaluate(()=>{window.observed=[];window.sw=PMProResponseWatcher.watch(()=>{},async(t,g)=>{if(!g())throw Error("stale guard");observed.push(t);return "Подтверждено: "+t.toLowerCase();});});
+    await structurePage.waitForTimeout(1600);
+    assert.deepEqual(await structurePage.evaluate(()=>observed),[]);
+    // New user wrapper without actions is matched only against two strong
+    // prior examples. User directives are never consumed as assistant ones.
+    await structurePage.evaluate(()=>document.querySelector("#transcript").insertAdjacentHTML("beforeend",human("MODEL_NEXT: HIGH",false)));
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
+    await structurePage.waitForTimeout(700);
+    await structurePage.evaluate(()=>{document.querySelector("#transcript").insertAdjacentHTML("beforeend",bot("MODEL_NEXT: MEDIUM",false));document.querySelector("main").insertAdjacentHTML("beforeend",'<button aria-label="Stop generating" id="running"></button>');});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"generating");
+    await structurePage.waitForTimeout(1400);
+    assert.deepEqual(await structurePage.evaluate(()=>observed),[]);
+    await structurePage.evaluate(()=>{document.querySelector("#transcript").lastElementChild.insertAdjacentHTML("beforeend",'<div>'+icon("copy")+icon("thumbs-up")+icon("thumbs-down")+'</div>');});
+    await structurePage.waitForTimeout(1400);
+    assert.deepEqual(await structurePage.evaluate(()=>observed),[]);
+    await structurePage.evaluate(()=>document.querySelector("#running").remove());
+    await structurePage.waitForFunction(()=>observed.length===1,null,{timeout:6000});
+    assert.deepEqual(await structurePage.evaluate(()=>observed),["MEDIUM"]);
+    await structurePage.evaluate(()=>{const t=document.querySelector("#transcript");t.innerHTML=t.innerHTML;});
+    await structurePage.waitForTimeout(1800);
+    assert.deepEqual(await structurePage.evaluate(()=>observed),["MEDIUM"]);
+    // Identical text on a genuinely new turn still works, unlike a rerender.
+    await structurePage.evaluate(()=>document.querySelector("#transcript").insertAdjacentHTML("beforeend",human("Next",true)));
+    await structurePage.waitForTimeout(750);
+    await structurePage.evaluate(()=>document.querySelector("#transcript").insertAdjacentHTML("beforeend",bot("MODEL_NEXT: MEDIUM")));
+    await structurePage.waitForFunction(()=>observed.length===2,null,{timeout:6000});
+    assert.deepEqual(await structurePage.evaluate(()=>observed),["MEDIUM","MEDIUM"]);
+    await structurePage.evaluate(()=>{sw.stop();document.querySelector("#transcript").insertAdjacentHTML("beforeend",'<div class="other-unverified">Unrecognized trailing message</div>');});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
+    // Two separate plausible transcripts never authorize inferred roles.
+    await structurePage.evaluate(()=>{const t=document.querySelector("#transcript");t.innerHTML=base;t.insertAdjacentHTML("afterend",'<div>'+base+'</div>');});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
+    assert.match(await structurePage.evaluate(()=>PMProResponseWatcher.diagnose()),/ambiguous-transcript/);
+    // Only one generic pencil/copy pair is insufficient for inference.
+    await structurePage.evaluate(()=>{document.querySelector("main").innerHTML='<div>'+human("Single")+bot("MODEL_NEXT: HIGH")+'</div>';});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
+    // Closed roots are never inspected; an open, visible root is supported.
+    await structurePage.evaluate(()=>{document.querySelector("main").innerHTML='<div id="shadow-host" style="display:block"></div>';const root=document.querySelector("#shadow-host").attachShadow({mode:"open"});root.innerHTML='<div>'+base+'</div>';});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),"HIGH");
+    assert.match(await structurePage.evaluate(()=>PMProResponseWatcher.diagnose()),/открытые shadow=1/);
+    await structurePage.close();
+    console.log("PASS: role-free automatic toolbar inference, panel integration, streaming/identical/rerender/ambiguity/privacy/open shadow guards");
     const scrollPage=await browser.newPage();
     await scrollPage.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:`<!doctype html><html><body style="margin:0;display:flex">
       <aside id="side" style="width:240px;height:500px;overflow:auto"><div style="height:1800px">Side</div></aside>
