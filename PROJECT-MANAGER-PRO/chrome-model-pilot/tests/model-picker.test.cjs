@@ -89,6 +89,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     });
     await panelPage.addScriptTag({path:source});
     await panelPage.addScriptTag({path:path.resolve(__dirname,"../recommendation.js")});
+    await panelPage.addScriptTag({path:path.resolve(__dirname,"../response-watcher.js")});
     await panelPage.addScriptTag({path:path.resolve(__dirname,"../panel.js")});
     async function panelClick(label){
       const pos=await panelPage.evaluate(text=>{
@@ -97,7 +98,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("PM · Модель 0.1.5");
+    await panelClick("PM · Модель 0.1.6");
     await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(x=>x.textContent==="Средний").click());
     assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:0,option:0,send:0});
     const inputPos=await panelPage.evaluate(()=>{const r=fixturePilot.querySelector("textarea").getBoundingClientRect();return {x:r.left+8,y:r.top+8};});
@@ -162,6 +163,33 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     assert.equal(await railPage.evaluate(()=>sent),0);
     await railPage.close();
     console.log("PASS: custom slider calibration, confirmed Instant/Medium, one close attempt, close refusal, draft blocked, no sends");
+    // Completed-response watcher: new user/assistant IDs, positive completion, stable text,
+    // old responses and streaming do not trigger, STOP shuts down without a model click.
+    const watchPage=await browser.newPage();
+    await watchPage.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:`<!doctype html><html><body><main id="chat">
+      <article><div data-message-author-role="user" data-message-id="u1">Old request</div></article>
+      <article><div data-message-author-role="assistant" data-message-id="a1">MODEL_NEXT: HIGH</div><button data-testid="copy-turn-action-button" aria-label="Copy"></button></article>
+      </main><script>window.addTurn=(id,text,done,busy)=>{const chat=document.querySelector("#chat"),u=document.createElement("article"),a=document.createElement("article"),ue=document.createElement("div"),ae=document.createElement("div");ue.setAttribute("data-message-author-role","user");ue.setAttribute("data-message-id","u"+id);ue.textContent="MODEL_NEXT: HIGH";u.append(ue);ae.setAttribute("data-message-author-role","assistant");ae.setAttribute("data-message-id","a"+id);ae.textContent=text;a.append(ae);if(done){const b=document.createElement("button");b.dataset.testid="copy-turn-action-button";b.setAttribute("aria-label","Copy");a.append(b);}chat.append(u,a);if(busy){const b=document.createElement("button");b.dataset.testid="stop-button";b.textContent="Stop";document.body.append(b);}};</script></body></html>`}));
+    await watchPage.goto(url);await watchPage.bringToFront();
+    await watchPage.addScriptTag({path:path.resolve(__dirname,"../recommendation.js")});
+    await watchPage.addScriptTag({path:path.resolve(__dirname,"../response-watcher.js")});
+    assert.equal(await watchPage.evaluate(async()=> (await PMProResponseWatcher.read()).target),"HIGH");
+    await watchPage.evaluate(()=>{window.chosen=[];window.w=PMProResponseWatcher.watch(m=>window.watchStatus=m,async(t,g)=>{if(!g())throw Error("guard");chosen.push(t);return "Подтверждено: "+t.toLowerCase();});});
+    await watchPage.waitForTimeout(1900);
+    assert.deepEqual(await watchPage.evaluate(()=>chosen),[]);
+    await watchPage.evaluate(()=>addTurn(2,"MODEL_NEXT: MEDIUM",true,true));
+    await watchPage.waitForTimeout(1900);
+    assert.deepEqual(await watchPage.evaluate(()=>chosen),[]);
+    await watchPage.evaluate(()=>document.querySelector("[data-testid='stop-button']").remove());
+    await watchPage.waitForFunction(()=>chosen.length===1);
+    assert.deepEqual(await watchPage.evaluate(()=>chosen),["MEDIUM"]);
+    await watchPage.waitForTimeout(1900);
+    assert.deepEqual(await watchPage.evaluate(()=>chosen),["MEDIUM"]);
+    await watchPage.evaluate(()=>addTurn(3,"MODEL_NEXT: STOP",true,false));
+    await watchPage.waitForFunction(()=>!w.active());
+    assert.deepEqual(await watchPage.evaluate(()=>chosen),["MEDIUM"]);
+    await watchPage.close();
+    console.log("PASS: response watcher manual read, no stale/streaming trigger, one fresh selection, STOP, no sends");
     console.log("PASS: panel input isolation, trusted explicit direct choices, no send clicks");
     console.log(`PASS: ${count} fixture cases; no send clicks`);
   } finally { await browser.close(); }

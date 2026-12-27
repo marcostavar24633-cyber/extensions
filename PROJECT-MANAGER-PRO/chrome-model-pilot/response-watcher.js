@@ -1,0 +1,95 @@
+/* Local, opt-in MODEL_NEXT reading. Never sends or stores conversation contents. */
+(() => {
+  "use strict";
+  const roles="[data-message-author-role='user'],[data-message-author-role='assistant']";
+  const clean=s=>(s||"").normalize("NFKC").trim().toLowerCase();
+  const visible=e=>{if(!e?.isConnected||e.closest("[hidden],[aria-hidden='true'],[inert]"))return false;
+    const r=e.getBoundingClientRect(),s=getComputedStyle(e);return r.width>0&&r.height>0&&s.display!=="none"&&s.visibility==="visible";};
+  const active=()=>location.origin==="https://chatgpt.com"&&/^\/(?:g\/[^/]+\/)?c\/[a-z0-9-]+\/?$/i.test(location.pathname)&&document.visibilityState==="visible"&&document.hasFocus();
+  function turns(){return [...document.querySelectorAll(roles)].filter(e=>!e.parentElement?.closest(roles));}
+  function key(e){
+    if(!e)return null;
+    const id=e.getAttribute("data-message-id")||e.closest("[data-message-id]")?.getAttribute("data-message-id");
+    if(id&&/^[a-z0-9_-]{1,128}$/i.test(id))return "message:"+id;
+    const t=e.closest("[data-testid^='conversation-turn-']")?.getAttribute("data-testid");
+    return /^conversation-turn-\d+$/.test(t||"")?t+":"+e.getAttribute("data-message-author-role"):null;
+  }
+  const role=e=>e?.getAttribute("data-message-author-role");
+  const busy=()=>[...document.querySelectorAll("[data-testid='stop-button'],button,[role='button']")].some(b=>visible(b)&&(b.getAttribute("data-testid")==="stop-button"||
+    ["stop generating","остановить генерацию","stop","остановить"].includes(clean(b.getAttribute("aria-label")))));
+  const named=(b,set)=>set.includes(clean(b.getAttribute("aria-label")))||set.includes(clean(b.getAttribute("title")));
+  function completed(a){
+    for(let owner=a,i=0;owner&&i<6;owner=owner.parentElement,i++){
+      if(owner.matches("main,body,html")||[...owner.querySelectorAll(roles)].some(e=>e!==a&&!a.contains(e)))break;
+      const buttons=[...owner.querySelectorAll("button,[role='button']")].filter(b=>visible(b)&&!b.closest("pre,code"));
+      const copy=buttons.some(b=>b.getAttribute("data-testid")==="copy-turn-action-button");
+      const generic=buttons.some(b=>named(b,["copy","copy response","копировать","копировать ответ"]));
+      const feedback=buttons.some(b=>["good-response-turn-action-button","bad-response-turn-action-button"].includes(b.getAttribute("data-testid"))||
+        named(b,["good response","bad response","like","dislike","хороший ответ","плохой ответ","нравится","не нравится"]));
+      if(copy||generic&&feedback)return true;
+    }
+    return false;
+  }
+  function snapshot(duringSelection=false){
+    const list=turns(),last=list.at(-1),prior=list.slice(0,-1).findLast(e=>role(e)==="user");
+    const user=role(last)==="user"?last:prior;
+    if(!active())return {state:"inactive",user:key(user),reply:key(last)};
+    if(role(last)!=="assistant"||(!duringSelection&&!visible(last)))return {state:"waiting",user:key(user),reply:null};
+    const reply=key(last);
+    if(busy())return {state:"generating",user:key(user),reply};
+    if(!duringSelection&&!completed(last))return {state:"unconfirmed",user:key(user),reply};
+    const text=last.innerText;
+    if(typeof text!=="string"||!text.trim()||text.length>100000)return {state:"unconfirmed",user:key(user),reply};
+    // Exact command at the end of the assistant's own content; never use a user turn.
+    const target=PMProRecommendation.parse(text);
+    // Store only an ephemeral fingerprint for stability (not content or conversation IDs on disk).
+    let hash=2166136261;for(let i=0;i<text.length;i++)hash=Math.imul(hash^text.charCodeAt(i),16777619);
+    return {state:"completed",user:key(user),reply,node:last,stamp:text.length+":"+String(hash>>>0),target};
+  }
+  const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.reply===b.reply&&(a.reply!==null||a.node===b.node)&&a.user===b.user&&a.stamp===b.stamp&&a.target===b.target;
+  const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+  async function read(){
+    const href=location.href,a=snapshot();
+    if(a.state!=="completed")return a;
+    await sleep(1100);
+    const b=snapshot();
+    return location.href===href&&same(a,b)?b:{state:"unconfirmed"};
+  }
+  function watch(onStatus,onChoice){
+    const href=location.href,baseline=snapshot();
+    let lastUser=baseline.user,lastReply=baseline.reply,stable=null,stableAt=0,running=false,stopped=false,status="";
+    const announce=s=>{if(s!==status){status=s;onStatus(s);}};
+    const stop=()=>{if(stopped)return;stopped=true;clearInterval(timer);window.removeEventListener("pagehide",stop);document.removeEventListener("visibilitychange",hidden);};
+    const hidden=()=>{if(document.visibilityState!=="visible"){stop();announce("Автовыбор остановлен: вкладка скрыта.");}};
+    async function step(){
+      if(stopped||running)return;
+      if(location.href!==href||!active()){stop();announce("Автовыбор остановлен: чат не активен.");return;}
+      const s=snapshot();
+      // A new user turn AND a new stable assistant identity are required.
+      if(s.user===lastUser){stable=null;return;}
+      if(!s.user||!s.reply||s.reply===lastReply){stable=null;announce("Автовыбор: ожидаю следующий ответ.");return;}
+      if(s.state!=="completed"){stable=null;announce(s.state==="generating"?"Автовыбор: ответ генерируется.":"Автовыбор: ожидаю подтверждение завершения.");return;}
+      if(!stable||!same(stable,s)){stable=s;stableAt=performance.now();return;}
+      if(performance.now()-stableAt<1100)return;
+      lastUser=s.user;lastReply=s.reply;stable=null;
+      if(!s.target){announce("Ответ завершён. MODEL_NEXT не найден; модель не изменена.");return;}
+      if(s.target==="STOP"){stop();announce("MODEL_NEXT: STOP. Автовыбор остановлен.");return;}
+      if(!PMProRecommendation.supported(s.target)){stop();announce("Режим "+s.target+" не поддерживается. Автовыбор остановлен.");return;}
+      running=true;
+      try{
+        const guard=()=>!stopped&&location.href===href&&active()&&same(s,snapshot(true));
+        const result=await onChoice(s.target,guard);
+        if(!result||!(/^(Подтверждено:|Уже выбрана:)/.test(result))||/Меню не закрылось|Меню оставлено открытым/.test(result)){
+          stop();announce("Автовыбор остановлен: "+(result||"выбор не подтверждён."));}
+        else announce("Автовыбор: "+result);
+      }catch{stop();announce("Автовыбор остановлен: ошибка переключения.");}
+      finally{running=false;}
+    }
+    const timer=setInterval(()=>void step(),500);
+    window.addEventListener("pagehide",stop);document.addEventListener("visibilitychange",hidden);
+    announce("Автовыбор: ожидаю следующий ответ.");
+    return {stop,active:()=>!stopped};
+  }
+  function diagnose(){const s=snapshot();return "Ответ: "+s.state+"; ID пользователя="+(s.user?"есть":"нет")+"; ID ответа="+(s.reply?"есть":"нет")+"; MODEL_NEXT="+(s.target||"нет");}
+  globalThis.PMProResponseWatcher=Object.freeze({snapshot,read,watch,diagnose,same});
+})();
