@@ -1,0 +1,32 @@
+name: AutoClick Pro Chrome model pilot
+on:
+  pull_request:
+    paths:
+      - 'PROJECT-MANAGER-PRO/chrome-model-pilot/**'
+      - 'PROJECT-MANAGER-PRO/shared/model-picker.js'
+      - '.github/workflows/chrome-model-pilot.yml'
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/recommendation.test.cjs
+      - run: |
+          npm install --no-save --ignore-scripts playwright@1.62.1
+          npx playwright install --with-deps chromium
+          export CHROMIUM_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/model-picker.test.cjs
+      - run: python3 PROJECT-MANAGER-PRO/chrome-model-pilot/build.py chrome-pilot-dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: chrome-model-pilot-unpacked-test-only
+          path: chrome-pilot-dist/
+          if-no-files-found: error

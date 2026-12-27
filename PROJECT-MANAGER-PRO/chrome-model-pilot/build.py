@@ -1,0 +1,12 @@
+"""Create the minimal unpacked Chrome pilot. No account data or credentials."""
+from pathlib import Path
+import shutil
+import sys
+
+root = Path(__file__).resolve().parent
+destination = Path(sys.argv[1]).resolve() if len(sys.argv) == 2 else root / "dist"
+destination.mkdir(parents=True, exist_ok=True)
+for name in ("manifest.json", "recommendation.js", "panel.js"):
+    shutil.copyfile(root / name, destination / name)
+shutil.copyfile(root.parent / "shared" / "model-picker.js", destination / "model-picker.js")
+print(f"Chrome pilot built: {destination}")
