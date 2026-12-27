@@ -4,7 +4,7 @@ const { chromium } = require("playwright");
 const source = path.resolve(__dirname, "../../shared/model-picker.js");
 const url = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
 function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed=false,busy=false,navigate=false}={}) {
-  return `<!doctype html><html><body>
+  return `<!doctype html><html><head><meta charset="utf-8"></head><body>
   <div id="composer" style="position:fixed;bottom:20px;left:20px">
   <textarea id="prompt-textarea">${draft}</textarea>
   <button id="model" aria-controls="model-menu" aria-expanded="false">6.2 Sol Instant</button>
@@ -35,7 +35,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     let count=0;
     async function run(options, expected, menu, option, target="medium", reverse=false) {
       const page=await browser.newPage();
-      await page.route("https://chatgpt.com/**", r=>r.fulfill({contentType:"text/html",body:fixture(options)}));
+      await page.route("https://chatgpt.com/**", r=>r.fulfill({contentType:"text/html; charset=utf-8",body:fixture(options)}));
       page.on('pageerror',error=>console.error('Offline fixture script error:',error.message));
       await page.goto(url);
       await page.bringToFront();
