@@ -413,7 +413,7 @@
   // Never combine a user's copy with a distant assistant's rating.
   function anchorTranscript(scope,eligible){
     const controls=actions(scope,eligible,true),bars=new Map();
-    const stats={user:0,assistant:0,sequence:"",rows:0,parts:0,reason:"anchor-missing",outline:""};
+    const stats={user:0,assistant:0,sequence:"",rows:0,parts:0,liftedPairs:0,liftedParts:0,geometry:"not-needed",outer:"",reason:"anchor-missing",outline:""};
     discovery.anchor=stats;
     if(controls.length>1200){stats.reason="anchor-budget";return null;}
     for(const x of controls){
@@ -450,6 +450,43 @@
     const hasText=e=>shown(e)&&contentPresent(e);
     const bareText=e=>[...e.childNodes].some(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim());
     const meaningful=e=>hasText(e)||shown(e)&&(e.matches(controlSelector)||e.querySelector(controlSelector+",img,svg,canvas,video,iframe"));
+    // The common action-bar ancestor can be smaller than the visual message
+    // pair (e.g. a grid/portal-like layout with the answer in an outer sibling).
+    // Only DOM-rendered text boxes may corroborate these extra branches.
+    // Coordinates are local, never copied, stored or used for clicking.
+    const textBox=e=>{
+      const walker=document.createTreeWalker(e,NodeFilter.SHOW_TEXT),range=document.createRange();
+      let n,seen=0,top=Infinity,bottom=-Infinity;
+      while((n=walker.nextNode())){
+        if(++seen>4000)return null;
+        const el=n.parentElement;
+        if(!n.textContent.trim()||!el||el.closest(controlSelector+",script,style,[hidden],[aria-hidden=true],.sr-only,.visually-hidden")||
+          getComputedStyle(el).visibility!=="visible")continue;
+        range.selectNodeContents(n);
+        for(const r of range.getClientRects()){
+          if(r.width>0&&r.height>0&&Number.isFinite(r.top)&&Number.isFinite(r.bottom)){
+            top=Math.min(top,r.top);bottom=Math.max(bottom,r.bottom);
+          }
+        }
+      }
+      return Number.isFinite(top)&&bottom>top?{top,bottom}:null;
+    };
+    const barTop=e=>{
+      const boxes=actions(e,eligible).filter(x=>x.shown&&["copy",...completionKinds].includes(x.kind))
+        .map(x=>x.b.getBoundingClientRect()).filter(r=>r.width>0&&r.height>0&&Number.isFinite(r.top));
+      return boxes.length?Math.min(...boxes.map(r=>r.top)):null;
+    };
+    const positionParts=(user,assistant,parts)=>{
+      const u=textBox(user),a=barTop(assistant);
+      if(!u||a===null||u.bottom>=a)return {reason:"anchor-lifted-endpoints"};
+      const boxes=parts.map(node=>({node,box:textBox(node)}));
+      if(boxes.some(x=>!x.box))return {reason:"anchor-lifted-no-text-box"};
+      if(boxes.some(x=>x.box.top<u.bottom-1))return {reason:"anchor-lifted-before-user"};
+      if(boxes.some(x=>x.box.bottom>a+1))return {reason:"anchor-lifted-after-toolbar"};
+      boxes.sort((x,y)=>x.box.top-y.box.top);
+      if(boxes.some((x,i)=>i>0&&x.box.top<boxes[i-1].box.bottom-1))return {reason:"anchor-lifted-overlap"};
+      return {reason:"between",parts:boxes.map(x=>x.node)};
+    };
     const rowGroups=new Map();
     for(const a of ordered){
       const row=branch(parent,a.e);if(!row)return fail("anchor-row-boundary");
@@ -477,10 +514,23 @@
       if(group.length!==2||group[0].r!=="user"||group[1].r!=="assistant")return fail("anchor-pair-order");
       const u=group[0].e,a=group[1].e,boundary=common([u,a]);
       if(!boundary||!row.contains(boundary)||bareText(boundary))return fail("anchor-pair-boundary");
-      // Outermost wrappers around the pair must not hide extra text.
+      // Inventory every text-bearing sibling up to this pair's unique
+      // transcript row. Do not discard outer content or treat it as an
+      // assistant reply until the independent visual bounds prove ownership.
+      const lifted=[],outerShape=[];
       for(let e=boundary;e!==row;e=e.parentElement){
         const p=e.parentElement;
-        if(!p||bareText(p)||[...p.children].some(n=>n!==e&&hasText(n)))return fail("anchor-extra-pair-content");
+        if(!p||bareText(p))return fail("anchor-direct-pair-text");
+        const siblings=[...p.children].filter(shown);
+        const extra=siblings.filter(n=>n!==e&&hasText(n));
+        if(extra.length){
+          lifted.push(...extra);
+          outerShape.push(Math.min(p.children.length,99)+":"+Math.min(extra.length,99));
+        }
+      }
+      if(lifted.length){
+        stats.liftedParts+=lifted.length;
+        stats.outer=[stats.outer,outerShape.join(">")].filter(Boolean).join(" | ").slice(0,240);
       }
       const ub=branch(boundary,u),ab=branch(boundary,a),children=[...boundary.children].filter(shown);
       const ui=children.indexOf(ub),ai=children.indexOf(ab);
@@ -498,17 +548,27 @@
         if(i<0||siblings.slice(i+1).some(hasText))return fail("anchor-after-toolbar-text");
         nested.unshift(...siblings.slice(0,i).filter(hasText));
       }
-      parts.push(...nested);
+      parts.push(...nested,...lifted);
       if(!parts.length||parts.length>64||parts.some(n=>n.contains(u)||n.contains(a)||
         actions(n,eligible,true).some(x=>["edit-message","edit","up","down","rate"].includes(x.kind))))return fail("anchor-assistant-body");
+      let response=parts;
+      if(lifted.length){
+        const result=positionParts(ub,a,parts);
+        stats.geometry=result.reason;
+        if(!result.parts)return fail(result.reason);
+        response=result.parts;stats.liftedPairs++;
+      }
       // The last body element is only an in-memory identity; all isolated
       // body segments are read together and checked again before selection.
-      entries.push([ub,"user",null,row],[parts.at(-1),"assistant",a,row,parts]);
-      completed++;stats.parts+=parts.length;
+      entries.push([ub,"user",null,row],[response.at(-1),"assistant",a,row,response]);
+      completed++;stats.parts+=response.length;
     }
     if(completed<2)return fail("anchor-too-few-pairs");
+    // One unusual interleaving is not enough to authorize a lifted body.
+    // At least two separately confirmed rows must exhibit the layout.
+    if(stats.liftedPairs===1)return fail("anchor-lifted-not-repeated");
     stats.reason="ok";
-    return {parent,entries,pending,layout:"anchors",rows:[...rowGroups.keys()]};
+    return {parent,entries,pending,layout:stats.liftedPairs?"anchors-lifted":"anchors",rows:[...rowGroups.keys()]};
   }
   function completionSignal(a,boundary=learned?.parent,eligible=visible){
     // A structural turn has an already verified sibling boundary; don't
@@ -740,7 +800,7 @@
       "; с aria-label="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[aria-label],[role=button][aria-label]").length,0)+
       "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+
       "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0)+
-      "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет"):"не требовался")+
+      "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет"):"не требовался")+
       "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);
   }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,read,watch,diagnose,same,beginCalibration});

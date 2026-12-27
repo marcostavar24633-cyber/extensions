@@ -105,7 +105,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.2.9");
+    await panelClick("AutoClick Pro 0.3.0");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
@@ -130,7 +130,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelClick("Настройки");
     await panelClick("Диагностика");
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").hidden),false);
-    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.2.9/s);
+    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.3.0/s);
     await panelClick("Диагностика");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     // Manual apply must leave previously enabled auto on, including an unconfirmed DOM read.
@@ -655,6 +655,68 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await structurePage.evaluate(()=>{anchors.innerHTML=anchorBase();anchors.insertAdjacentHTML("afterend","<div>"+anchorBase()+"</div>");});
     assert.notEqual(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"completed");
     console.log("PASS: anchor-first deep branches, two confirmed pairs plus pending request, multi-block read, no stale/quoted/user directive");
+    // 0.2.9 live diagnostic: UAUAUA, three rows, common action
+    // boundary U+/4,A_/5, extra text higher in the pair. Approximate that
+    // shape with a visual grid in which the body is outside the action
+    // boundary. It must be in the same row, AFTER user text and BEFORE
+    // the answer toolbar, regardless of DOM order.
+    await structurePage.evaluate(()=>{
+      window.liftBar=(r=3)=>'<div class="lift-assistant" style="grid-row:'+r+'">'+responseBar()+'</div>';
+      window.liftBody=(t,r=2)=>'<div class="lift-body" style="grid-row:'+r+'"><p>Answer introduction</p><p>'+t+'</p></div>';
+      window.liftPair=(q,a,mode="between",reverse=false)=>{
+        const userRow=mode==="before"?2:1,bodyRow=mode==="before"?1:mode==="after"?3:2,barRow=mode==="after"?2:3;
+        const tools='<div class="lift-boundary" style="display:contents"><div style="grid-row:'+userRow+'">'+deepUser(q)+button("UNKNOWN_USER_EXTRA")+'</div>'+(a===null?'':liftBar(barRow))+'</div>';
+        const body=a===null?'':liftBody(a,bodyRow);
+        return '<div class="lift-row"><div class="lift-grid" style="display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto auto">'+(reverse?body+tools:tools+body)+'</div></div>';
+      };
+      window.liftBase=()=>liftPair("Prompt one","Answer one")+liftPair("Prompt two","Answer two","between",true)+liftPair("MODEL_NEXT: INSTANT","MODEL_NEXT: HIGH");
+      document.querySelector("main").innerHTML='<div id="lifted">'+liftBase()+'</div><textarea aria-label="Спросить ChatGPT"></textarea>';
+    });
+    const liftResult=await structurePage.evaluate(()=>({s:PMProResponseWatcher.snapshot(),d:PMProResponseWatcher.diagnose()}));
+    assert.equal(liftResult.s.state,"completed",liftResult.d);
+    assert.equal(liftResult.s.target,"HIGH");
+    assert.match(liftResult.d,/схема=anchors-lifted/);
+    assert.match(liftResult.d,/user=3; assistant=3; порядок=UAUAUA; строки=3; части=3; причина=ok/);
+    assert.match(liftResult.d,/U\+\/4,A_\/5/);
+    assert.match(liftResult.d,/внешние пары=3; внешние части=3; положение=between/);
+    assert.doesNotMatch(liftResult.d,/Prompt one|Answer introduction|UNKNOWN_USER_EXTRA|lift-grid/);
+    assert.equal(await structurePage.evaluate(async()=>(await PMProResponseWatcher.read()).target),"HIGH");
+    await structurePage.evaluate(()=>{window.liftObserved=[];window.liftWatch=PMProResponseWatcher.watch(()=>{},async(t,g)=>{if(!g())throw Error("stale lifted guard");liftObserved.push(t);return "Подтверждено: "+t.toLowerCase();});});
+    await structurePage.waitForTimeout(1500);
+    assert.deepEqual(await structurePage.evaluate(()=>liftObserved),[]);
+    await structurePage.evaluate(()=>lifted.insertAdjacentHTML("beforeend",liftPair("MODEL_NEXT: HIGH",null)));
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
+    await structurePage.waitForTimeout(800);
+    await structurePage.evaluate(()=>{lifted.lastElementChild.querySelector(".lift-grid").insertAdjacentHTML("beforeend",liftBody("MODEL_NEXT: MEDIUM"));document.querySelector("main").insertAdjacentHTML("beforeend",'<button id="liftStop" aria-label="Stop generating"></button>');});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
+    await structurePage.evaluate(()=>lifted.lastElementChild.querySelector(".lift-boundary").insertAdjacentHTML("beforeend",liftBar()));
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"generating");
+    await structurePage.waitForTimeout(1500);
+    assert.deepEqual(await structurePage.evaluate(()=>liftObserved),[]);
+    await structurePage.evaluate(()=>liftStop.remove());
+    await structurePage.waitForFunction(()=>liftObserved.length===1,null,{timeout:6500});
+    assert.deepEqual(await structurePage.evaluate(()=>liftObserved),["MEDIUM"]);
+    await structurePage.evaluate(()=>lifted.innerHTML=lifted.innerHTML);
+    await structurePage.waitForTimeout(1800);
+    assert.deepEqual(await structurePage.evaluate(()=>liftObserved),["MEDIUM"]);
+    await structurePage.evaluate(()=>{liftWatch.stop();lifted.innerHTML=liftBase()+liftPair("MODEL_NEXT: HIGH","No instruction");});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),null);
+    // Extra body above user, below the toolbar, or a single occurrence of
+    // lifted layout is not enough evidence. No skipping to an older reply.
+    await structurePage.evaluate(()=>lifted.innerHTML=liftBase()+liftPair("Another prompt","MODEL_NEXT: MEDIUM","before"));
+    assert.notEqual(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"completed");
+    assert.match(await structurePage.evaluate(()=>PMProResponseWatcher.diagnose()),/anchor-lifted-before-user/);
+    await structurePage.evaluate(()=>lifted.innerHTML=liftBase()+liftPair("Another prompt","MODEL_NEXT: MEDIUM","after"));
+    assert.notEqual(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"completed");
+    assert.match(await structurePage.evaluate(()=>PMProResponseWatcher.diagnose()),/anchor-lifted-after-toolbar/);
+    await structurePage.evaluate(()=>lifted.innerHTML=deepPair("Prompt U1","Old answer")+deepPair("Prompt U2","Other answer")+liftPair("Prompt U3","MODEL_NEXT: HIGH"));
+    assert.notEqual(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"completed");
+    assert.match(await structurePage.evaluate(()=>PMProResponseWatcher.diagnose()),/anchor-lifted-not-repeated/);
+    await structurePage.evaluate(()=>{lifted.innerHTML=liftBase();lifted.lastElementChild.querySelector(".lift-body").innerHTML="<pre>MODEL_NEXT: HIGH</pre>";});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),null);
+    await structurePage.evaluate(()=>{lifted.innerHTML=liftBase();lifted.lastElementChild.querySelector(".lift-body").insertAdjacentHTML("beforeend","<p>Text after directive</p>");});
+    assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().target),null);
+    console.log("PASS: lifted response outside action ancestor, visual user/toolbar bounds, repeated pairs, no stale/streaming/user directive");
     await structurePage.close();
     console.log("PASS: role-free toolbar inference, no-rating copy/voice/share and weak-edit alternation, panel integration, streaming/identical/rerender/ambiguity/privacy/open shadow guards");
     const scrollPage=await browser.newPage();
