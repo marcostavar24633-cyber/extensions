@@ -99,7 +99,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.1.8");
+    await panelClick("AutoClick Pro 0.1.9");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
@@ -125,6 +125,18 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").hidden),false);
     await panelClick("Диагностика");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
+    // Manual apply must leave previously enabled auto on, including an unconfirmed DOM read.
+    await panelPage.evaluate(()=>fixturePilot.querySelector("textarea").value="");
+    await panelClick("Автовыбор: выкл");
+    await panelClick("Применить MODEL_NEXT");
+    await panelPage.waitForFunction(()=>fixturePilot.querySelector("output").textContent.includes("Завершение не подтверждено"));
+    assert.ok(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].some(b=>b.textContent==="Автовыбор: вкл")));
+    await panelClick("Настройки");
+    await panelPage.evaluate(()=>fixturePilot.querySelector("textarea").value="MODEL_NEXT: MEDIUM");
+    await panelClick("Применить MODEL_NEXT");
+    await panelPage.waitForFunction(()=>fixturePilot.querySelector("output").textContent==="Подтверждено: medium");
+    assert.ok(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].some(b=>b.textContent==="Автовыбор: вкл")));
+    assert.equal(await panelPage.evaluate(()=>clicks.send),0);
     await panelPage.close();
     // Custom rail without role=slider: trusted manual calibration then bounded test gesture.
     const railPage=await browser.newPage();
@@ -199,9 +211,15 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     assert.deepEqual(await watchPage.evaluate(()=>chosen),["MEDIUM"]);
     await watchPage.waitForTimeout(1900);
     assert.deepEqual(await watchPage.evaluate(()=>chosen),["MEDIUM"]);
-    await watchPage.evaluate(()=>addTurn(3,"MODEL_NEXT: STOP",true,false));
-    await watchPage.waitForFunction(()=>!w.active());
+    await watchPage.evaluate(()=>{addTurn(3,"MODEL_NEXT: HIGH",true,false);const s=PMProResponseWatcher.snapshot();w.acknowledge(s);});
+    await watchPage.waitForTimeout(1900);
     assert.deepEqual(await watchPage.evaluate(()=>chosen),["MEDIUM"]);
+    await watchPage.evaluate(()=>{addTurn(4,"MODEL_NEXT: HIGH",true,false);const a=document.querySelector("[data-message-id=a4]"),u=document.querySelector("[data-message-id=u4]");a.removeAttribute("data-message-id");u.removeAttribute("data-message-id");a.parentElement.dataset.turnId="assistant-turn-ab";u.parentElement.dataset.turnId="user-turn-ab";});
+    await watchPage.waitForFunction(()=>chosen.length===2);
+    assert.deepEqual(await watchPage.evaluate(()=>chosen),["MEDIUM","HIGH"]);
+    await watchPage.evaluate(()=>addTurn(5,"MODEL_NEXT: STOP",true,false));
+    await watchPage.waitForFunction(()=>!w.active());
+    assert.deepEqual(await watchPage.evaluate(()=>chosen),["MEDIUM","HIGH"]);
     await watchPage.close();
     console.log("PASS: response watcher manual read, no stale/streaming trigger, one fresh selection, STOP, no sends");
     const scrollPage=await browser.newPage();

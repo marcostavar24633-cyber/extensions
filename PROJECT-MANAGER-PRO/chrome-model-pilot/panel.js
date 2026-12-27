@@ -9,7 +9,7 @@
   style.textContent=`:host{font:12px/1.35 system-ui;color:#e8edf5;display:block;width:280px;max-width:calc(100vw - 24px)}*{box-sizing:border-box}[hidden]{display:none!important}button,textarea{font:inherit;color:inherit;background:#26334c;border:1px solid #526078;border-radius:7px;padding:6px;min-width:0}button{cursor:pointer;min-height:30px}button:disabled{opacity:.48;cursor:default}button[aria-pressed=true]{background:#144e4c;border-color:#4ac0a5;color:#d6fff2}button:focus-visible,textarea:focus-visible{outline:2px solid #8bb7ff}header{display:flex;gap:5px;align-items:center;background:#152036;border:1px solid #65738a;border-radius:10px;padding:5px;box-shadow:0 5px 18px #0004}header button:first-child{flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:transparent;border:0;font-weight:600}header .handle{touch-action:none;cursor:grab;min-width:28px}section{display:grid;gap:5px;background:#152036;border:1px solid #65738a;border-radius:10px;padding:7px;margin-top:3px;width:100%;box-shadow:0 7px 24px #0005;max-height:calc(100vh - 116px);overflow:auto}.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.tools{display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px}.sub{display:grid;gap:5px;border-top:1px solid #44516a;padding-top:6px}textarea{width:100%;resize:vertical;min-height:64px;display:block;margin-top:4px}output{display:block;white-space:pre-wrap;overflow-wrap:anywhere;max-height:44px;overflow:auto;color:#d9e5f4}small{color:#bdc8da}.diagnostic{white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}.mode{font-variant-numeric:tabular-nums;color:#a5efda;font-weight:600;font-size:11px;white-space:nowrap}`;
   root.append(style);
   const toggle=document.createElement("button");
-  toggle.textContent="AutoClick Pro 0.1.8";toggle.setAttribute("aria-expanded","false");
+  toggle.textContent="AutoClick Pro 0.1.9";toggle.setAttribute("aria-expanded","false");
   const header=document.createElement("header"),mode=document.createElement("span"),handle=document.createElement("button");mode.className="mode";mode.textContent="—";handle.className="handle";handle.textContent="↕";handle.title="Переместить панель";handle.setAttribute("aria-label","Переместить панель");header.append(toggle,mode,handle);
   const section=document.createElement("section");section.hidden=true;
   const direct=document.createElement("div");
@@ -62,7 +62,7 @@
     if(scroll.enabled())scroll.stop();else if(!scroll.start())status.textContent="Откройте активный чат.";
   });
   jump.addEventListener("click",e=>{if(!e.isTrusted)return;if(!scroll.jump())status.textContent="Область прокрутки не распознана или открыто меню.";});
-  let running=false,watcher=null;
+  let running=false,manualBusy=false,watcher=null;
   const syncAuto=()=>{const on=!!watcher?.active();auto.textContent=on?"Автовыбор: вкл":"Автовыбор: выкл";auto.setAttribute("aria-pressed",String(on));};
   function stopAuto(){watcher?.stop();watcher=null;syncAuto();}
   const show=open=>{section.hidden=!open;toggle.setAttribute("aria-expanded",String(open));if(open&&host.style.left){const r=host.getBoundingClientRect();place(r.left,r.top);}if(!open){options.hidden=true;diagnostic.hidden=true;settings.setAttribute("aria-expanded","false");inspect.setAttribute("aria-expanded","false");}};
@@ -78,13 +78,13 @@
   const modeTimer=setInterval(refreshMode,1200);
   function boundChat(){return /^\/(?:g\/[^/]+\/)?c\/[a-z0-9-]+\/?$/i.test(location.pathname);}
   toggle.addEventListener("click",e=>{
-    if(!e.isTrusted||running)return;
+    if(!e.isTrusted||running||manualBusy)return;
     show(section.hidden);
     if(section.hidden)stopAuto();
     if(!section.hidden)status.textContent=boundChat()?PMProModelPicker.inspect():"Откройте существующий чат.";
   });
   inspect.addEventListener("click",e=>{
-    if(!e.isTrusted||running)return;
+    if(!e.isTrusted||running||manualBusy)return;
     diagnostic.hidden=!diagnostic.hidden;inspect.setAttribute("aria-expanded",String(!diagnostic.hidden));if(diagnostic.hidden)return;
     options.hidden=true;settings.setAttribute("aria-expanded","false");
     const update=()=>{diagnostic.textContent=PMProModelPicker.inspect()+"\n"+PMProModelPicker.diagnose()+"\n"+PMProResponseWatcher.diagnose()+"\n"+scroll.diagnose();};
@@ -92,11 +92,11 @@
     setTimeout(()=>{if(!running&&!diagnostic.hidden)update();},5000);
   });
   teach.addEventListener("click",e=>{
-    if(!e.isTrusted||running)return;
+    if(!e.isTrusted||running||manualBusy)return;
     stopAuto();
     if(!PMProModelPicker.beginCalibration(message=>{status.textContent=message;},false,true))status.textContent="Дождитесь завершения ответа и очистите редактор.";
   });
-  clear.addEventListener("click",e=>{if(!e.isTrusted||running)return;input.value="";status.textContent="Очищено.";});
+  clear.addEventListener("click",e=>{if(!e.isTrusted||running||manualBusy)return;input.value="";status.textContent="Очищено.";});
   async function choose(target,guard=()=>true){
     if(running)return;
     if(!target){status.textContent="Последняя строка MODEL_NEXT не подтверждена.";return;}
@@ -119,31 +119,37 @@
     }
     return status.textContent;
   }
-  instant.addEventListener("click",e=>{if(e.isTrusted&&!running){stopAuto();void choose("INSTANT");}});
-  medium.addEventListener("click",e=>{if(e.isTrusted&&!running){stopAuto();void choose("MEDIUM");}});
-  high.addEventListener("click",e=>{if(e.isTrusted&&!running){stopAuto();void choose("HIGH");}});
+  instant.addEventListener("click",e=>{if(e.isTrusted&&!running&&!manualBusy){stopAuto();void choose("INSTANT");}});
+  medium.addEventListener("click",e=>{if(e.isTrusted&&!running&&!manualBusy){stopAuto();void choose("MEDIUM");}});
+  high.addEventListener("click",e=>{if(e.isTrusted&&!running&&!manualBusy){stopAuto();void choose("HIGH");}});
   apply.addEventListener("click",e=>{
-    if(!e.isTrusted||running)return;
-    stopAuto();
+    if(!e.isTrusted||running||manualBusy)return;
     if(!input.value.trim()){void readLatest();return;}
     const target=PMProRecommendation.parse(input.value);
     input.value="";
-    void choose(target);
+    void applyManual(target);
   });
+  async function applyManual(target){
+    if(running||manualBusy)return;
+    manualBusy=true;const w=watcher,s=PMProResponseWatcher.snapshot();
+    try{await choose(target);if(s.state==="completed"&&PMProRecommendation.supported(target))w?.acknowledge(s);}
+    finally{manualBusy=false;syncAuto();}
+  }
   async function readLatest(){
-    if(running)return;stopAuto();const href=location.href;
-    read.disabled=true;status.textContent="Проверка завершённого ответа…";
+    if(running||manualBusy)return;manualBusy=true;const href=location.href,w=watcher;
+    read.disabled=true;apply.disabled=true;status.textContent="Проверка завершённого ответа…";
     try{const s=await PMProResponseWatcher.read();
-      if(location.href!==href||s.state!=="completed"){status.textContent="Завершение не подтверждено: "+s.state+". Используйте ручную вставку.";return;}
+      if(location.href!==href||s.state!=="completed"){status.textContent="Завершение не подтверждено: "+s.state+". "+PMProResponseWatcher.diagnose()+". Используйте ручную вставку.";return;}
       await choose(s.target,()=>location.href===href&&PMProResponseWatcher.same(s,PMProResponseWatcher.snapshot(true)));
-    }finally{read.disabled=false;}
+      w?.acknowledge(s);
+    }catch{status.textContent="Ошибка чтения ответа. Откройте диагностику.";}finally{manualBusy=false;read.disabled=false;apply.disabled=false;syncAuto();}
   }
   read.addEventListener("click",e=>{if(e.isTrusted)void readLatest();});
   auto.addEventListener("click",e=>{
     if(!e.isTrusted)return;
     if(watcher?.active()){stopAuto();status.textContent="Автовыбор выключен.";return;}
-    if(running||!boundChat())return;
-    watcher=PMProResponseWatcher.watch(message=>{status.textContent=message;syncAuto();},(target,guard)=>choose(target,guard));syncAuto();
+    if(running||manualBusy||!boundChat())return;
+    watcher=PMProResponseWatcher.watch(message=>{status.textContent=message;syncAuto();},(target,guard)=>choose(target,guard),()=>manualBusy||running);syncAuto();
   });
   window.addEventListener("pagehide",()=>{stopAuto();scroll.stop();clearInterval(modeTimer);input.value="";});
   root.append(header,section);
