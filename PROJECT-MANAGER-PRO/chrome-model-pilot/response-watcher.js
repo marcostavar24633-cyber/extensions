@@ -456,7 +456,7 @@
     // Coordinates are local, never copied, stored or used for clicking.
     const textBox=e=>{
       const walker=document.createTreeWalker(e,NodeFilter.SHOW_TEXT),range=document.createRange();
-      let n,seen=0,top=Infinity,bottom=-Infinity;
+      let n,seen=0,top=Infinity,bottom=-Infinity;const rects=[];
       while((n=walker.nextNode())){
         if(++seen>4000)return null;
         const el=n.parentElement;
@@ -465,11 +465,11 @@
         range.selectNodeContents(n);
         for(const r of range.getClientRects()){
           if(r.width>0&&r.height>0&&Number.isFinite(r.top)&&Number.isFinite(r.bottom)){
-            top=Math.min(top,r.top);bottom=Math.max(bottom,r.bottom);
+            top=Math.min(top,r.top);bottom=Math.max(bottom,r.bottom);if(rects.length>=4096)return null;rects.push({left:r.left,right:r.right,top:r.top,bottom:r.bottom});
           }
         }
       }
-      return Number.isFinite(top)&&bottom>top?{top,bottom}:null;
+      return Number.isFinite(top)&&bottom>top?{top,bottom,rects}:null;
     };
     const barTop=e=>{
       const boxes=actions(e,eligible).filter(x=>x.shown&&["copy",...completionKinds].includes(x.kind))
@@ -502,7 +502,13 @@
         .map(x=>x.b.getBoundingClientRect()).filter(r=>r.width>0&&r.height>0&&Number.isFinite(r.top)&&Number.isFinite(r.bottom));
       if(!pbox||userButtons.length<2)return {reason:"anchor-inner-user-endpoints"};
       const upper=Math.min(...userButtons.map(r=>r.top)),lower=Math.max(...userButtons.map(r=>r.bottom));
-      if(pbox.bottom>upper+1)return {reason:"anchor-inner-user-overlap"};
+      // A compact user toolbar can float at the side of the prompt, sharing
+      // its Y range. Require actual disjoint rendered text/button rectangles
+      // and still require all assistant parts below BOTH prompt and toolbar.
+      if(pbox.bottom>upper+1&&pbox.rects.some(t=>userButtons.some(b=>
+        Math.min(t.bottom,b.bottom)-Math.max(t.top,b.top)>1&&
+        Math.min(t.right,b.right)-Math.max(t.left,b.left)>1)))
+        return {reason:"anchor-inner-user-overlap"};
       const parts=[];
       for(let e=prompt;e!==ub;e=e.parentElement){
         const p=e.parentElement;

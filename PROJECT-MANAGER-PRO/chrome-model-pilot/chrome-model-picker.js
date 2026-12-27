@@ -400,6 +400,69 @@
       window.removeEventListener("pagehide", cancel);
     }
   }
-  globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose, beginCalibration, autoBind:()=>choose("instant",()=>true,true) });
+  // Only these explicit user-selected commands can be staged. No watcher, timer,
+  // arbitrary prompt, keyboard shortcut or background worker can send them.
+  const quickCommands=Object.freeze([
+    Object.freeze({label:"П · Продолжай",text:"п"}),
+    Object.freeze({label:"Д · Действуй",text:"д"}),
+    Object.freeze({label:"С · Статус",text:"с"}),
+    Object.freeze({label:"Проверка",text:"Проверь текущий результат, выполни необходимые проверки и сообщи об ошибках."}),
+    Object.freeze({label:"План",text:"Составь краткий план следующих действий, пока ничего не меняй."}),
+    Object.freeze({label:"Передай проект",text:"Передай проект"})
+  ]);
+  const sendLabels=new Set(["send","send message","send prompt","отправить","отправить сообщение","отправить запрос"]);
+  const stopControls="[data-testid='stop-button'],button[aria-label='Stop generating'],button[aria-label='Остановить генерацию'],button[aria-label='Остановить'],button[aria-label='Stop']";
+  const attachmentControls="[data-testid*='attachment'],[data-testid*='upload-preview'],[data-testid*='file-preview'],button[aria-label^='Remove attachment'],button[aria-label^='Удалить вложение']";
+  function composerChain(e){
+    const parents=[];
+    for(let p=e.parentElement,i=0;p&&i<7;p=p.parentElement,i++){
+      if(p.matches("main,body,html")||p.querySelector("[data-message-author-role],article[data-turn]"))break;
+      parents.push(p);
+    }
+    return parents;
+  }
+  function sendButton(e){
+    const buttons=[...new Set(composerChain(e).flatMap(p=>all(p,"button,[role='button']").filter(b=>!b.closest(menus)&&
+        (b.getAttribute("data-testid")==="send-button"||names(b).some(n=>sendLabels.has(n))))))];
+    return buttons.length===1?buttons[0]:null;
+  }
+  function hasAttachments(e){
+    return !!e.querySelector("img,video,audio,iframe,[contenteditable=false]")||
+      composerChain(e).some(p=>all(p,attachmentControls).length);
+  }
+  function quickContext(e,href){
+    return location.href===href&&context()&&!pending&&!teaching&&!all(document,menus).length&&
+      editor()===e&&e.isConnected&&enabled(e)&&!e.readOnly&&!all(document,stopControls).length&&!hasAttachments(e);
+  }
+  let quickBusy=false,lastQuickAt=-Infinity;
+  async function sendQuick(evt,command,allowed=()=>true){
+    if(!evt?.isTrusted||quickBusy||!quickCommands.some(c=>c.text===command)||!allowed())return "Команда не выполнена.";
+    if(performance.now()-lastQuickAt<1200)return "Повторное нажатие заблокировано. Дождитесь ответа.";
+    const issue=preflight();if(issue)return issue;
+    const e=editor(),href=location.href;
+    if(!e||!quickContext(e,href))return "Команда отменена: редактор, вложение или меню требуют проверки.";
+    // The empty composer may show a microphone instead of Send. The native
+    // control must appear and be uniquely confirmed AFTER staging exact text.
+    quickBusy=true;
+    try{
+      e.focus({preventScroll:true});
+      if(!allowed()||!quickContext(e,href)||document.activeElement!==e||clean(e.value??e.innerText))return "Команда отменена: редактор изменился.";
+      // Native text insertion produces the normal input event; do not set
+      // app internals, submit a form, forge Enter or force a disabled control.
+      const inserted=document.execCommand("insertText",false,command);
+      if(!inserted||(e.value??e.innerText)!==command)return "Вставка не подтверждена. Проверьте редактор.";
+      const guard=()=>allowed()&&quickContext(e,href)&&document.activeElement===e&&(e.value??e.innerText)===command;
+      const b=await until(()=>{const b=sendButton(e);return b&&enabled(b)&&hit(b)?b:null;},guard,850);
+      if(!b||!guard()||sendButton(e)!==b||!enabled(b)||!hit(b))
+        return "Команда оставлена в редакторе. Отправка не подтверждена; проверьте вручную.";
+      // One click only, no automatic retry or replay. A click is not proof
+      // of receipt, even if the page clears the editor.
+      lastQuickAt=performance.now();b.click();
+      return "Команда передана кнопке отправки. Проверьте ответ в чате.";
+    }catch{return "Команда не подтверждена. Проверьте редактор и чат; повторной отправки нет.";}
+    finally{quickBusy=false;}
+  }
+  globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose, beginCalibration, quickCommands, sendQuick,
+    isBusy:()=>pending||teaching||quickBusy,autoBind:()=>choose("instant",()=>true,true) });
 })();
 

@@ -105,8 +105,8 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.3.1");
-    assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
+    await panelClick("AutoClick Pro 0.3.2");
+    assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=340));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),false);
@@ -130,12 +130,12 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelClick("Настройки");
     await panelClick("Диагностика");
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").hidden),false);
-    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.3.1/s);
+    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.3.2/s);
     await panelClick("Диагностика");
-    assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=260));
+    assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=340));
     // Manual apply must leave previously enabled auto on, including an unconfirmed DOM read.
     await panelPage.evaluate(()=>fixturePilot.querySelector("textarea").value="");
-    await panelClick("Автовыбор: выкл");
+    assert.ok(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].some(b=>b.textContent==="Автовыбор: вкл")));
     await panelClick("Применить MODEL_NEXT");
     await panelPage.waitForFunction(()=>fixturePilot.querySelector("output").textContent.includes("Завершение не подтверждено"));
     assert.ok(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].some(b=>b.textContent==="Автовыбор: вкл")));
@@ -188,7 +188,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelPage.evaluate(()=>document.querySelector("#physical-shape").insertAdjacentHTML("beforeend",ruReply("MODEL_NEXT: INSTANT")));
     await panelPage.waitForFunction(()=>clicks.option===6,null,{timeout:6500});
     assert.deepEqual(await panelPage.evaluate(()=>clicks),{menu:6,option:6,send:0});
-    // A same-ID extension reload retains position, never conversation or live consent.
+    // A same-ID extension reload retains explicit preference and position, not conversation or an in-flight action.
     await panelPage.addInitScript(()=>{
       window.chrome=window.chrome||{};
       window.chrome.storage={local:{
@@ -210,6 +210,12 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       await panelPage.waitForFunction(()=>document.getElementById("pmp-chrome-model-pilot").style.left!=="");
     }
     await reloadPanel();
+    await panelClick("AutoClick Pro 0.3.2");
+    assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(b=>b.textContent==="Автовыбор: вкл")?.getAttribute("aria-pressed")),"true");
+    assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(b=>b.textContent==="Автопрокрутка: вкл")?.getAttribute("aria-pressed")),"true");
+    await panelClick("Автовыбор: вкл");await panelClick("Автопрокрутка: вкл");
+    await panelPage.waitForFunction(()=>localStorage.chromeAutoSelectEnabledV1==="false"&&localStorage.chromeAutoScrollEnabledV1==="false");
+    await panelClick("AutoClick Pro 0.3.2");
     const handle=await panelPage.evaluate(()=>{
       const host=document.getElementById("pmp-chrome-model-pilot");
       const box=fixturePilot.querySelector(".handle").getBoundingClientRect();
@@ -223,10 +229,63 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     assert.deepEqual(await panelPage.evaluate(()=>{
       const host=document.getElementById("pmp-chrome-model-pilot");
       return [host.style.left,host.style.top,fixturePilot.querySelector("textarea").value,
-        fixturePilot.querySelector("section").hidden,clicks.send,Object.keys(localStorage)];
-    }),["180px","130px","",true,0,["compactPanelPositionV1"]]);
-    console.log("PASS: same storage panel reload, position restored, empty input and no send");
+        fixturePilot.querySelector("section").hidden,clicks.send,Object.keys(localStorage).sort(),
+        [...fixturePilot.querySelectorAll("button")].filter(b=>/Автовыбор: выкл|Автопрокрутка: выкл/.test(b.textContent)).length];
+    }),["180px","130px","",true,0,["chromeAutoScrollEnabledV1","chromeAutoSelectEnabledV1","compactPanelPositionV1"],2]);
+    await panelClick("AutoClick Pro 0.3.2");await panelClick("Автовыбор: выкл");await panelClick("Автопрокрутка: выкл");
+    await panelPage.waitForFunction(()=>localStorage.chromeAutoSelectEnabledV1==="true"&&localStorage.chromeAutoScrollEnabledV1==="true");
+    await panelClick("AutoClick Pro 0.3.2");
+    await reloadPanel();
+    assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].filter(b=>/Автовыбор: вкл|Автопрокрутка: вкл/.test(b.textContent)).length),2);
+    await panelPage.evaluate(()=>history.pushState({},"","/c/other"));
+    await panelPage.waitForTimeout(800);
+    assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].filter(b=>/Автовыбор: вкл|Автопрокрутка: вкл/.test(b.textContent)).length),2);
+    console.log("PASS: persistent opt-in/opt-out, position, reload and navigation, empty input and no send");
     await panelPage.close();
+    // Isolated quick-command fixture: only a trusted panel click may send;
+    // no old reply, arbitrary payload, double click, draft, busy or duplicate button.
+    for(const modern of [false,true]){
+      const q=await browser.newPage();
+      await q.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:fixture({modern})}));
+      await q.goto(url);await q.bringToFront();
+      await q.evaluate(()=>{
+        const attach=Element.prototype.attachShadow;
+        Element.prototype.attachShadow=function(options){const z=attach.call(this,options);if(this.id==="pmp-chrome-model-pilot")window.fixturePilot=z;return z;};
+        window.delivered=[];
+        document.querySelector("#send").setAttribute("aria-label","Отправить сообщение");
+        document.querySelector("#send").onclick=()=>{const e=document.querySelector("#prompt-textarea,[contenteditable=true]");delivered.push(e.value??e.innerText);if(e.tagName==="TEXTAREA")e.value="";else e.textContent="";};
+      });
+      for(const f of require("../manifest.json").content_scripts[0].js)
+        await q.addScriptTag({path:f==="model-picker.js"?source:path.resolve(__dirname,"..",f)});
+      const press=async(label,trusted=true)=>{
+        const xy=await q.evaluate(([label,trusted])=>{const b=[...fixturePilot.querySelectorAll("button")].find(x=>x.textContent===label);if(!trusted){b.click();return null;}const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2];},[label,trusted]);
+        if(xy)await q.mouse.click(...xy);
+      };
+      await press("AutoClick Pro 0.3.2");
+      await press("П · Продолжай",false);
+      await q.waitForTimeout(150);
+      assert.deepEqual(await q.evaluate(()=>delivered),[]);
+      await press("П · Продолжай");
+      await q.waitForFunction(()=>delivered.length===1);
+      await press("П · Продолжай");await q.waitForTimeout(150);assert.equal(await q.evaluate(()=>delivered.length),1);
+      await q.waitForTimeout(1200);
+      await press("Д · Действуй");await q.waitForFunction(()=>delivered.length===2);await q.waitForTimeout(1250);
+      await press("С · Статус");await q.waitForFunction(()=>delivered.length===3);await q.waitForTimeout(1250);
+      assert.deepEqual(await q.evaluate(()=>delivered),["п","д","с"]);
+      await q.evaluate(()=>{const e=document.querySelector("#prompt-textarea,[contenteditable=true]");if(e.tagName==="TEXTAREA")e.value="draft";else e.textContent="draft";});
+      await press("Проверка");
+      await q.waitForTimeout(150);
+      assert.deepEqual(await q.evaluate(()=>{const e=document.querySelector("#prompt-textarea,[contenteditable=true]");return [delivered.length,e.value??e.innerText];}),[3,"draft"]);
+      await q.evaluate(()=>{const e=document.querySelector("#prompt-textarea,[contenteditable=true]");if(e.tagName==="TEXTAREA")e.value="";else e.textContent="";document.querySelector("#composer").insertAdjacentHTML("beforeend",'<button data-testid="stop-button">Stop</button>');});
+      await press("С · Статус");await q.waitForTimeout(150);assert.equal(await q.evaluate(()=>delivered.length),3);
+      await q.evaluate(()=>{document.querySelector("[data-testid=stop-button]").remove();document.querySelector("#composer").insertAdjacentHTML("beforeend",'<button aria-label="Send message">Send</button>');});
+      await press("П · Продолжай");await q.waitForTimeout(1050);
+      assert.equal(await q.evaluate(()=>delivered.length),3);
+      assert.equal(await q.evaluate(()=>{const e=document.querySelector("#prompt-textarea,[contenteditable=true]");return e.value??e.innerText;}),"п");
+      assert.match(await q.evaluate(()=>fixturePilot.querySelector("output").textContent),/Отправка не подтверждена/);
+      await q.close();
+    }
+    console.log("PASS: trusted quick commands, exact Cyrillic in both editors, draft/busy/ambiguous send refusal, no retry");
     // Custom rail without role=slider: trusted manual calibration then bounded test gesture.
     const railPage=await browser.newPage();
     await railPage.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:`<!doctype html><html><body>
@@ -730,6 +789,22 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     assert.equal(innerResult.s.target,"HIGH");
     assert.match(innerResult.d,/схема=anchors-inner/);
     assert.match(innerResult.d,/внутренние пары=2; внутренние части=2/);
+    // Toolbar can share Y with the prompt if the text rectangles and controls
+    // are horizontally disjoint. Real intersections remain blocked.
+    await structurePage.evaluate(()=>{
+      innerPairs.innerHTML=innerBase();
+      for(const e of innerPairs.querySelectorAll('button[aria-label="Редактировать сообщение"]')){
+        const bar=e.parentElement;const prompt=bar.parentElement.parentElement;
+        prompt.style.position="relative";prompt.style.minHeight="62px";
+        const p=prompt.querySelector("p");if(p){p.style.width="180px";p.style.margin="0";}
+        bar.style.position="absolute";bar.style.left="260px";bar.style.top="0";
+      }
+    });
+    const floated=await structurePage.evaluate(()=>({s:PMProResponseWatcher.snapshot(),d:PMProResponseWatcher.diagnose()}));
+    assert.equal(floated.s.state,"completed",floated.d);assert.equal(floated.s.target,"HIGH");
+    await structurePage.evaluate(()=>{for(const e of innerPairs.querySelectorAll('button[aria-label="Редактировать сообщение"]'))e.parentElement.style.left="0px";});
+    assert.notEqual(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"completed");
+    await structurePage.evaluate(()=>innerPairs.innerHTML=innerBase());
     await structurePage.evaluate(()=>innerPairs.insertAdjacentHTML("beforeend",innerPair("New pending",null)));
     assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().state),"waiting");
     assert.equal(await structurePage.evaluate(()=>PMProResponseWatcher.snapshot().source),"structure");
