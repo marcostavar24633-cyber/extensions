@@ -4,12 +4,12 @@
       document.getElementById("pmp-chrome-model-pilot")) return;
   const host=document.createElement("div");
   host.id="pmp-chrome-model-pilot";
-  host.style.cssText="position:fixed;top:72px;right:12px;z-index:2147483646;max-width:calc(100vw - 24px)";
+  host.style.cssText="position:fixed;top:72px;right:12px;z-index:2147483646;max-width:calc(100vw - 24px);pointer-events:auto";
   const root=host.attachShadow({mode:"closed"}), style=document.createElement("style");
-  style.textContent=`:host{font:12px/1.35 system-ui;color:#e8edf5;display:block;width:280px;max-width:calc(100vw - 24px)}*{box-sizing:border-box}[hidden]{display:none!important}button,textarea{font:inherit;color:inherit;background:#26334c;border:1px solid #526078;border-radius:7px;padding:6px;min-width:0}button{cursor:pointer;min-height:30px}button:disabled{opacity:.48;cursor:default}button[aria-pressed=true]{background:#144e4c;border-color:#4ac0a5;color:#d6fff2}button:focus-visible,textarea:focus-visible{outline:2px solid #8bb7ff}header{display:flex;gap:5px;align-items:center;background:#152036;border:1px solid #65738a;border-radius:10px;padding:5px;box-shadow:0 5px 18px #0004}header button:first-child{flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:transparent;border:0;font-weight:600}header .handle{touch-action:none;cursor:grab;min-width:28px}section{display:grid;gap:5px;background:#152036;border:1px solid #65738a;border-radius:10px;padding:7px;margin-top:3px;width:100%;box-shadow:0 7px 24px #0005;max-height:calc(100vh - 116px);overflow:auto}.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.tools{display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px}.quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.quick button{font-size:11px;line-height:1.2;padding:5px 3px}.sub{display:grid;gap:5px;border-top:1px solid #44516a;padding-top:6px}textarea{width:100%;resize:vertical;min-height:64px;display:block;margin-top:4px}output{display:block;white-space:pre-wrap;overflow-wrap:anywhere;max-height:44px;overflow:auto;color:#d9e5f4}small{color:#bdc8da}.diagnostic{white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}.mode{font-variant-numeric:tabular-nums;color:#a5efda;font-weight:600;font-size:11px;white-space:nowrap}`;
+  style.textContent=`:host{font:12px/1.35 system-ui;color:#e8edf5;display:block;width:280px;max-width:calc(100vw - 24px)}*{box-sizing:border-box}button{pointer-events:auto;touch-action:manipulation}[hidden]{display:none!important}button,textarea{font:inherit;color:inherit;background:#26334c;border:1px solid #526078;border-radius:7px;padding:6px;min-width:0}button{cursor:pointer;min-height:30px}button:disabled{opacity:.48;cursor:default}button[aria-pressed=true]{background:#144e4c;border-color:#4ac0a5;color:#d6fff2}button:focus-visible,textarea:focus-visible{outline:2px solid #8bb7ff}header{display:flex;gap:5px;align-items:center;background:#152036;border:1px solid #65738a;border-radius:10px;padding:5px;box-shadow:0 5px 18px #0004}header button:first-child{flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:transparent;border:0;font-weight:600}header .handle{touch-action:none;cursor:grab;min-width:28px}section{display:grid;gap:5px;background:#152036;border:1px solid #65738a;border-radius:10px;padding:7px;margin-top:3px;width:100%;box-shadow:0 7px 24px #0005;max-height:calc(100vh - 116px);overflow:auto}.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.tools{display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px}.quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.quick button{font-size:11px;line-height:1.2;padding:5px 3px}.sub{display:grid;gap:5px;border-top:1px solid #44516a;padding-top:6px}textarea{width:100%;resize:vertical;min-height:64px;display:block;margin-top:4px}output{display:block;white-space:pre-wrap;overflow-wrap:anywhere;max-height:44px;overflow:auto;color:#d9e5f4}small{color:#bdc8da}.diagnostic{white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}.mode{font-variant-numeric:tabular-nums;color:#a5efda;font-weight:600;font-size:11px;white-space:nowrap}`;
   root.append(style);
   const toggle=document.createElement("button");
-  toggle.textContent="AutoClick Pro 0.3.2";toggle.setAttribute("aria-expanded","false");
+  toggle.textContent="AutoClick Pro 0.3.3";toggle.setAttribute("aria-expanded","false");
   const header=document.createElement("header"),mode=document.createElement("span"),handle=document.createElement("button");mode.className="mode";mode.textContent="—";handle.className="handle";handle.textContent="↕";handle.title="Переместить панель";handle.setAttribute("aria-label","Переместить панель");header.append(toggle,mode,handle);
   const section=document.createElement("section");section.hidden=true;
   const direct=document.createElement("div");
@@ -66,15 +66,24 @@
   const tools=document.createElement("div");tools.className="tools";tools.append(jump,settings,inspect);
   scrollStatus.hidden=true;
   const quick=document.createElement("div");quick.className="quick";quick.setAttribute("role","group");quick.setAttribute("aria-label","Быстрые команды");
-  const quickButtons=PMProModelPicker.quickCommands.map(command=>{
+  const extraQuick=document.createElement("div");extraQuick.className="quick";options.append(extraQuick);
+  const stopAutomation=document.createElement("button");stopAutomation.textContent="СТОП · Автоматика";
+  stopAutomation.title="Выключить автовыбор и автопрокрутку; не отправляет сообщение";
+  options.append(stopAutomation);
+  stopAutomation.addEventListener("click",e=>{if(!e.isTrusted)return;setPreference("auto",false);setPreference("scroll",false);status.textContent="Автоматика отключена. Повторных отправок нет.";});
+  const quickButtons=PMProModelPicker.quickCommands.map((command,index)=>{
     const b=document.createElement("button");b.textContent=command.label;b.title=command.text;
     b.addEventListener("click",async e=>{
-      if(!e.isTrusted||running||manualBusy||PMProModelPicker.isBusy())return;
+      if(!e.isTrusted)return;
+      if(running||manualBusy||PMProModelPicker.isBusy()){
+        lastQuick="Команда не отправлена: операция или калибровка ещё выполняется.";status.textContent=lastQuick;return;
+      }
       manualBusy=true;for(const button of quickButtons)button.disabled=true;
-      try{status.textContent=await PMProModelPicker.sendQuick(e,command.text,()=>manualBusy&&!running&&host.isConnected);}
+      try{lastQuick=await PMProModelPicker.sendQuick(e,command.text,()=>manualBusy&&!running&&host.isConnected);status.textContent=lastQuick;}
+      catch{lastQuick="Команда не подтверждена. Проверьте чат; повтора нет.";status.textContent=lastQuick;}
       finally{manualBusy=false;for(const button of quickButtons)button.disabled=false;}
     });
-    quick.append(b);return b;
+    (index<6?quick:extraQuick).append(b);return b;
   });
   section.append(switches,quick,apply,tools,status,scrollStatus,options,diagnostic);
   settings.addEventListener("click",e=>{if(!e.isTrusted)return;options.hidden=!options.hidden;settings.setAttribute("aria-expanded",String(!options.hidden));if(!options.hidden){diagnostic.hidden=true;inspect.setAttribute("aria-expanded","false");}});
@@ -82,7 +91,7 @@
     setPreference("scroll",!prefs.scroll);
   });
   jump.addEventListener("click",e=>{if(!e.isTrusted)return;if(!scroll.jump())status.textContent="Область прокрутки не распознана или открыто меню.";});
-  let running=false,manualBusy=false,watcher=null,lastChoice="—",lastRead="—";
+  let running=false,manualBusy=false,watcher=null,lastChoice="—",lastRead="—",lastQuick="—",lastAuto="—";
   // Persistent intent is independent from a page-bound, safety-checked runtime.
   // New chat/focus gap/reload rebases the watcher, never replays an old reply.
   let prefs={auto:true,scroll:true},prefsReady=false,leaving=false,engineHref="",manualKeys=new Set();
@@ -93,9 +102,14 @@
   function stopAuto(){watcher?.stop();watcher=null;syncAuto();}
   function ensureRuntime(){
     if(!prefsReady||leaving)return;
+    if(!host.isConnected&&boundChat()&&document.visibilityState==="visible"&&!document.getElementById(host.id)){
+      // Restore only our own panel. No queued work is replayed.
+      stopAuto();scroll.stop();document.documentElement.append(host);
+      status.textContent="Панель восстановлена. Автоматика ждёт новый запрос.";
+    }
     if(!activeChat()||engineHref!==location.href){stopAuto();scroll.stop();engineHref=location.href;}
     if(!activeChat()||manualBusy||running||PMProModelPicker.isBusy())return;
-    if(prefs.auto&&!watcher?.active())watcher=PMProResponseWatcher.watch(message=>{if(!manualBusy&&!running)status.textContent=message;syncAuto();},(target,guard)=>choose(target,()=>prefs.auto&&guard()),()=>manualBusy||running||PMProModelPicker.isBusy());
+    if(prefs.auto&&!watcher?.active())watcher=PMProResponseWatcher.watch(message=>{lastAuto=message;syncAuto();auto.title=message;},(target,guard)=>choose(target,()=>prefs.auto&&guard()),()=>manualBusy||running||PMProModelPicker.isBusy());
     if(!prefs.auto&&watcher)stopAuto();
     if(prefs.scroll&&!scroll.enabled())scroll.start();
     if(!prefs.scroll&&scroll.enabled())scroll.stop();
@@ -138,7 +152,7 @@
     show(section.hidden);
     if(!section.hidden)status.textContent=boundChat()?PMProModelPicker.inspect():"Откройте существующий чат.";
   });
-  const reportDiagnostic=()=>"Версия: 0.3.2\nПоследний выбор: "+lastChoice+"\nПоследнее чтение: "+lastRead+"\n"+PMProModelPicker.inspect()+"\n"+PMProModelPicker.diagnose()+"\n"+PMProResponseWatcher.diagnose()+"\n"+scroll.diagnose();
+  const reportDiagnostic=()=>"Версия: 0.3.3\nПоследняя команда: "+lastQuick+"\nАвтовыбор: "+lastAuto+"\nПоследний выбор: "+lastChoice+"\nПоследнее чтение: "+lastRead+"\n"+PMProModelPicker.inspect()+"\n"+PMProModelPicker.diagnose()+"\n"+PMProResponseWatcher.diagnose()+"\n"+scroll.diagnose();
   copyDiagnostic.addEventListener("click",async e=>{
     if(!e.isTrusted||running||manualBusy)return;
     const value=reportDiagnostic();diagnosticText.textContent=value;
@@ -154,10 +168,13 @@
     setTimeout(()=>{if(!running&&!diagnostic.hidden)update();},5000);
   });
   autoBind.addEventListener("click",async e=>{
-    if(!e.isTrusted||running||manualBusy)return;
+    if(!e.isTrusted)return;
+    if(running||manualBusy||PMProModelPicker.isBusy()){
+      status.textContent="Привязка недоступна: завершите текущий выбор или калибровку.";return;
+    }
     // Pause the watcher through manualBusy, but preserve the user opt-in state.
     manualBusy=true;autoBind.disabled=true;status.textContent="Проверка расположения пяти точек…";
-    try{status.textContent=await PMProModelPicker.autoBind();}
+    try{status.textContent=await PMProModelPicker.autoBind(()=>manualBusy&&!running&&host.isConnected);}
     catch{status.textContent="Автопривязка не подтверждена. Используйте калибровку.";}
     finally{lastChoice=status.textContent;manualBusy=false;autoBind.disabled=false;refreshMode();}
   });

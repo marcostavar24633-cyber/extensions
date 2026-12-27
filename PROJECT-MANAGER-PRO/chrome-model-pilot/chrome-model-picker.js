@@ -107,6 +107,7 @@
   // The physical UI exposes a custom five-position rail without role=slider.
   // Learn only two user-confirmed positions, within the same visible model popup.
   let calibration = null, teaching = false;
+  let lastBinding="not-checked", lastQuickReason="not-checked";
   const storageKey="modelRailCalibrationV1";
   const storage=globalThis.chrome?.storage?.local;
   function validPoints(points){
@@ -295,7 +296,7 @@
     return confirmed;
   }
   async function selectCalibrated(m,target,guard){
-    const manual=calibration?.href===location.href?calibration.points[target]:null;
+    const manual=calibration?.points[target]||null;
     const audit=presetAudit(m);
     const conflict=["selected-thumb-mismatch","ambiguous-rail","five-marker-geometry-mismatch"].includes(audit.reason);
     const pt=audit.points?.[target]||(!conflict&&manual);
@@ -336,8 +337,8 @@
     const visibleEdit = all(document, editables);
     const exactModels = all(document, "button,[role='button']").filter(e => level(e));
     const popup=b&&sliderPopup(b),autoReason=popup?presetAudit(popup):{points:null,reason:b?"model-popup-not-open-or-unrecognized":"model-opener-not-found"};
-    const stored=!!(calibration?.href===location.href&&validPoints(calibration.points));
-    return `DOM: редакторы=${n(visibleEdit)}; ID=${n(all(document,inputs))}; метка=${n(visibleEdit.filter(placeholderMatch))}; кандидаты=${n(editorCandidates())}; кнопки модели=${n(exactModels)}; меню=${n(containers)}; ползунки=${n(sliders)}; варианты=${n(candidates)}; автопривязка=${autoReason.points?'да':'нет'}; причина=${autoReason.reason}; ${autoReason.details||""} сохранённая калибровка=${stored?'да':'нет'}; модель=${(b && level(b)) || 'unknown'}`;
+    const stored=!!(calibration&&validPoints(calibration.points));
+    return `DOM: редакторы=${n(visibleEdit)}; ID=${n(all(document,inputs))}; метка=${n(visibleEdit.filter(placeholderMatch))}; кандидаты=${n(editorCandidates())}; кнопки модели=${n(exactModels)}; меню=${n(containers)}; ползунки=${n(sliders)}; варианты=${n(candidates)}; автопривязка=${autoReason.points?'да':'нет'}; причина=${autoReason.reason}; ${autoReason.details||""} сохранённая калибровка=${stored?'да':'нет'}; последняя привязка=${lastBinding}; команда=${lastQuickReason}; модель=${(b && level(b)) || 'unknown'}`;
   }
   async function choose(target, allowed = () => true, bindOnly=false) {
     await storageReady;
@@ -371,14 +372,23 @@
         const slider=sliderPopup(b);if(slider)return {slider};return null;},guard);
       if(!result)return "Меню или обе точные метки не подтверждены. Выберите вручную.";
       if(bindOnly){
-        if(result.standard){const exact=Object.keys(labels).every(key=>all(result.standard,controls).filter(e=>enabled(e)&&level(e)===key).length===1);return exact?"Штатное меню всех трёх моделей распознано. Калибровка не требуется; закройте меню.":"Не все три модели подтверждены в штатном меню. Закройте меню.";}
+        if(result.standard){
+          const exact=Object.keys(labels).every(key=>all(result.standard,controls).filter(e=>enabled(e)&&level(e)===key).length===1);
+          if(!exact){lastBinding="standard-incomplete";return "Не все три модели подтверждены в штатном меню. Закройте меню.";}
+          lastBinding="standard-confirmed";
+          if(!existing&&guard()&&menuFor(b)===result.standard&&hit(b)&&all(document,menus).length===1){
+            b.click();await until(()=>!all(document,menus).length,guard,600);
+          }
+          return "Штатное меню всех трёх моделей распознано. Калибровка не требуется."+(all(document,menus).length?" Закройте меню.":"");
+        }
         const m=result.slider,mode=popupMode(m);
-        const saved=calibration?.href===href&&calibration.points.high&&Object.values(calibration.points).every(pt=>{const rail=resolveRail(m,pt.path);if(!rail)return false;const r=rail.getBoundingClientRect();return Math.abs((r.width/r.height)/pt.aspect-1)<=0.2;})?calibration.points:null;
-        const audit=presetAudit(m);
+        const saved=calibration?.points.high&&Object.values(calibration.points).every(pt=>{const rail=resolveRail(m,pt.path);if(!rail)return false;const r=rail.getBoundingClientRect();return Math.abs((r.width/r.height)/pt.aspect-1)<=0.2;})?calibration.points:null;
+        const audit=presetAudit(m);lastBinding=audit.reason;
         const points=audit.points||(["five-dom-markers-missing","rail-path-unverified","selected-thumb-ambiguous"].includes(audit.reason)&&saved);
         if(!points||!points[mode])return "Автопривязка не подтверждена ("+audit.reason+"). Требуются пять различимых DOM-точек и подтверждённая текущая модель. Калибруйте вручную.";
         const closed=await closeConfirmedSlider(mode,guard,points[mode]);
         if(closed!=="Подтверждено: "+mode)return closed;
+        lastBinding=audit.points?"preset-confirmed":"manual-revalidated";
         return !audit.points&&saved?"Сохранённая калибровка подтверждена по структуре ползунка.":"Автопривязка подтверждена: Instant 1, Средний 2, High 3.";
       }
       if(result.slider)return await selectCalibrated(result.slider,target,guard);
@@ -408,15 +418,19 @@
     Object.freeze({label:"С · Статус",text:"с"}),
     Object.freeze({label:"Проверка",text:"Проверь текущий результат, выполни необходимые проверки и сообщи об ошибках."}),
     Object.freeze({label:"План",text:"Составь краткий план следующих действий, пока ничего не меняй."}),
-    Object.freeze({label:"Передай проект",text:"Передай проект"})
+    Object.freeze({label:"Передай проект",text:"Передай проект"}),
+    Object.freeze({label:"Исправь",text:"Исправь выявленные ошибки и проверь результат."}),
+    Object.freeze({label:"Тестируй",text:"Выполни тесты и сообщи об их фактических результатах."}),
+    Object.freeze({label:"Отчёт",text:"Дай краткий отчёт о выполненном, блокерах и следующих шагах."}),
+    Object.freeze({label:"Следующая",text:"Продолжай следующую согласованную задачу."})
   ]);
   const sendLabels=new Set(["send","send message","send prompt","отправить","отправить сообщение","отправить запрос"]);
   const stopControls="[data-testid='stop-button'],button[aria-label='Stop generating'],button[aria-label='Остановить генерацию'],button[aria-label='Остановить'],button[aria-label='Stop']";
   const attachmentControls="[data-testid*='attachment'],[data-testid*='upload-preview'],[data-testid*='file-preview'],button[aria-label^='Remove attachment'],button[aria-label^='Удалить вложение']";
   function composerChain(e){
     const parents=[];
-    for(let p=e.parentElement,i=0;p&&i<7;p=p.parentElement,i++){
-      if(p.matches("main,body,html")||p.querySelector("[data-message-author-role],article[data-turn]"))break;
+    for(let p=e.parentElement,i=0;p&&i<12;p=p.parentElement,i++){
+      if(p.matches("main,body,html")||p.querySelector("[data-message-author-role],article[data-turn]")||all(p,editables).some(other=>other!==e&&!e.contains(other)))break;
       parents.push(p);
     }
     return parents;
@@ -435,34 +449,38 @@
       editor()===e&&e.isConnected&&enabled(e)&&!e.readOnly&&!all(document,stopControls).length&&!hasAttachments(e);
   }
   let quickBusy=false,lastQuickAt=-Infinity;
+  const editorFocused=e=>document.activeElement===e||e.contains(document.activeElement);
+  const exactText=(e,command)=>e.value===command||e.value===undefined&&
+    e.textContent===command&&typeof e.innerText==="string"&&e.innerText.replace(/\n$/,"")===command;
+  const quickResult=(reason,message)=>{lastQuickReason=reason;return message;};
   async function sendQuick(evt,command,allowed=()=>true){
-    if(!evt?.isTrusted||quickBusy||!quickCommands.some(c=>c.text===command)||!allowed())return "Команда не выполнена.";
-    if(performance.now()-lastQuickAt<1200)return "Повторное нажатие заблокировано. Дождитесь ответа.";
-    const issue=preflight();if(issue)return issue;
+    if(!evt?.isTrusted||quickBusy||!quickCommands.some(c=>c.text===command)||!allowed())return quickResult("invalid-action","Команда не выполнена: действие не подтверждено.");
+    if(performance.now()-lastQuickAt<1200)return quickResult("duplicate","Повторное нажатие заблокировано. Дождитесь ответа.");
+    const issue=preflight();if(issue)return quickResult("preflight",issue);
     const e=editor(),href=location.href;
-    if(!e||!quickContext(e,href))return "Команда отменена: редактор, вложение или меню требуют проверки.";
+    if(!e||!quickContext(e,href))return quickResult("composer-guard","Команда отменена: редактор, вложение или меню требуют проверки.");
     // The empty composer may show a microphone instead of Send. The native
     // control must appear and be uniquely confirmed AFTER staging exact text.
     quickBusy=true;
     try{
       e.focus({preventScroll:true});
-      if(!allowed()||!quickContext(e,href)||document.activeElement!==e||clean(e.value??e.innerText))return "Команда отменена: редактор изменился.";
+      if(!allowed()||!quickContext(e,href)||!editorFocused(e)||clean(e.value??e.innerText))return quickResult("focus-or-draft","Команда отменена: редактор изменился.");
       // Native text insertion produces the normal input event; do not set
       // app internals, submit a form, forge Enter or force a disabled control.
       const inserted=document.execCommand("insertText",false,command);
-      if(!inserted||(e.value??e.innerText)!==command)return "Вставка не подтверждена. Проверьте редактор.";
-      const guard=()=>allowed()&&quickContext(e,href)&&document.activeElement===e&&(e.value??e.innerText)===command;
-      const b=await until(()=>{const b=sendButton(e);return b&&enabled(b)&&hit(b)?b:null;},guard,850);
+      if(!inserted||!exactText(e,command))return quickResult("insert-unconfirmed","Вставка не подтверждена. Проверьте редактор.");
+      const guard=()=>allowed()&&quickContext(e,href)&&editorFocused(e)&&exactText(e,command);
+      const b=await until(()=>{const b=sendButton(e);return b&&enabled(b)&&hit(b)?b:null;},guard,1600);
       if(!b||!guard()||sendButton(e)!==b||!enabled(b)||!hit(b))
-        return "Команда оставлена в редакторе. Отправка не подтверждена; проверьте вручную.";
+        return quickResult("send-unconfirmed","Команда оставлена в редакторе. Отправка не подтверждена; проверьте вручную.");
       // One click only, no automatic retry or replay. A click is not proof
       // of receipt, even if the page clears the editor.
       lastQuickAt=performance.now();b.click();
-      return "Команда передана кнопке отправки. Проверьте ответ в чате.";
+      return quickResult("click-attempted","Команда передана кнопке отправки. Проверьте ответ в чате.");
     }catch{return "Команда не подтверждена. Проверьте редактор и чат; повторной отправки нет.";}
     finally{quickBusy=false;}
   }
   globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose, beginCalibration, quickCommands, sendQuick,
-    isBusy:()=>pending||teaching||quickBusy,autoBind:()=>choose("instant",()=>true,true) });
+    isBusy:()=>pending||teaching||quickBusy,autoBind:(allowed=()=>true)=>choose("instant",allowed,true) });
 })();
 

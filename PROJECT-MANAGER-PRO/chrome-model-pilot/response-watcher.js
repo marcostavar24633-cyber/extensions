@@ -693,7 +693,7 @@
   }
   function watch(onStatus,onChoice,isPaused=()=>false){
     const href=location.href,baseline=snapshot();
-    let lastUser=baseline.user,lastReply=baseline.reply,lastUserNode=baseline.userNode,lastContainer=baseline.container,baselineKnown=!!baseline.user,stable=null,stableAt=0,running=false,stopped=false,status="",pendingNodeUser=null;
+    let lastUser=baseline.user,lastReply=baseline.reply,lastUserNode=baseline.userNode,lastContainer=baseline.container,baselineKnown=!!baseline.user,stable=null,stableAt=0,running=false,stopped=false,status="",pendingNodeUser=null,waitingSince=0,waitingUser=null;
     const announce=s=>{if(s!==status){status=s;onStatus(s);}};
     const stop=()=>{if(stopped)return;stopped=true;clearInterval(timer);window.removeEventListener("pagehide",stop);document.removeEventListener("visibilitychange",hidden);};
     const hidden=()=>{if(document.visibilityState!=="visible"){stop();announce("Автовыбор остановлен: вкладка скрыта.");}};
@@ -705,7 +705,11 @@
       // A new user turn AND a new stable assistant identity are required.
       if(!s.user){stable=null;announce("Автовыбор: сообщения не распознаны. Настройки → Привязать сообщения.");return;}
       if(!baselineKnown){baselineKnown=true;lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;lastContainer=s.container;stable=null;pendingNodeUser=null;announce("Автовыбор: исходный запрос распознан; ожидаю следующий запрос.");return;}
-      if(s.user===lastUser){stable=null;pendingNodeUser=null;return;}
+      if(s.user===lastUser){stable=null;pendingNodeUser=null;waitingSince=0;waitingUser=null;return;}
+      if(waitingUser!==s.user){waitingUser=s.user;waitingSince=performance.now();}
+      if(s.state!=="completed"&&performance.now()-waitingSince>120000){
+        stable=null;announce("Автовыбор: ответ не подтверждён более 2 минут. Проверьте чат; повторной отправки нет.");return;
+      }
       // Without stable IDs, structural inference needs causal continuity:
       // a new user wrapper must be appended after the previously seen user
       // in the same transcript. A virtualized/rerendered transcript is rebased.
