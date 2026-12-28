@@ -166,7 +166,86 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           assert.equal(result.target, "HIGH", label);
           assert.equal(result.clicks, 0, label);
           checked++;
-          console.log("PASS", label, "geometry / historical isolated U / unexplained sibling / same-row duplicate / pending U / recovery");
+          // A fresh DOM has lost the old Edit controls, but the latest TWO
+          // pairs still have independently verified exact action bars.
+          // Never resurrect the old request from page-lifetime memory.
+          await page.evaluate(markup => {
+            window.resetLatestFixture=()=>{
+              const old=document.getElementById("innerPairs"),fresh=old.cloneNode(false);
+              fresh.innerHTML=markup;old.replaceWith(fresh);
+              for(const e of fresh.querySelectorAll('button[aria-label="Редактировать сообщение"]')){
+                const bar=e.parentElement,prompt=bar.parentElement.parentElement,p=prompt.querySelector("p");
+                prompt.style.cssText="position:relative;min-height:62px";
+                p.style.cssText="width:180px;margin:0";
+                bar.style.cssText="position:absolute;left:260px;top:0";
+              }
+              fresh.firstElementChild.querySelector('button[aria-label="Редактировать сообщение"]').remove();
+            };
+            resetLatestFixture();
+          }, pair("Historical prompt", "MODEL_NEXT: STOP")+pair("Second prompt", "Earlier reply")+pair("MODEL_NEXT: INSTANT", "MODEL_NEXT: HIGH"));
+          result=await snapshot();
+          assert.match(result.diagnostic,/порядок=AUAUA/,label);
+          assert.equal(result.state,"completed",label+" latest independent answer\n"+result.diagnostic);
+          assert.equal(result.target,"HIGH",label+" no old STOP or user's INSTANT");
+          assert.equal(result.clicks,0,label);
+          checked++;
+          await page.evaluate(()=>[...innerPairs.lastElementChild.querySelectorAll("p")].at(-1).textContent="Plain reply");
+          result=await snapshot();
+          assert.equal(result.state,"completed",label+" no directive");
+          assert.equal(result.target,null,label+" no old/user fallback");
+          assert.equal(result.clicks,0,label);
+          checked++;
+          await page.evaluate(()=>[...innerPairs.lastElementChild.querySelectorAll("p")].at(-1).outerHTML="<blockquote>MODEL_NEXT: HIGH</blockquote>");
+          result=await snapshot();
+          assert.equal(result.target,null,label+" quoted directive");
+          assert.equal(result.clicks,0,label);
+          checked++;
+          await page.evaluate(()=>{resetLatestFixture();innerPairs.insertAdjacentHTML("beforeend","<div><p>Unknown trailing message MODEL_NEXT: STOP</p></div>");});
+          result=await snapshot();
+          assert.notEqual(result.state,"completed",label+" unknown tail");
+          assert.equal(result.target,null,label);
+          assert.equal(result.clicks,0,label);
+          checked++;
+          await page.evaluate(markup=>{resetLatestFixture();innerPairs.insertAdjacentHTML("beforeend",markup);},
+            '<div>'+deepUser("New pending request MODEL_NEXT: STOP")+'</div>');
+          result=await snapshot();
+          assert.equal(result.state,"waiting",label+" latest pending user");
+          assert.equal(result.target,null,label);
+          assert.equal(result.clicks,0,label);
+          checked++;
+          await page.evaluate(()=>{
+            resetLatestFixture();
+            const bar=innerPairs.firstElementChild.querySelector('button[aria-label="Скопировать ответ"]').parentElement;
+            const wrapper=document.createElement("div");bar.before(wrapper);wrapper.append(bar);
+          });
+          result=await snapshot();
+          assert.notEqual(result.state,"completed",label+" mismatched historical assistant path");
+          assert.equal(result.target,null,label);
+          assert.equal(result.clicks,0,label);
+          checked++;
+          await page.evaluate(()=>{
+            resetLatestFixture();
+            innerPairs.lastElementChild.querySelector('button[aria-label="Редактировать сообщение"]').remove();
+          });
+          result=await snapshot();
+          assert.notEqual(result.state,"completed",label+" last assistant without verified user");
+          assert.equal(result.target,null,label);
+          assert.equal(result.clicks,0,label);
+          checked++;
+          await page.evaluate(()=>{resetLatestFixture();for(const b of innerPairs.querySelectorAll('button[aria-label="Редактировать сообщение"]'))b.remove();});
+          result=await snapshot();
+          assert.notEqual(result.state,"completed",label+" all A-only cold history");
+          assert.equal(result.target,null,label);
+          assert.equal(result.clicks,0,label);
+          checked++;
+          await page.evaluate(markup=>{resetLatestFixture();document.querySelector("main").insertAdjacentHTML("afterbegin",'<div>'+markup+'</div>');},
+            pair("Competing user", "MODEL_NEXT: MEDIUM")+pair("Competing user", "MODEL_NEXT: STOP"));
+          result=await snapshot();
+          assert.notEqual(result.state,"completed",label+" competing transcript");
+          assert.equal(result.target,null,label);
+          assert.equal(result.clicks,0,label);
+          checked++;
+          console.log("PASS", label, "geometry / historical isolated U / latest verified tail / stale or user directive / quote / pending / unknown tail / path mismatch / missing role / competing transcript");
         } finally {
           await page.close();
         }
