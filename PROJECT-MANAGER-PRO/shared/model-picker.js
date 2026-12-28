@@ -5,6 +5,8 @@
     instant: new Set(["6.2 sol instant", "gpt-6.2 sol instant"]),
     medium: new Set(["6.2 sol medium", "6.2 sol средний", "gpt-6.2 sol medium", "gpt-6.2 sol средний"])
   };
+  // High is enabled only by the explicit Android WebView adapter. Firefox behavior is unchanged.
+  if(globalThis.PMProPickerConfig?.high===true)labels.high=new Set(["6.2 sol high","gpt-6.2 sol high","6.2 sol высокий","gpt-6.2 sol высокий"]);
   const clean = s => (s || "").normalize("NFKC").replace(/\s+/g, " ").trim().toLowerCase();
   const inputs = "#prompt-textarea,[data-testid='prompt-textarea']";
   const controls = "button,[role='button'],[role='menuitemradio'],[role='option']";
@@ -130,6 +132,7 @@
       const m = await until(() => menuFor(b), guard);
       if (!m) return "Меню или обе точные метки не подтверждены. Выберите вручную.";
       const opts = all(m, controls).filter(e => level(e) === target && enabled(e));
+      if(target==="high"&&opts.length===0)return "High не подтверждён: выберите вручную.";
       if (opts.length !== 1 || !hit(opts[0]) || !guard())
         return "Выбор неоднозначен или перекрыт. Выберите вручную.";
       const option = opts[0];
@@ -145,6 +148,6 @@
       window.removeEventListener("pagehide", cancel);
     }
   }
-  globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose });
+  globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose, modelReadiness:()=>({ready:!pending&&!preflight()}) });
 })();
 

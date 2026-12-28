@@ -36,4 +36,17 @@ class BrowserModelPolicyTest {
   assertNull(BrowserModelPolicy.safeStatus("Команда доставлена: приватный текст"))
   assertTrue(BrowserModelPolicy.scrollScript("").contains("PMProChatScroll.jumpOnce()"))
  }
+ @Test fun nextPolicyUsesOnlyFixedCodesAndPhysicalGate(){
+  val key="__pmp_00000000000000000000000000000001"
+  assertTrue(BrowserModelPolicy.conversation("https://chatgpt.com/g/project/c/test"))
+  assertFalse(BrowserModelPolicy.conversation("https://chatgpt.com/"))
+  assertFalse(BrowserModelPolicy.conversation("https://auth.openai.com/c/test"))
+  assertFalse(BrowserModelPolicy.conversation("https://chatgpt.com/c/test%2Fother"))
+  assertFalse(BrowserModelPolicy.AUTO_APPLY_VERIFIED)
+  assertEquals("MODEL_NEXT: HIGH — рекомендовано",BrowserModelPolicy.safeStatus("next-high"))
+  assertEquals("Подтверждено: high",BrowserModelPolicy.safeStatus("Подтверждено: high"))
+  assertNull(BrowserModelPolicy.safeStatus("next-high: private text"))
+  assertTrue(BrowserModelPolicy.script("",BrowserModelPolicy.Command.APPLY_NEXT,key).contains("PMProWebViewNext.manual(globalThis.PMProResponseWatcher,api,allowed,true)"))
+  assertTrue(BrowserModelPolicy.installObservation("",key).contains("allowed,false)"))
+ }
 }

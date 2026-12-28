@@ -16,8 +16,11 @@ internal object BrowserModelPolicy {
   return host
  }
  fun chat(raw:String?):Boolean = origin(raw)=="chatgpt.com"
+ fun conversation(raw:String?):Boolean=chat(raw)&&parsed(raw)?.rawPath?.matches(Regex("/(?:g/[^/]+/)?c/[a-zA-Z0-9-]+/?"))==true
+ // Release gate: observation and explicit application only until real-device acceptance.
+ const val AUTO_APPLY_VERIFIED=false
  enum class Command(val wire:String,val quickIndex:Int?=null){
-  INSTANT("instant"), MEDIUM("medium"), CHECK("check"),
+  INSTANT("instant"), MEDIUM("medium"), HIGH("high"), CHECK("check"), READ_NEXT("read-next"), APPLY_NEXT("apply-next"),
   CONTINUE("continue",0), ACT("act",1), STATUS("status",2), VERIFY("verify",3), PLAN("plan",4),
   HANDOFF("handoff",5)
  }
@@ -25,11 +28,11 @@ internal object BrowserModelPolicy {
   "Откройте активный чат ChatGPT.","Действие недоступно.","Нужен открытый чат с пустым редактором.",
   "Не распознан адрес открытого чата.","Чат не виден.","Чат не в фокусе.",
   "Редактор не распознан.","Редактор содержит текст.","Ответ генерируется.",
-  "Кнопка выбора модели не распознана. Выберите вручную.","Уже выбрана: instant","Уже выбрана: medium",
+  "Кнопка выбора модели не распознана. Выберите вручную.","Уже выбрана: instant","Уже выбрана: medium","Уже выбрана: high",
   "Закройте открытое меню или освободите кнопку.","Действие отменено.",
   "Меню или обе точные метки не подтверждены. Выберите вручную.",
   "Выбор неоднозначен или перекрыт. Выберите вручную.",
-  "Подтверждено: instant","Подтверждено: medium","Результат не подтверждён. Проверьте вручную.",
+  "Подтверждено: instant","Подтверждено: medium","Подтверждено: high","High не подтверждён: выберите вручную.","Результат не подтверждён. Проверьте вручную.",
   "Выбор не подтверждён. Проверьте вручную.",
   "Редактор не распознан. Несколько полей.",
   "Команда не выполнена: действие не подтверждено.",
@@ -41,25 +44,75 @@ internal object BrowserModelPolicy {
   "Команда передана кнопке отправки. Проверьте ответ в чате.",
   "Команда не подтверждена. Проверьте редактор и чат; повторной отправки нет."
  )
- private val diagnostic=Regex("DOM: меню=[0-9]{1,2}; ползунки=[0-9]{1,2}; варианты=[0-9]{1,2}; модель=(instant|medium|unknown)")
- fun safeStatus(s:String?):String?=s?.takeIf{it in results || diagnostic.matches(it)}
+ private val diagnostic=Regex("DOM: меню=[0-9]{1,2}; ползунки=[0-9]{1,2}; варианты=[0-9]{1,2}; модель=(instant|medium|high|unknown)")
+ private val nextStatuses=mapOf(
+  "next-inactive" to "MODEL_NEXT: чат не активен",
+  "next-no-transcript" to "MODEL_NEXT: сообщения не распознаны",
+  "next-await-reply" to "MODEL_NEXT: ожидаю ответ",
+  "next-generating" to "MODEL_NEXT: ответ генерируется",
+  "next-unconfirmed" to "MODEL_NEXT: завершение не подтверждено",
+  "next-composer-busy" to "MODEL_NEXT: редактор занят",
+  "next-baseline" to "MODEL_NEXT: ожидаю новый запрос",
+  "next-rebased" to "MODEL_NEXT: структура обновилась, ожидаю новый запрос",
+  "next-no-new-request" to "MODEL_NEXT: новый запрос не подтверждён",
+  "next-stabilizing" to "MODEL_NEXT: проверяю стабильность",
+  "next-unsafe" to "MODEL_NEXT в цитате/коде: пропущен",
+  "next-none" to "Ответ завершён; MODEL_NEXT отсутствует",
+  "next-stop" to "MODEL_NEXT: STOP — остановлено наблюдение",
+  "next-unsupported" to "MODEL_NEXT: режим не поддерживается",
+  "next-instant" to "MODEL_NEXT: INSTANT — рекомендовано",
+  "next-medium" to "MODEL_NEXT: MEDIUM — рекомендовано",
+  "next-high" to "MODEL_NEXT: HIGH — рекомендовано"
+ )
+ fun safeStatus(s:String?):String?=s?.takeIf{it in results || diagnostic.matches(it)} ?: s?.let{nextStatuses[it]}
  private fun validKey(key:String):String=key.also{require(it.matches(Regex("__pmp_[0-9a-f]{32}")))}
  fun script(source:String,command:Command,key:String):String {
   validKey(key)
   return """(() => {
     if(window.top!==window || location.origin!=='https://chatgpt.com') return 'Откройте активный чат ChatGPT.';
     const globalThis = Object.create(null);
+    globalThis.PMProPickerConfig=Object.freeze({high:true});
     $source
     const api=globalThis.PMProModelPicker;
     if('${command.wire}'==='check') return api.diagnose();
     const box={result:null,cancelled:false};
     window['$key']=box;
     const allowed=()=>!box.cancelled&&window['$key']===box;
-    const run=${if(command.quickIndex!=null) "globalThis.PMProNativeQuick.sendNative(${command.quickIndex},allowed)" else "api.choose('${command.wire}',allowed)"};
+    const run=${when{
+     command.quickIndex!=null -> "globalThis.PMProNativeQuick.sendNative(${command.quickIndex},allowed)"
+     command==Command.READ_NEXT||command==Command.APPLY_NEXT -> "globalThis.PMProWebViewNext.manual(globalThis.PMProResponseWatcher,api,allowed,${command==Command.APPLY_NEXT})"
+     else -> "api.choose('${command.wire}',allowed)"
+    }};
     run
       .then(value=>{if(!box.cancelled)box.result=value;},()=>{box.result='${if(command.quickIndex!=null) "Команда не подтверждена. Проверьте редактор и чат; повторной отправки нет." else "Выбор не подтверждён. Проверьте вручную."}';});
     return 'pending';
    })()"""
+ }
+ fun nextSource(picker:String,recommendation:String,watcher:String,session:String)=
+  "const module=undefined;\n$picker\n$recommendation\nconst PMProRecommendation=globalThis.PMProRecommendation;\n$watcher\n$session"
+ fun installObservation(source:String,key:String,autoApply:Boolean=AUTO_APPLY_VERIFIED):String {
+  validKey(key)
+  return """(() => {
+    if(window.top!==window||location.origin!=='https://chatgpt.com')return 'next-inactive';
+    const globalThis=Object.create(null);
+    globalThis.PMProPickerConfig=Object.freeze({high:true});
+    $source
+    const box={result:'next-baseline',cancelled:false,running:false};
+    window['$key']=box;
+    const allowed=()=>!box.cancelled&&window['$key']===box;
+    const session=globalThis.PMProWebViewNext.createSession(globalThis.PMProResponseWatcher,globalThis.PMProModelPicker,allowed,$autoApply);
+    box.step=()=>{
+     if(!allowed()||box.running)return box.result;
+     box.running=true;
+     session.step().then(s=>{if(allowed())box.result=s;},()=>{box.result='next-unconfirmed';}).finally(()=>{box.running=false;});
+     return box.result;
+    };
+    return 'next-baseline';
+   })()"""
+ }
+ fun observationScript(key:String):String {
+  validKey(key)
+  return "(() => location.origin==='https://chatgpt.com' && typeof window['$key']?.step==='function' ? window['$key'].step() : 'next-missing')()"
  }
  fun scrollScript(source:String):String = """(() => {
     if(window.top!==window || location.origin!=='https://chatgpt.com') return 'scroll-inactive';

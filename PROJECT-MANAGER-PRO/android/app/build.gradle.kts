@@ -26,7 +26,7 @@ dependencies {
 // The same source used by the Firefox target; no copied JS implementation.
 val modelPickerAssets = layout.buildDirectory.dir("generated/model-picker-assets")
 val syncModelPickerAsset by tasks.registering(Sync::class) {
-    from("../../shared/model-picker.js", "../../shared/webview-quick.js", "../../shared/webview-chat-scroll.js")
+    from("../../shared/model-picker.js", "../../shared/webview-quick.js", "../../shared/webview-chat-scroll.js", "../../shared/recommendation.js", "../../shared/response-watcher.js", "../../shared/webview-model-next.js")
     into(modelPickerAssets)
 }
 android.sourceSets.getByName("main").assets.srcDir(modelPickerAssets)
