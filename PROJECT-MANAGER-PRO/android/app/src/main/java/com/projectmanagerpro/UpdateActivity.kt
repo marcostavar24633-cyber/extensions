@@ -124,7 +124,7 @@ object Updates {
   val dir=cacheDir(context)
   val file=File(dir,"${r.digest}.apk")
   // Only fully verified bytes are promoted; interrupted downloads cannot become ready.
-  val part=File.createTempFile("update-",".part",dir)
+  val part=File.createTempFile("update-",".part.apk",dir)
   val conn=try{open(r.url)}catch(e:Exception){part.delete();throw e}
   try {
    if(conn.responseCode!=200)throw UpdateHttp(conn.responseCode)
