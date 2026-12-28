@@ -2,6 +2,9 @@ package com.projectmanagerpro
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -46,6 +49,7 @@ class BrowserModelActivity:Activity(){
  private var autoModel=true
  private var autoLabel:Button?=null
  private lateinit var nextStatus:TextView
+ private var lastReport:String?=null
  private val nextTick=object:Runnable{
   override fun run(){
    if(isDestroyed||isFinishing||!foreground)return
@@ -100,7 +104,7 @@ class BrowserModelActivity:Activity(){
   actions+=action("Instant"){perform(BrowserModelPolicy.Command.INSTANT)}
   actions+=action("Средний"){perform(BrowserModelPolicy.Command.MEDIUM)}
   actions+=action("High"){perform(BrowserModelPolicy.Command.HIGH)}
-  actions+=action("Проверить"){perform(BrowserModelPolicy.Command.CHECK)}
+  actions+=action("Диагн."){perform(BrowserModelPolicy.Command.REPORT)}
   root.addView(bar,-1,-2)
   autoScroll=prefs.getBoolean("autoScroll",true)
   autoModel=prefs.getBoolean("autoModel",true)
@@ -136,6 +140,7 @@ class BrowserModelActivity:Activity(){
   val nextBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
   actions+=smallButton(nextBar,"Читать MODEL_NEXT","Прочитать завершённый ответ"){perform(BrowserModelPolicy.Command.READ_NEXT)}
   actions+=smallButton(nextBar,"Применить","Применить подтверждённый MODEL_NEXT"){perform(BrowserModelPolicy.Command.APPLY_NEXT)}
+  smallButton(nextBar,"Копировать","Копировать обезличенную диагностику"){copyReport()}
   root.addView(nextBar,-1,-2)
   nextStatus=TextView(this).apply{setTextColor(ProTheme.muted);text=if(autoModel)"Автовыбор: наблюдение (пилот)" else "Автовыбор выключен";setPadding(8,2,8,2)}
   root.addView(nextStatus,-1,-2)
@@ -163,7 +168,7 @@ class BrowserModelActivity:Activity(){
      return true
     }
     override fun onPageStarted(view:WebView,url:String?,favicon:android.graphics.Bitmap?){
-     stopObservation();ready=false;scrollBusy=false;invalidate("Загрузка…")
+     stopObservation();lastReport=null;ready=false;scrollBusy=false;invalidate("Загрузка…")
      val host=BrowserModelPolicy.origin(url)
      originLabel.text=host?.let{"HTTPS · "+it} ?: "Неподдерживаемый адрес"
      if(host==null){blocked=true;view.stopLoading();view.visibility=View.INVISIBLE;status.text="Переход остановлен. Закройте тест.";return}
@@ -175,7 +180,7 @@ class BrowserModelActivity:Activity(){
      refresh()
     }
     override fun doUpdateVisitedHistory(view:WebView,url:String?,isReload:Boolean){
-     if(observeAddress!=url)stopObservation()
+     if(observeAddress!=url){stopObservation();lastReport=null}
      if(ticket!=null)invalidate("Адрес изменился. Проверьте редактор и модель вручную.")
      refresh()
     }
@@ -219,6 +224,16 @@ class BrowserModelActivity:Activity(){
   if(attempts<=0){blocked=true;invalidate("Старая панель не остановлена. Закройте тест.");return}
   handler.postDelayed({waitForPanel(attempts-1)},100)
  }
+ @Suppress("DEPRECATION")
+ private fun copyReport(){
+  val report=BrowserModelPolicy.safeReport(lastReport)
+  if(report==null){status.text="Сначала нажмите «Диагн.» в активном чате.";return}
+  val info=packageManager.getPackageInfo(packageName,0)
+  val version=info.versionName?.takeIf{it.matches(Regex("[0-9.]+(?:-[a-zA-Z0-9.-]+)?"))} ?: "unknown"
+  val header="Версия: $version; код=${info.versionCode}; автоScroll=$autoScroll; автоModel=$autoModel; autoApplyVerified=${BrowserModelPolicy.AUTO_APPLY_VERIFIED}"
+  (getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager).setPrimaryClip(ClipData.newPlainText("AutoClick Pro · диагностика","$header\n$report"))
+  status.text="Обезличенная диагностика скопирована."
+ }
  private fun autoModelText()=if(autoModel)if(BrowserModelPolicy.AUTO_APPLY_VERIFIED)"Автовыбор: вкл" else "Автовыбор: тест" else "Автовыбор: выкл"
  private fun stopObservation(){
   val old=observeKey
@@ -261,10 +276,11 @@ class BrowserModelActivity:Activity(){
  }
  private fun perform(command:BrowserModelPolicy.Command){
   if(isFinishing || isDestroyed || !canAct() || ticket!=null)return
+  if(command==BrowserModelPolicy.Command.REPORT)lastReport=null
   val quick=command.quickIndex!=null
   val source=(when{
    quick -> quickScript
-   command==BrowserModelPolicy.Command.READ_NEXT||command==BrowserModelPolicy.Command.APPLY_NEXT -> nextSource
+   command==BrowserModelPolicy.Command.READ_NEXT||command==BrowserModelPolicy.Command.APPLY_NEXT||command==BrowserModelPolicy.Command.REPORT -> nextSource
    else -> script
   }) ?: return
   // Future auto-apply cannot overlap an explicit action. Observation-only keeps the baseline for quick commands.
@@ -318,6 +334,7 @@ class BrowserModelActivity:Activity(){
  }
  private fun complete(key:String,stamp:Long,result:String?){
   if(stamp!=epoch || ticket!=key)return
+  BrowserModelPolicy.safeReport(result)?.let{lastReport=it}
   invalidate(result ?: "Результат не подтверждён. Проверьте редактор и модель вручную.")
   refresh()
  }

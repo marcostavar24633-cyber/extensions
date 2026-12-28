@@ -193,6 +193,11 @@ class BrowserSubmissionTest {
     eval(BrowserModelPolicy.cancelScript(key))
     check(eval("typeof window.PMProResponseWatcher==='undefined'")=="true")
    }
+   val reportRaw=eval(BrowserModelPolicy.script(nextModule,BrowserModelPolicy.Command.REPORT,key))
+   val report=org.json.JSONTokener(reportRaw).nextValue() as? String ?: error("Offline report was not a string")
+   check(BrowserModelPolicy.safeReport(report)!=null){"Offline report missing fixed format"}
+   check(report.contains("RESPONSE: completed")&&report.contains("source=semantic")&&report.contains("user=1; reply=1; complete=1"))
+   check(!report.contains("Fixture prompt")&&!report.contains("Fixture reply")&&!report.contains("/c/")&&!report.contains("message:u1"))
    nextAction(BrowserModelPolicy.Command.READ_NEXT,"next-high")
    check(eval("document.querySelector('#model').textContent==='6.2 Sol Instant' && window.sends===1")=="true")
    nextAction(BrowserModelPolicy.Command.APPLY_NEXT,"Подтверждено: high")
@@ -327,8 +332,22 @@ class BrowserSubmissionTest {
    }
    scenario.onActivity{install(it)}
    // Only the pre-input setup can be repeated, never a command or a click.
+   // Cold WebView can expose only its two container nodes. Recover the local
+   // document at most once BEFORE claiming input; never replay a send or touch.
+   val retryAt=SystemClock.elapsedRealtime()+7000
+   var recoveredFixture=false
    val input=awaitNode("editable",{
-    scenario.onActivity{if(page.context!==it && !page.isAttachedToWindow)install(it)}
+    scenario.onActivity{activity->
+     if(!recoveredFixture&&((page.context!==activity&&!page.isAttachedToWindow)||SystemClock.elapsedRealtime()>=retryAt)){
+      recoveredFixture=true
+      val previous=page
+      if(previous.context===activity&&previous.isAttachedToWindow){
+       (previous.parent as? android.view.ViewGroup)?.removeView(previous)
+       previous.destroy()
+      }
+      install(activity)
+     }
+    }
    }){it.editor()}
    if(!input.isFocused)input.performAction(Node.ACTION_FOCUS)
    SystemClock.sleep(1000)

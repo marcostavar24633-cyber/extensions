@@ -78,6 +78,11 @@
       }finally{busy=false;}
     }});
   }
-  globalThis.PMProWebViewNext=Object.freeze({createTracker,createSession,manual});
+  function report(watcher,picker){
+    const model=picker.diagnose();
+    if(!/^DOM: меню=[0-9]{1,2}; ползунки=[0-9]{1,2}; варианты=[0-9]{1,2}; модель=(instant|medium|high|unknown)$/.test(model))return "next-inactive";
+    return model+"\n"+watcher.summary();
+  }
+  globalThis.PMProWebViewNext=Object.freeze({createTracker,createSession,manual,report});
   if(typeof module!=="undefined"&&module.exports)module.exports=globalThis.PMProWebViewNext;
 })();

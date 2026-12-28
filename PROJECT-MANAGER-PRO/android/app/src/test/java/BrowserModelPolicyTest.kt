@@ -49,4 +49,16 @@ class BrowserModelPolicyTest {
   assertTrue(BrowserModelPolicy.script("",BrowserModelPolicy.Command.APPLY_NEXT,key).contains("PMProWebViewNext.manual(globalThis.PMProResponseWatcher,api,allowed,true)"))
   assertTrue(BrowserModelPolicy.installObservation("",key).contains("allowed,false)"))
  }
+ @Test fun diagnosticReportRejectsArbitraryContent(){
+  val head="DOM: меню=0; ползунки=0; варианты=0; модель=high"
+  val tail="RESPONSE: waiting; source=none; reason=no-confirmed-transcript; anchor=anchor-inner-user-overlap; user=0; reply=0; complete=0; main=1; article=0; role=0; copy=5; edit=3; stop=0"
+  val report="$head\n$tail"
+  assertEquals(report,BrowserModelPolicy.safeReport(report))
+  assertEquals(report,BrowserModelPolicy.safeStatus(report))
+  assertNull(BrowserModelPolicy.safeReport("$report\nprivate message"))
+  assertNull(BrowserModelPolicy.safeReport(report.replace("anchor-inner-user-overlap","arbitrary-words")))
+  assertNull(BrowserModelPolicy.safeReport(report.replace("copy=5","copy=100")))
+  assertNull(BrowserModelPolicy.safeReport(report.replace("no-confirmed-transcript","https://example.org/c/private")))
+  assertNull(BrowserModelPolicy.safeReport(report.replace("user=0","user=123")))
+ }
 }

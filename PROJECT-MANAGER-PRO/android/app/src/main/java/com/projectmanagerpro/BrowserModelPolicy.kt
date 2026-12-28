@@ -20,7 +20,7 @@ internal object BrowserModelPolicy {
  // Release gate: observation and explicit application only until real-device acceptance.
  const val AUTO_APPLY_VERIFIED=false
  enum class Command(val wire:String,val quickIndex:Int?=null){
-  INSTANT("instant"), MEDIUM("medium"), HIGH("high"), CHECK("check"), READ_NEXT("read-next"), APPLY_NEXT("apply-next"),
+  INSTANT("instant"), MEDIUM("medium"), HIGH("high"), CHECK("check"), REPORT("report"), READ_NEXT("read-next"), APPLY_NEXT("apply-next"),
   CONTINUE("continue",0), ACT("act",1), STATUS("status",2), VERIFY("verify",3), PLAN("plan",4),
   HANDOFF("handoff",5)
  }
@@ -45,6 +45,12 @@ internal object BrowserModelPolicy {
   "Команда не подтверждена. Проверьте редактор и чат; повторной отправки нет."
  )
  private val diagnostic=Regex("DOM: меню=[0-9]{1,2}; ползунки=[0-9]{1,2}; варианты=[0-9]{1,2}; модель=(instant|medium|high|unknown)")
+ private val responseDiagnostic=Regex("RESPONSE: (inactive|waiting|generating|unconfirmed|completed); source=(none|semantic|manual|structure); reason=(ambiguous-main|ambiguous-order|ambiguous-semantic-turns|anchor-after-toolbar-text|anchor-assistant-body|anchor-body-overlap|anchor-budget|anchor-direct-pair-text|anchor-extra-pair-content|anchor-extra-transcript-row|anchor-inner-no-body|anchor-inner-not-repeated|anchor-inner-unbounded-text|anchor-inner-user-body|anchor-inner-user-endpoints|anchor-inner-user-overlap|anchor-lifted-after-toolbar|anchor-lifted-before-user|anchor-lifted-endpoints|anchor-lifted-no-text-box|anchor-lifted-not-repeated|anchor-lifted-overlap|anchor-missing|anchor-order-conflict|anchor-outside-pair-content|anchor-pair-boundary|anchor-pair-order|anchor-row-boundary|anchor-too-few-pairs|anchor-transcript-boundary|anchor-unbounded-text|anchor-user-body|anchor-user-overlap|assistant-action-anchor-missing|assistant-turn-not-visible|between|completion-marker-missing|directive-in-quote-code-or-control|grouped-transcript-ambiguous|no-confirmed-transcript|none|not-scanned|ok|other|structure-budget|tab-not-active|transcript-boundary-not-found|turn-role-not-recognized|unknown-sibling|unknown-streaming-tail); anchor=(ambiguous-main|ambiguous-order|ambiguous-semantic-turns|anchor-after-toolbar-text|anchor-assistant-body|anchor-body-overlap|anchor-budget|anchor-direct-pair-text|anchor-extra-pair-content|anchor-extra-transcript-row|anchor-inner-no-body|anchor-inner-not-repeated|anchor-inner-unbounded-text|anchor-inner-user-body|anchor-inner-user-endpoints|anchor-inner-user-overlap|anchor-lifted-after-toolbar|anchor-lifted-before-user|anchor-lifted-endpoints|anchor-lifted-no-text-box|anchor-lifted-not-repeated|anchor-lifted-overlap|anchor-missing|anchor-order-conflict|anchor-outside-pair-content|anchor-pair-boundary|anchor-pair-order|anchor-row-boundary|anchor-too-few-pairs|anchor-transcript-boundary|anchor-unbounded-text|anchor-user-body|anchor-user-overlap|assistant-action-anchor-missing|assistant-turn-not-visible|between|completion-marker-missing|directive-in-quote-code-or-control|grouped-transcript-ambiguous|no-confirmed-transcript|none|not-scanned|ok|other|structure-budget|tab-not-active|transcript-boundary-not-found|turn-role-not-recognized|unknown-sibling|unknown-streaming-tail); user=[01]; reply=[01]; complete=[01]; main=[0-9]{1,2}; article=[0-9]{1,2}; role=[0-9]{1,2}; copy=[0-9]{1,2}; edit=[0-9]{1,2}; stop=[0-9]{1,2}")
+ fun safeReport(s:String?):String? {
+  if(s==null||s.length>1200)return null
+  val lines=s.split('\n')
+  return s.takeIf{lines.size==2&&diagnostic.matches(lines[0])&&responseDiagnostic.matches(lines[1])}
+ }
  private val nextStatuses=mapOf(
   "next-inactive" to "MODEL_NEXT: чат не активен",
   "next-no-transcript" to "MODEL_NEXT: сообщения не распознаны",
@@ -64,7 +70,7 @@ internal object BrowserModelPolicy {
   "next-medium" to "MODEL_NEXT: MEDIUM — рекомендовано",
   "next-high" to "MODEL_NEXT: HIGH — рекомендовано"
  )
- fun safeStatus(s:String?):String?=s?.takeIf{it in results || diagnostic.matches(it)} ?: s?.let{nextStatuses[it]}
+ fun safeStatus(s:String?):String?=s?.takeIf{it.length<=1200}?.let{value->value.takeIf{it in results || diagnostic.matches(it)} ?: safeReport(value) ?: nextStatuses[value]}
  private fun validKey(key:String):String=key.also{require(it.matches(Regex("__pmp_[0-9a-f]{32}")))}
  fun script(source:String,command:Command,key:String):String {
   validKey(key)
@@ -75,6 +81,7 @@ internal object BrowserModelPolicy {
     $source
     const api=globalThis.PMProModelPicker;
     if('${command.wire}'==='check') return api.diagnose();
+    if('${command.wire}'==='report')return globalThis.PMProWebViewNext.report(globalThis.PMProResponseWatcher,api);
     const box={result:null,cancelled:false};
     window['$key']=box;
     const allowed=()=>!box.cancelled&&window['$key']===box;

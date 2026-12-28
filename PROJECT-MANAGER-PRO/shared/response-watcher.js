@@ -751,5 +751,25 @@
     const b=snapshot();
     return location.href===href&&same(a,b)?b:{state:"unconfirmed"};
   }
-  globalThis.PMProResponseWatcher=Object.freeze({snapshot,read,same});
+  // Explicit diagnostics only: static reason codes and bounded counts, no message text,
+  // identity, address, DOM class, attributes, clipboard access, or content fingerprint.
+  const diagnosticReasons=new Set(["ambiguous-main","ambiguous-order","ambiguous-semantic-turns","anchor-after-toolbar-text","anchor-assistant-body","anchor-body-overlap","anchor-budget","anchor-direct-pair-text","anchor-extra-pair-content","anchor-extra-transcript-row","anchor-inner-no-body","anchor-inner-not-repeated","anchor-inner-unbounded-text","anchor-inner-user-body","anchor-inner-user-endpoints","anchor-inner-user-overlap","anchor-lifted-after-toolbar","anchor-lifted-before-user","anchor-lifted-endpoints","anchor-lifted-no-text-box","anchor-lifted-not-repeated","anchor-lifted-overlap","anchor-missing","anchor-order-conflict","anchor-outside-pair-content","anchor-pair-boundary","anchor-pair-order","anchor-row-boundary","anchor-too-few-pairs","anchor-transcript-boundary","anchor-unbounded-text","anchor-user-body","anchor-user-overlap","assistant-action-anchor-missing","assistant-turn-not-visible","between","completion-marker-missing","directive-in-quote-code-or-control","grouped-transcript-ambiguous","no-confirmed-transcript","none","not-scanned","ok","other","structure-budget","tab-not-active","transcript-boundary-not-found","turn-role-not-recognized","unknown-sibling","unknown-streaming-tail"]);
+  const reasonCode=value=>diagnosticReasons.has(value)?value:"other";
+  function summary(){
+    const s=snapshot(),mains=[...document.querySelectorAll(mainSelector)].filter(e=>visible(e)&&!e.parentElement?.closest(mainSelector));
+    const scope=mains.length===1?mains[0]:null;
+    const controls=scope?openScopes(scope,visible).flatMap(root=>actions(root,visible,true)):[];
+    const n=x=>Math.min(99,x);
+    const count=k=>n(controls.filter(x=>x.kind===k).length);
+    const state=["inactive","waiting","generating","unconfirmed","completed"].includes(s.state)?s.state:"unconfirmed";
+    const source=["none","semantic","manual","structure"].includes(discovery.source)?discovery.source:"none";
+    const primary=reasonCode(s.discovery||s.reason||discovery.reason||"none");
+    const anchor=reasonCode(discovery.anchor?.reason||"none");
+    return "RESPONSE: "+state+"; source="+source+"; reason="+primary+"; anchor="+anchor+
+      "; user="+Number(!!s.user)+"; reply="+Number(!!s.reply)+"; complete="+Number(!!s.signal)+
+      "; main="+n(mains.length)+"; article="+n(scope?.querySelectorAll("article").length||0)+
+      "; role="+n(scope?.querySelectorAll(roles).length||0)+"; copy="+count("copy")+
+      "; edit="+n(count("edit")+count("edit-message"))+"; stop="+count("stop");
+  }
+  globalThis.PMProResponseWatcher=Object.freeze({snapshot,read,same,summary});
 })();
