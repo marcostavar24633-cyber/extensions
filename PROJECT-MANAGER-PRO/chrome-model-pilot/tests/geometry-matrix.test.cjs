@@ -186,6 +186,8 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           result=await snapshot();
           assert.match(result.diagnostic,/порядок=AUAUA/,label);
           assert.equal(result.state,"completed",label+" latest independent answer\n"+result.diagnostic);
+          assert.match(result.diagnostic,/схема=anchors-latest-inner/,label);
+          assert.match(result.diagnostic,/старые A без чтения=1/,label);
           assert.equal(result.target,"HIGH",label+" no old STOP or user's INSTANT");
           assert.equal(result.clicks,0,label);
           checked++;
