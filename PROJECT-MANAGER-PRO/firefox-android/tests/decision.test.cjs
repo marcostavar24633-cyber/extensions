@@ -21,11 +21,12 @@ function scenario(config={}) {
   if(config.path) location.pathname=config.path;
   const input=el(config.draft || ""), opener=el("6.2 Sol Instant",{"aria-controls":"model-menu"});
   const instant=el("6.2 Sol Instant",{"aria-checked":"true"});
-  const medium=el("6.2 Sol Средний"), menu=el();
+  const medium=el("6.2 Sol Средний"), high=el("6.2 Sol High"), menu=el();
   menu.id="model-menu";
-  menu.querySelectorAll=s=>s===CONTROLS?(config.slider?[el("6.2 Sol")]:[instant,medium]):[];
-  opener.click=()=>{events.menu++;menuOpen=true;center=medium;if(config.navigate)location.href+="2";};
+  menu.querySelectorAll=s=>s===CONTROLS?(config.slider?[el("6.2 Sol")]:[instant,medium,...(config.highOption?[high]:[])]):[];
+  opener.click=()=>{events.menu++;menuOpen=true;center=config.highTarget?high:medium;if(config.navigate)location.href+="2";};
   medium.click=()=>{events.option++;menuOpen=false;if(!config.unconfirmed)opener.innerText=medium.innerText;};
+  high.click=()=>{events.option++;menuOpen=false;opener.innerText=high.innerText;};
   const composer=el();
   composer.querySelectorAll=s=>s===BUTTON?(config.duplicate?[opener,el("6.2 Sol Instant")]:[opener]):[];
   input.parentElement=composer;
@@ -33,7 +34,7 @@ function scenario(config={}) {
   const document={visibilityState:config.hidden?"hidden":"visible",hasFocus:()=>!config.noFocus && !(config.loseFocus && menuOpen),
     querySelectorAll:s=>s===INPUT?(config.noEditor?[]:[input]):s===MENUS?(menuOpen?[menu]:[]):config.busy?[el("Stop")]:[],
     elementFromPoint:()=>center,addEventListener(){},removeEventListener(){}};
-  const context={document,location,window:{addEventListener(){},removeEventListener(){}},
+  const context={PMProPickerConfig:{high:config.highEnabled===true},document,location,window:{addEventListener(){},removeEventListener(){}},
     getComputedStyle:()=>({visibility:"visible",display:"block"}),
     performance:{now:()=>now},setTimeout:f=>{now+=80;f();}};
   vm.createContext(context);
@@ -68,6 +69,14 @@ function scenario(config={}) {
   assert.deepEqual(cancelled.events,{menu:0,option:0});
   assert.equal(cancelled.picker.diagnose(),"DOM: меню=0; ползунки=0; варианты=0; модель=instant");
   assert.deepEqual(cancelled.events,{menu:0,option:0});
-  console.log("PASS: 15 simulated decision/diagnostic cases (not real browser)");
+  let h=scenario({highEnabled:true,highOption:true,highTarget:true});
+  assert.match(await h.picker.choose("high"),/Подтверждено: high/);assert.deepEqual(h.events,{menu:1,option:1});
+  h=scenario({highEnabled:false,highOption:true,highTarget:true});
+  assert.match(await h.picker.choose("high"),/Действие недоступно/);assert.deepEqual(h.events,{menu:0,option:0});
+  h=scenario({highEnabled:true,highTarget:true});
+  assert.match(await h.picker.choose("high"),/High не подтверждён/);assert.deepEqual(h.events,{menu:1,option:0});
+  h=scenario({highEnabled:true,highTarget:true,slider:true});
+  assert.match(await h.picker.choose("high"),/не подтверждены/);assert.deepEqual(h.events,{menu:1,option:0});
+  console.log("PASS: 19 simulated decision/diagnostic cases (including 4 WebView High gates; not real browser)");
 })().catch(err=>{console.error(err);process.exitCode=1;});
 

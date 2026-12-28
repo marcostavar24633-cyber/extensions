@@ -65,6 +65,7 @@ class BrowserSubmissionTest {
       <div id="menu" role="menu" hidden style="position:fixed;top:15px;left:8px">
        <button role="menuitemradio" aria-checked="true">6.2 Sol Instant</button>
        <button role="menuitemradio" aria-checked="false">6.2 Sol Средний</button>
+       <button role="menuitemradio" aria-checked="false">6.2 Sol High</button>
       </div>
       <script>
        window.sends=0;
@@ -135,10 +136,78 @@ class BrowserSubmissionTest {
     check(eval("typeof window['$key']==='undefined'")=="true")
    }
    select(BrowserModelPolicy.Command.MEDIUM,"Подтверждено: medium")
+   select(BrowserModelPolicy.Command.HIGH,"Подтверждено: high")
    select(BrowserModelPolicy.Command.INSTANT,"Подтверждено: instant")
    eval("document.querySelector('#prompt-textarea').value='keep draft'")
    select(BrowserModelPolicy.Command.MEDIUM,"Редактор содержит текст.")
    check(eval("document.querySelector('#prompt-textarea').value==='keep draft' && document.querySelector('#model').textContent==='6.2 Sol Instant'")=="true")
+   // Reuse the already focused, offline WebView; no account, network or real send.
+   lateinit var quickModule:String
+   lateinit var scrollModule:String
+   scenario.onActivity{activity->
+    quickModule=activity.assets.open("webview-quick.js").bufferedReader().use{it.readText()}
+    scrollModule=activity.assets.open("webview-chat-scroll.js").bufferedReader().use{it.readText()}
+   }
+   fun quick(command:BrowserModelPolicy.Command,expectedStatus:String){
+    check(eval(BrowserModelPolicy.script(quickModule,command,key))=="\"pending\"")
+    val deadline=SystemClock.elapsedRealtime()+5000
+    var result=eval(BrowserModelPolicy.pollScript(key))
+    while(result=="\"pending\"" && SystemClock.elapsedRealtime()<deadline){
+     SystemClock.sleep(120);result=eval(BrowserModelPolicy.pollScript(key))
+    }
+    check(result=="\"$expectedStatus\""){"Offline quick command: "+result}
+    eval(BrowserModelPolicy.cancelScript(key))
+    check(eval("typeof window.PMProNativeQuick==='undefined'")=="true")
+   }
+   quick(BrowserModelPolicy.Command.CONTINUE,"Редактор содержит текст.")
+   check(eval("window.sends===0 && document.querySelector('#prompt-textarea').value==='keep draft'")=="true")
+   eval("document.querySelector('#prompt-textarea').value=''")
+   quick(BrowserModelPolicy.Command.CONTINUE,"Команда передана кнопке отправки. Проверьте ответ в чате.")
+   check(eval("window.sends===1 && document.querySelector('#prompt-textarea').value==='п'")=="true")
+   quick(BrowserModelPolicy.Command.CONTINUE,"Редактор содержит текст.")
+   check(eval("window.sends===1")=="true")
+   eval("document.querySelector('#prompt-textarea').value='';document.querySelector('#send').hidden=true")
+   quick(BrowserModelPolicy.Command.STATUS,"Команда оставлена в редакторе. Отправка не подтверждена; проверьте вручную.")
+   check(eval("window.sends===1 && document.querySelector('#prompt-textarea').value==='с'")=="true")
+   eval("""document.body.insertAdjacentHTML('afterbegin','<main><div id="chatScroll" style="height:220px;overflow:auto;width:100%"><div data-message-author-role="assistant" style="height:900px"></div></div></main>')""")
+   check(eval(BrowserModelPolicy.scrollScript(scrollModule))=="\"scroll-ok\"")
+   check(eval("document.querySelector('#chatScroll').scrollTop > 0 && window.sends===1")=="true")
+   // An identified user turn and assistant turn with its own completion action.
+   // No text from this fixture leaves the WebView: only fixed result codes.
+   lateinit var nextModule:String
+   scenario.onActivity{activity->
+    nextModule=BrowserModelPolicy.nextSource(module,
+     activity.assets.open("recommendation.js").bufferedReader().use{it.readText()},
+     activity.assets.open("response-watcher.js").bufferedReader().use{it.readText()},
+     activity.assets.open("webview-model-next.js").bufferedReader().use{it.readText()})
+   }
+   eval("""document.querySelector('#prompt-textarea').value='';document.querySelector('#chatScroll').innerHTML='<div data-message-author-role="user" data-message-id="u1">Fixture prompt</div><div data-message-author-role="assistant" data-message-id="a1"><p>Fixture reply</p><p>MODEL_NEXT: HIGH</p><button data-testid="copy-turn-action-button" aria-label="Copy response">Copy</button></div>'""")
+   fun nextAction(command:BrowserModelPolicy.Command,expected:String){
+    check(eval(BrowserModelPolicy.script(nextModule,command,key))=="\"pending\"")
+    val deadline=SystemClock.elapsedRealtime()+5500
+    var result=eval(BrowserModelPolicy.pollScript(key))
+    while(result=="\"pending\""&&SystemClock.elapsedRealtime()<deadline){
+     SystemClock.sleep(120);result=eval(BrowserModelPolicy.pollScript(key))
+    }
+    check(result=="\"$expected\""){"Offline MODEL_NEXT: "+result}
+    eval(BrowserModelPolicy.cancelScript(key))
+    check(eval("typeof window.PMProResponseWatcher==='undefined'")=="true")
+   }
+   val reportRaw=eval(BrowserModelPolicy.script(nextModule,BrowserModelPolicy.Command.REPORT,key))
+   val report=org.json.JSONTokener(reportRaw).nextValue() as? String ?: error("Offline report was not a string")
+   check(BrowserModelPolicy.safeReport(report)!=null){"Offline report missing fixed format"}
+   check(report.contains("RESPONSE: completed")&&report.contains("source=semantic")&&report.contains("user=1; reply=1; complete=1"))
+   check(!report.contains("Fixture prompt")&&!report.contains("Fixture reply")&&!report.contains("/c/")&&!report.contains("message:u1"))
+   nextAction(BrowserModelPolicy.Command.READ_NEXT,"next-high")
+   check(eval("document.querySelector('#model').textContent==='6.2 Sol Instant' && window.sends===1")=="true")
+   nextAction(BrowserModelPolicy.Command.APPLY_NEXT,"Подтверждено: high")
+   check(eval("document.querySelector('#model').textContent==='6.2 Sol High' && window.sends===1")=="true")
+   eval("document.querySelector('[data-message-id=a1]').setAttribute('aria-busy','true')")
+   nextAction(BrowserModelPolicy.Command.READ_NEXT,"next-generating")
+   eval("""document.querySelector('[data-message-id=a1]').removeAttribute('aria-busy');document.querySelector('[data-message-id=a1]').innerHTML='<blockquote>MODEL_NEXT: INSTANT</blockquote><button data-testid="copy-turn-action-button" aria-label="Copy response">Copy</button>'""")
+   nextAction(BrowserModelPolicy.Command.APPLY_NEXT,"next-unsafe")
+   check(eval("document.querySelector('#model').textContent==='6.2 Sol High' && window.sends===1")=="true")
+
    scenario.onActivity{(page.parent as? android.view.ViewGroup)?.removeView(page);page.destroy()}
   }
  }
@@ -263,8 +332,22 @@ class BrowserSubmissionTest {
    }
    scenario.onActivity{install(it)}
    // Only the pre-input setup can be repeated, never a command or a click.
+   // Cold WebView can expose only its two container nodes. Recover the local
+   // document at most once BEFORE claiming input; never replay a send or touch.
+   val retryAt=SystemClock.elapsedRealtime()+7000
+   var recoveredFixture=false
    val input=awaitNode("editable",{
-    scenario.onActivity{if(page.context!==it && !page.isAttachedToWindow)install(it)}
+    scenario.onActivity{activity->
+     if(!recoveredFixture&&((page.context!==activity&&!page.isAttachedToWindow)||SystemClock.elapsedRealtime()>=retryAt)){
+      recoveredFixture=true
+      val previous=page
+      if(previous.context===activity&&previous.isAttachedToWindow){
+       (previous.parent as? android.view.ViewGroup)?.removeView(previous)
+       previous.destroy()
+      }
+      install(activity)
+     }
+    }
    }){it.editor()}
    if(!input.isFocused)input.performAction(Node.ACTION_FOCUS)
    SystemClock.sleep(1000)

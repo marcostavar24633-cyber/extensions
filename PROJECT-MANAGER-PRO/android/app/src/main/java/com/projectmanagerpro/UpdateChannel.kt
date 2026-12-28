@@ -1,6 +1,8 @@
 package com.projectmanagerpro
 
 import java.io.IOException
+import java.io.File
+import java.security.MessageDigest
 import java.net.URI
 
 internal const val releasesPage="https://github.com/marcostavar24633-cyber/extensions/releases"
@@ -42,6 +44,27 @@ internal fun resolveUpdate(api:()->Updates.Release?,web:()->Updates.Release?):Up
  }
 }
 
+internal const val MAX_UPDATE_BYTES=100_000_000L
+internal fun requireReleaseMetadata(installed:Long,release:Updates.Release){
+ require(release.code>0&&release.code.toLong()>installed&&release.url==apkUrl(release.code)){"Неверный пакет или версия"}
+ require(release.digest.matches(Regex("[a-f0-9]{64}"))){"SHA-256 выпуска не прошёл проверку"}
+}
+internal fun verifyUpdateHash(file:File,expected:String){
+ require(expected.matches(Regex("[a-f0-9]{64}"))){"SHA-256 выпуска не прошёл проверку"}
+ require(file.isFile&&file.length() in 1L..MAX_UPDATE_BYTES){"APK повреждён или слишком большой"}
+ val md=MessageDigest.getInstance("SHA-256")
+ var total=0L
+ file.inputStream().use{input->
+  val buffer=ByteArray(65536)
+  while(true){
+   val n=input.read(buffer);if(n<0)break
+   total+=n;require(total<=MAX_UPDATE_BYTES){"Слишком большой APK"}
+   md.update(buffer,0,n)
+  }
+ }
+ require(total>0&&total==file.length()){"APK изменился при проверке"}
+ require(md.digest().joinToString(""){"%02x".format(it)}==expected){"SHA-256 не совпадает"}
+}
 internal fun downloadStatus(received:Long,size:Long):String {
  if(size<=0)return "Загружено ${received/1024} КБ"
  require(received<=size){"APK больше заявленного размера"}
