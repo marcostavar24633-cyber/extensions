@@ -26,4 +26,14 @@ class BrowserModelPolicyTest {
   assertNull(BrowserModelPolicy.safeStatus("DOM: меню=100; ползунки=1; варианты=0; модель=unknown"))
   assertNull(BrowserModelPolicy.safeStatus("https://chatgpt.com/c/private"))
  }
+ @Test fun quickCommandsAreFixedAndStatusesAllowlisted(){
+  val key="__pmp_00000000000000000000000000000001"
+  assertEquals(listOf(0,1,2,3,4,5),BrowserModelPolicy.Command.values().mapNotNull{it.quickIndex})
+  assertTrue(BrowserModelPolicy.script("",BrowserModelPolicy.Command.CONTINUE,key).contains("PMProNativeQuick.sendNative(0,allowed)"))
+  assertTrue(BrowserModelPolicy.script("",BrowserModelPolicy.Command.STATUS,key).contains("PMProNativeQuick.sendNative(2,allowed)"))
+  assertEquals("Команда передана кнопке отправки. Проверьте ответ в чате.",
+   BrowserModelPolicy.safeStatus("Команда передана кнопке отправки. Проверьте ответ в чате."))
+  assertNull(BrowserModelPolicy.safeStatus("Команда доставлена: приватный текст"))
+  assertTrue(BrowserModelPolicy.scrollScript("").contains("PMProChatScroll.jumpOnce()"))
+ }
 }

@@ -139,6 +139,37 @@ class BrowserSubmissionTest {
    eval("document.querySelector('#prompt-textarea').value='keep draft'")
    select(BrowserModelPolicy.Command.MEDIUM,"Редактор содержит текст.")
    check(eval("document.querySelector('#prompt-textarea').value==='keep draft' && document.querySelector('#model').textContent==='6.2 Sol Instant'")=="true")
+   // Reuse the already focused, offline WebView; no account, network or real send.
+   lateinit var quickModule:String
+   lateinit var scrollModule:String
+   scenario.onActivity{activity->
+    quickModule=activity.assets.open("webview-quick.js").bufferedReader().use{it.readText()}
+    scrollModule=activity.assets.open("webview-chat-scroll.js").bufferedReader().use{it.readText()}
+   }
+   fun quick(command:BrowserModelPolicy.Command,expectedStatus:String){
+    check(eval(BrowserModelPolicy.script(quickModule,command,key))=="\"pending\"")
+    val deadline=SystemClock.elapsedRealtime()+5000
+    var result=eval(BrowserModelPolicy.pollScript(key))
+    while(result=="\"pending\"" && SystemClock.elapsedRealtime()<deadline){
+     SystemClock.sleep(120);result=eval(BrowserModelPolicy.pollScript(key))
+    }
+    check(result=="\"$expectedStatus\""){"Offline quick command: "+result}
+    eval(BrowserModelPolicy.cancelScript(key))
+    check(eval("typeof window.PMProNativeQuick==='undefined'")=="true")
+   }
+   quick(BrowserModelPolicy.Command.CONTINUE,"Редактор содержит текст.")
+   check(eval("window.sends===0 && document.querySelector('#prompt-textarea').value==='keep draft'")=="true")
+   eval("document.querySelector('#prompt-textarea').value=''")
+   quick(BrowserModelPolicy.Command.CONTINUE,"Команда передана кнопке отправки. Проверьте ответ в чате.")
+   check(eval("window.sends===1 && document.querySelector('#prompt-textarea').value==='п'")=="true")
+   quick(BrowserModelPolicy.Command.CONTINUE,"Редактор содержит текст.")
+   check(eval("window.sends===1")=="true")
+   eval("document.querySelector('#prompt-textarea').value='';document.querySelector('#send').hidden=true")
+   quick(BrowserModelPolicy.Command.STATUS,"Команда оставлена в редакторе. Отправка не подтверждена; проверьте вручную.")
+   check(eval("window.sends===1 && document.querySelector('#prompt-textarea').value==='с'")=="true")
+   eval("""document.body.insertAdjacentHTML('afterbegin','<main><div id="chatScroll" style="height:220px;overflow:auto;width:100%"><div data-message-author-role="assistant" style="height:900px"></div></div></main>')""")
+   check(eval(BrowserModelPolicy.scrollScript(scrollModule))=="\"scroll-ok\"")
+   check(eval("document.querySelector('#chatScroll').scrollTop > 0 && window.sends===1")=="true")
    scenario.onActivity{(page.parent as? android.view.ViewGroup)?.removeView(page);page.destroy()}
   }
  }

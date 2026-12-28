@@ -5,6 +5,7 @@ import android.app.Activity
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.view.View
 import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
@@ -37,6 +38,31 @@ class BrowserModelActivity:Activity(){
  private var epoch=0L
  private var blocked=false
  private var script:String?=null
+ private var quickScript:String?=null
+ private var scrollScript:String?=null
+ private var autoScroll=true
+ private var scrollBusy=false
+ private var lastQuickAt=-5000L
+ private var scrollLabel:Button?=null
+ private val prefs by lazy { getSharedPreferences("browser_model_pilot",MODE_PRIVATE) }
+ private val scrollTick=object:Runnable{
+  override fun run(){
+   if(isDestroyed||isFinishing||!foreground)return
+   if(autoScroll && !scrollBusy && ticket==null && canAct() && browser.hasFocus()) {
+    scrollScript?.let { js ->
+     scrollBusy=true
+     browser.evaluateJavascript(js){scrollBusy=false}
+    }
+   }
+   handler.postDelayed(this,800)
+  }
+ }
+ private fun canAct()=foreground && hasWindowFocus() && ready && !blocked &&
+  !OverlayService.panelAvailable && !OverlayService.automationRunning &&
+  AutomationAccessibility.instance?.preparingSend!=true &&
+  AutomationAccessibility.instance?.awaitingDelivery!=true &&
+  ::browser.isInitialized && browser.isShown && BrowserModelPolicy.chat(browser.url)
+
 
  @SuppressLint("SetJavaScriptEnabled")
  override fun onCreate(savedInstanceState:Bundle?){
@@ -56,6 +82,29 @@ class BrowserModelActivity:Activity(){
   actions+=action("Проверить"){perform(BrowserModelPolicy.Command.CHECK)}
   action("Закрыть"){finish()}
   root.addView(bar,-1,-2)
+  autoScroll=prefs.getBoolean("autoScroll",true)
+  val quickBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+  fun smallButton(row:LinearLayout,label:String,description:String,task:()->Unit):Button=Button(this).apply{
+   text=label;contentDescription=description;isAllCaps=false;ProTheme.button(this);textSize=12f
+   minWidth=0;minimumWidth=0;setPadding(2,0,2,0)
+   setOnClickListener{task()}
+   row.addView(this,LinearLayout.LayoutParams(0,-2,1f))
+  }
+  actions+=smallButton(quickBar,"П","Продолжай"){perform(BrowserModelPolicy.Command.CONTINUE)}
+  actions+=smallButton(quickBar,"Д","Действуй"){perform(BrowserModelPolicy.Command.ACT)}
+  actions+=smallButton(quickBar,"С","Статус"){perform(BrowserModelPolicy.Command.STATUS)}
+  actions+=smallButton(quickBar,"Проверка","Проверить результат"){perform(BrowserModelPolicy.Command.VERIFY)}
+  actions+=smallButton(quickBar,"План","План следующих действий"){perform(BrowserModelPolicy.Command.PLAN)}
+  root.addView(quickBar,-1,-2)
+  val controlBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+  scrollLabel=smallButton(controlBar,if(autoScroll)"Прокрутка: вкл" else "Прокрутка: выкл","Переключить автопрокрутку"){
+   autoScroll=!autoScroll
+   prefs.edit().putBoolean("autoScroll",autoScroll).apply()
+   scrollLabel?.text=if(autoScroll)"Прокрутка: вкл" else "Прокрутка: выкл"
+   if(autoScroll && canAct())browser.requestFocus()
+  }
+  actions+=smallButton(controlBar,"Передай","Передай проект"){perform(BrowserModelPolicy.Command.HANDOFF)}
+  root.addView(controlBar,-1,-2)
   status=TextView(this).apply{setTextIsSelectable(true);setTextColor(ProTheme.muted);text="Вход вручную. Старая сессия Chrome не переносится.";setPadding(8,6,8,6)}
   root.addView(status,-1,-2)
   browser=WebView(this).apply{
@@ -80,7 +129,7 @@ class BrowserModelActivity:Activity(){
      return true
     }
     override fun onPageStarted(view:WebView,url:String?,favicon:android.graphics.Bitmap?){
-     ready=false;invalidate("Загрузка…")
+     ready=false;scrollBusy=false;invalidate("Загрузка…")
      val host=BrowserModelPolicy.origin(url)
      originLabel.text=host?.let{"HTTPS · "+it} ?: "Неподдерживаемый адрес"
      if(host==null){blocked=true;view.stopLoading();view.visibility=View.INVISIBLE;status.text="Переход остановлен. Закройте тест.";return}
@@ -88,11 +137,11 @@ class BrowserModelActivity:Activity(){
     override fun onPageFinished(view:WebView,url:String?){
      if(blocked || url!=view.url || BrowserModelPolicy.origin(view.url)==null)return
      ready=BrowserModelPolicy.chat(view.url)
-     status.text=if(ready)"Откройте существующий чат. Выбор только вручную." else "Официальная страница входа. Модуль здесь отключён."
+     status.text=if(ready)"Откройте существующий чат. Команды и выбор модели — вручную." else "Официальная страница входа. Модуль здесь отключён."
      refresh()
     }
     override fun doUpdateVisitedHistory(view:WebView,url:String?,isReload:Boolean){
-     if(ticket!=null)invalidate("Адрес изменился. Проверьте модель вручную.")
+     if(ticket!=null)invalidate("Адрес изменился. Проверьте редактор и модель вручную.")
      refresh()
     }
     override fun onReceivedSslError(view:WebView,handler:SslErrorHandler,error:SslError){
@@ -115,7 +164,9 @@ class BrowserModelActivity:Activity(){
   setContentView(root)
   refresh()
   script=runCatching{assets.open("model-picker.js").bufferedReader().use{it.readText()}}.getOrNull()
-  if(script==null){status.text="Модуль отсутствует в сборке";blocked=true;return}
+  quickScript=runCatching{assets.open("webview-quick.js").bufferedReader().use{it.readText()}}.getOrNull()
+  scrollScript=runCatching{BrowserModelPolicy.scrollScript(assets.open("webview-chat-scroll.js").bufferedReader().use{it.readText()})}.getOrNull()
+  if(script==null || quickScript==null || scrollScript==null){status.text="Модуль отсутствует в сборке";blocked=true;refresh();return}
   // The old overlay must have finished its explicit shutdown before any browser loads.
   waitForPanel(20)
  }
@@ -130,8 +181,7 @@ class BrowserModelActivity:Activity(){
   handler.postDelayed({waitForPanel(attempts-1)},100)
  }
  private fun refresh(){
-  val enabled=foreground && hasWindowFocus() && ready && !blocked && ticket==null &&
-   !OverlayService.panelAvailable && !OverlayService.automationRunning && BrowserModelPolicy.chat(browser.url)
+  val enabled=canAct() && ticket==null
   actions.forEach{it.isEnabled=enabled}
  }
  private fun decode(raw:String?):String?=raw?.let{runCatching{JSONTokener(it).nextValue() as? String}.getOrNull()}
@@ -145,9 +195,14 @@ class BrowserModelActivity:Activity(){
   if(::browser.isInitialized)refresh()
  }
  private fun perform(command:BrowserModelPolicy.Command){
-  if(isFinishing || isDestroyed || !foreground || !hasWindowFocus() || !ready || blocked || ticket!=null ||
-   OverlayService.panelAvailable || OverlayService.automationRunning || !BrowserModelPolicy.chat(browser.url))return
-  val source=script ?: return
+  if(isFinishing || isDestroyed || !canAct() || ticket!=null)return
+  val quick=command.quickIndex!=null
+  val source=(if(quick)quickScript else script) ?: return
+  if(quick){
+   val now=SystemClock.elapsedRealtime()
+   if(now-lastQuickAt<1800L){status.text="Повторное нажатие заблокировано. Дождитесь ответа.";return}
+   lastQuickAt=now
+  }
   val key="__pmp_"+UUID.randomUUID().toString().replace("-","")
   ticket=key
   val stamp=++epoch
@@ -159,14 +214,12 @@ class BrowserModelActivity:Activity(){
   // Only an ephemeral, allowlisted status slot is exposed; no native callable bridge.
   val js=BrowserModelPolicy.script(source,command,key)
   handler.postDelayed({
-   if(stamp==epoch && ticket==key)invalidate("Проверка прервана. Проверьте модель вручную.")
+   if(stamp==epoch && ticket==key)invalidate("Действие прервано. Проверьте редактор и модель вручную.")
   },5500)
-  status.text="Проверка…"
+  status.text=if(quick)"Команда…" else "Проверка…"
   handler.postDelayed({
    if(stamp!=epoch || ticket!=key)return@postDelayed
-   if(!foreground || !hasWindowFocus() || !browser.hasFocus() || !browser.isShown ||
-     !ready || blocked || OverlayService.panelAvailable || OverlayService.automationRunning ||
-     browser.url!=address || !BrowserModelPolicy.chat(browser.url)){
+   if(!canAct() || !browser.hasFocus() || browser.url!=address){
     invalidate("Проверка прервана. Проверьте модель вручную.");return@postDelayed
    }
    browser.evaluateJavascript(js){raw->
@@ -179,8 +232,7 @@ class BrowserModelActivity:Activity(){
  }
  private fun poll(key:String,stamp:Long,address:String?,attempts:Int){
   if(stamp!=epoch || ticket!=key)return
-  if(!foreground || !hasWindowFocus() || OverlayService.panelAvailable || OverlayService.automationRunning ||
-   browser.url!=address || !BrowserModelPolicy.chat(browser.url) || attempts<=0){
+  if(!canAct() || !browser.hasFocus() || browser.url!=address || attempts<=0){
    invalidate("Проверка прервана. Проверьте модель вручную.");refresh();return
   }
   handler.postDelayed({
@@ -195,20 +247,21 @@ class BrowserModelActivity:Activity(){
  }
  private fun complete(key:String,stamp:Long,result:String?){
   if(stamp!=epoch || ticket!=key)return
-  invalidate(result ?: "Результат не подтверждён. Проверьте вручную.")
+  invalidate(result ?: "Результат не подтверждён. Проверьте редактор и модель вручную.")
   refresh()
  }
- override fun onResume(){super.onResume();foreground=true;browser.onResume();refresh()}
+ override fun onResume(){super.onResume();foreground=true;browser.onResume();refresh();handler.removeCallbacks(scrollTick);handler.post(scrollTick)}
  override fun onWindowFocusChanged(hasFocus:Boolean){
   super.onWindowFocusChanged(hasFocus)
   if(::browser.isInitialized && !isDestroyed){
-   if(!hasFocus && ticket!=null)invalidate("Фокус изменился. Проверьте модель вручную.")
+   if(!hasFocus && ticket!=null)invalidate("Фокус изменился. Проверьте редактор и модель вручную.")
    refresh()
   }
  }
  override fun onPause(){
   foreground=false
-  if(ticket!=null)invalidate("Выбор прерван. Проверьте модель вручную.")
+  handler.removeCallbacks(scrollTick)
+  if(ticket!=null)invalidate("Действие прервано. Проверьте редактор и модель вручную.")
   browser.onPause();refresh();super.onPause()
  }
  override fun onDestroy(){
