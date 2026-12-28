@@ -1,0 +1,93 @@
+/* Offline prebuild regression matrix. No real account, network, or clicks. */
+const assert = require("node:assert/strict");
+const path = require("node:path");
+const { chromium } = require("playwright");
+
+const url = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
+const button = name => '<button aria-label="' + name + '"><svg width="16" height="16"></svg></button>';
+const deepUser = text => '<div><div><div><div><div><div><p>' + text + '</p><div><div>' +
+  button("Скопировать сообщение") + button("Редактировать сообщение") + button("UNKNOWN_USER_ACTION") +
+  '</div></div></div></div></div></div></div></div>';
+const responseBar = () => '<div><div>' + button("Скопировать ответ") + button("Оценить ответ") +
+  button("Озвучить ответ") + button("Поделиться ответом") + button("UNKNOWN_RESPONSE_ACTION") + '</div></div>';
+const pair = (q, a) => '<div><div><div>' + deepUser(q) + button("UNKNOWN_USER_EXTRA") +
+  '<div><p>' + a + '</p></div></div>' + responseBar() + '</div></div>';
+// Synthetic text only; deliberately no stable role/turn attributes.
+const html = '<!doctype html><html><head><meta charset="utf-8"></head><body><main><div id="innerPairs">' +
+  pair("Private fixture prompt", "Answer A1") + pair("Second prompt", "Answer A2") +
+  pair("MODEL_NEXT: INSTANT", "MODEL_NEXT: HIGH") +
+  '</div><textarea aria-label="Спросить ChatGPT"></textarea></main></body></html>';
+const scripts = ["recommendation.js", "response-watcher.js"];
+(async () => {
+  const launch = { args: ["--no-sandbox"] };
+  if (process.env.CHROMIUM_PATH) launch.executablePath = process.env.CHROMIUM_PATH;
+  const browser = await chromium.launch(launch);
+  let checked = 0;
+  try {
+    for (const width of [640, 900, 1440]) {
+      for (const zoom of [0.8, 1, 1.25, 1.5]) {
+        const label = width + "px @ CSS zoom " + zoom;
+        const page = await browser.newPage({ viewport: { width, height: 900 } });
+        try {
+          await page.route("**/*", route => route.request().url() === url
+            ? route.fulfill({ contentType: "text/html; charset=utf-8", body: html })
+            : route.abort());
+          await page.goto(url);
+          await page.bringToFront();
+          for (const file of scripts) await page.addScriptTag({ path: path.resolve(__dirname, "..", file) });
+          await page.evaluate(z => {
+            document.body.style.zoom = String(z);
+            window.clickCount = 0;
+            document.addEventListener("click", () => window.clickCount++, true);
+            for (const e of innerPairs.querySelectorAll('button[aria-label="Редактировать сообщение"]')) {
+              const bar = e.parentElement, prompt = bar.parentElement.parentElement;
+              prompt.style.position = "relative";
+              prompt.style.minHeight = "62px";
+              const p = prompt.querySelector("p");
+              p.style.width = "180px";
+              p.style.margin = "0";
+              bar.style.position = "absolute";
+              bar.style.left = "260px";
+              bar.style.top = "0";
+            }
+          }, zoom);
+          const snapshot = () => page.evaluate(() => ({
+            state: PMProResponseWatcher.snapshot().state,
+            target: PMProResponseWatcher.snapshot().target ?? null,
+            diagnostic: PMProResponseWatcher.diagnose(),
+            clicks: window.clickCount
+          }));
+          let result = await snapshot();
+          assert.equal(result.state, "completed", label + "\n" + result.diagnostic);
+          assert.equal(result.target, "HIGH", label);
+          assert.match(result.diagnostic, /схема=anchors-inner/, label);
+          assert.doesNotMatch(result.diagnostic, /Private fixture prompt|UNKNOWN_USER_ACTION/, label);
+          assert.equal(result.clicks, 0, label);
+          checked++;
+          // Introduce a real overlap in precisely ONE of the three message rows.
+          // Refusal is correct, not success: don't read or act on an ambiguous transcript.
+          await page.evaluate(() => innerPairs.querySelector('button[aria-label="Редактировать сообщение"]').parentElement.style.left = "0px");
+          result = await snapshot();
+          assert.notEqual(result.state, "completed", label + "\n" + result.diagnostic);
+          assert.equal(result.target, null, label);
+          assert.match(result.diagnostic, /anchor-inner-user-overlap/, label);
+          assert.equal(result.clicks, 0, label);
+          checked++;
+          // Reflow the bar back without navigation or manual calibration.
+          await page.evaluate(() => innerPairs.querySelector('button[aria-label="Редактировать сообщение"]').parentElement.style.left = "260px");
+          result = await snapshot();
+          assert.equal(result.state, "completed", label + "\n" + result.diagnostic);
+          assert.equal(result.target, "HIGH", label);
+          assert.equal(result.clicks, 0, label);
+          checked++;
+          console.log("PASS", label, "disjoint / ambiguous fail-closed / reflow");
+        } finally {
+          await page.close();
+        }
+      }
+    }
+    console.log("PASS:", checked, "offline geometry assertions groups; zero page clicks");
+  } finally {
+    await browser.close();
+  }
+})().catch(error => { console.error(error); process.exitCode = 1; });
