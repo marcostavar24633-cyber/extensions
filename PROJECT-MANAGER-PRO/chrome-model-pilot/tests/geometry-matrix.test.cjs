@@ -254,7 +254,7 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           const directMarkup=bar=>directPair("MODEL_NEXT: STOP","Old reply",bar)+directPair("MODEL_NEXT: INSTANT","MODEL_NEXT: HIGH",bar);
           const direct=()=>page.evaluate(()=>{
             const s=(PMProResponseWatcher.latestSnapshot||PMProResponseWatcher.snapshot)();
-            return {state:s.state,target:s.target??null,source:s.source,clicks:window.clickCount};
+            return {state:s.state,target:s.target??null,source:s.source,reason:s.reason,discovery:s.discovery,clicks:window.clickCount};
           });
           await page.evaluate(markup=>{
             document.querySelector("main").firstElementChild.remove();
@@ -262,14 +262,14 @@ const scripts = ["recommendation.js", "response-watcher.js"];
             setDirectFixture(markup);
           },directMarkup(directBar1));
           result=await direct();
-          assert.equal(result.state,"completed",label+" rating-only independent reader");
+          assert.equal(result.state,"completed",label+" rating-only independent reader "+JSON.stringify(result));
           assert.equal(result.source,"assistant-only",label);
           assert.equal(result.target,"HIGH",label);
           assert.equal(result.clicks,0,label);
           checked++;
           await page.evaluate(markup=>setDirectFixture(markup),directMarkup(directBar2));
           result=await direct();
-          assert.equal(result.state,"completed",label+" copy+voice independent reader");
+          assert.equal(result.state,"completed",label+" copy+voice independent reader "+JSON.stringify(result));
           assert.equal(result.target,"HIGH",label);
           assert.equal(result.clicks,0,label);
           checked++;
@@ -308,6 +308,28 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           assert.equal(result.target,null,label);
           assert.equal(result.clicks,0,label);
           checked++;
+          if(width===900&&zoom===1){
+            await page.evaluate(markup=>{
+              setDirectFixture(markup);
+              window.directGenerating=false;window.directChoices=[];
+              globalThis.PMProModelPicker={modelReadiness:()=>({ready:!directGenerating,generating:directGenerating})};
+              window.directWatcher=PMProResponseWatcher.watch(()=>{},async(target,guard)=>{
+                directChoices.push({target,guard:guard()});return "Подтверждено: "+target.toLowerCase();
+              },()=>false,true);
+            },directMarkup(directBar1));
+            await page.waitForTimeout(700);
+            assert.deepEqual(await page.evaluate(()=>directChoices),[],label+" no cold-start choice");
+            await page.evaluate(()=>{directGenerating=true;innerPairs.insertAdjacentHTML("beforeend",'<div id="pendingDirect"><p>Streaming</p></div>');});
+            await page.waitForTimeout(800);
+            await page.evaluate(markup=>{pendingDirect.remove();innerPairs.insertAdjacentHTML("beforeend",markup);directGenerating=false;},directPair("MODEL_NEXT: STOP","MODEL_NEXT: MEDIUM",directBar1));
+            await page.waitForFunction(()=>directChoices.length===1,{},{timeout:6000});
+            assert.deepEqual(await page.evaluate(()=>directChoices),[{target:"MEDIUM",guard:true}],label+" direct auto after generation");
+            await page.evaluate(markup=>innerPairs.insertAdjacentHTML("beforeend",markup),directPair("Prompt","MODEL_NEXT: HIGH",directBar1));
+            await page.waitForTimeout(1800);
+            assert.equal(await page.evaluate(()=>directChoices.length),1,label+" no replay absent generation");
+            await page.evaluate(()=>directWatcher.stop());
+            checked+=3;
+          }
           console.log("PASS", label, "geometry / historical U / latest tail / assistant-only rating or copy+voice / stale, quote, pending, busy, hidden guards");
         } finally {
           await page.close();
