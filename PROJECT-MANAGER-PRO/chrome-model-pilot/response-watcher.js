@@ -415,7 +415,7 @@
   // Never combine a user's copy with a distant assistant's rating.
   function anchorTranscript(scope,eligible){
     const controls=actions(scope,eligible,true),bars=new Map();
-    const stats={user:0,assistant:0,sequence:"",rows:0,parts:0,liftedPairs:0,liftedParts:0,innerPairs:0,innerParts:0,geometry:"not-needed",outer:"",reason:"anchor-missing",outline:""};
+    const stats={user:0,assistant:0,sequence:"",rows:0,parts:0,liftedPairs:0,liftedParts:0,innerPairs:0,innerParts:0,overlapWhitespace:0,overlapText:0,overlapUnconfirmed:0,geometry:"not-needed",outer:"",reason:"anchor-missing",outline:""};
     discovery.anchor=stats;
     if(controls.length>1200){stats.reason="anchor-budget";return null;}
     for(const x of controls){
@@ -506,14 +506,17 @@
     // pair (e.g. a grid/portal-like layout with the answer in an outer sibling).
     // Only DOM-rendered text boxes may corroborate these extra branches.
     // Coordinates are local, never copied, stored or used for clicking.
+    const renderedTextNode=n=>{
+      const el=n.parentElement;
+      return !!(n.textContent.trim()&&el&&!el.closest(controlSelector+",script,style,[hidden],[aria-hidden=true],.sr-only,.visually-hidden")&&
+        getComputedStyle(el).visibility==="visible");
+    };
     const textBox=e=>{
       const walker=document.createTreeWalker(e,NodeFilter.SHOW_TEXT),range=document.createRange();
       let n,seen=0,top=Infinity,bottom=-Infinity;const rects=[];
       while((n=walker.nextNode())){
         if(++seen>4000)return null;
-        const el=n.parentElement;
-        if(!n.textContent.trim()||!el||el.closest(controlSelector+",script,style,[hidden],[aria-hidden=true],.sr-only,.visually-hidden")||
-          getComputedStyle(el).visibility!=="visible")continue;
+        if(!renderedTextNode(n))continue;
         range.selectNodeContents(n);
         for(const r of range.getClientRects()){
           if(r.width>0&&r.height>0&&Number.isFinite(r.top)&&Number.isFinite(r.bottom)){
@@ -522,6 +525,40 @@
         }
       }
       return Number.isFinite(top)&&bottom>top?{top,bottom,rects}:null;
+    };
+    const intersects=(t,b)=>Math.min(t.bottom,b.bottom)-Math.max(t.top,b.top)>1&&
+      Math.min(t.right,b.right)-Math.max(t.left,b.left)>1;
+    // A range spanning an entire text node may include preserved spaces.
+    // Re-check only the intersecting node's non-whitespace runs, with the
+    // same text eligibility as textBox. Keep actual glyph overlap and any
+    // malformed/unbounded evidence fail-closed. No text/rects leave this function.
+    const classifyPromptOverlap=(prompt,buttons)=>{
+      const walker=document.createTreeWalker(prompt,NodeFilter.SHOW_TEXT),range=document.createRange();
+      let n,seen=0,runs=0,matched=0;
+      const validRect=r=>r.width>0&&r.height>0&&
+        [r.left,r.right,r.top,r.bottom].every(Number.isFinite);
+      while((n=walker.nextNode())){
+        if(++seen>500)return "unconfirmed";
+        if(!renderedTextNode(n))continue;
+        range.selectNodeContents(n);
+        const whole=[...range.getClientRects()];
+        if(whole.some(r=>r.width>0&&r.height>0&&!validRect(r)))return "unconfirmed";
+        if(!whole.filter(validRect).some(t=>buttons.some(b=>intersects(t,b))))continue;
+        matched++;
+        let renderedRuns=0;
+        for(const m of n.textContent.matchAll(/\S+/gu)){
+          if(++runs>256)return "unconfirmed";
+          range.setStart(n,m.index);range.setEnd(n,m.index+m[0].length);
+          const rects=[...range.getClientRects()];
+          // If the whole range intersects but a word cannot be measured,
+          // lack of geometry is not evidence that the region is empty.
+          if(!rects.length||rects.some(r=>!validRect(r)))return "unconfirmed";
+          renderedRuns++;
+          if(rects.some(t=>buttons.some(b=>intersects(t,b))))return "text";
+        }
+        if(!renderedRuns)return "unconfirmed";
+      }
+      return matched?"whitespace":"unconfirmed";
     };
     const barTop=e=>{
       const boxes=actions(e,eligible).filter(x=>x.shown&&["copy",...completionKinds].includes(x.kind))
@@ -557,10 +594,15 @@
       // A compact user toolbar can float at the side of the prompt, sharing
       // its Y range. Require actual disjoint rendered text/button rectangles
       // and still require all assistant parts below BOTH prompt and toolbar.
-      if(pbox.bottom>upper+1&&pbox.rects.some(t=>userButtons.some(b=>
-        Math.min(t.bottom,b.bottom)-Math.max(t.top,b.top)>1&&
-        Math.min(t.right,b.right)-Math.max(t.left,b.left)>1)))
-        return {reason:"anchor-inner-user-overlap"};
+      if(pbox.bottom>upper+1&&pbox.rects.some(t=>userButtons.some(b=>intersects(t,b)))){
+        const verdict=classifyPromptOverlap(prompt,userButtons);
+        if(verdict==="text"){stats.overlapText++;return {reason:"anchor-inner-user-overlap"};}
+        if(verdict!=="whitespace"){stats.overlapUnconfirmed++;return {reason:"anchor-inner-user-overlap-unconfirmed"};}
+        // Only a proven whitespace-only intersection may proceed. The
+        // independent assistant/toolbar bounds and all ownership checks below
+        // still run; never accept an answer overlapping the prompt.
+        stats.overlapWhitespace++;
+      }
       const parts=[];
       for(let e=prompt;e!==ub;e=e.parentElement){
         const p=e.parentElement;
@@ -915,7 +957,7 @@
       "; с aria-label="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[aria-label],[role=button][aria-label]").length,0)+
       "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+
       "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0)+
-      "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет")+"; внутренние пары="+info.anchor.innerPairs+"; внутренние части="+info.anchor.innerParts+"; восстановленные якоря="+(info.anchor.reused||0):"не требовался")+
+      "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет")+"; внутренние пары="+info.anchor.innerPairs+"; внутренние части="+info.anchor.innerParts+"; восстановленные якоря="+(info.anchor.reused||0)+"; пересечение: пробелы="+info.anchor.overlapWhitespace+", текст="+info.anchor.overlapText+", не подтверждено="+info.anchor.overlapUnconfirmed:"не требовался")+
       "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);
   }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,read,watch,diagnose,same,beginCalibration});

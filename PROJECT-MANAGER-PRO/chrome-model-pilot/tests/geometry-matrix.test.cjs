@@ -88,6 +88,7 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           assert.deepEqual(whitespaceFixture, {full:true,ink:false}, label + " invalid whitespace fixture");
           result = await snapshot();
           assert.equal(result.state, "completed", label + " whitespace-only intersection\n" + result.diagnostic);
+          assert.match(result.diagnostic, /пересечение: пробелы=1, текст=0, не подтверждено=0/, label);
           assert.equal(result.target, "HIGH", label);
           assert.equal(result.clicks, 0, label);
           checked++;
@@ -107,6 +108,7 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           assert.notEqual(result.state, "completed", label + "\n" + result.diagnostic);
           assert.equal(result.target, null, label);
           assert.match(result.diagnostic, /anchor-inner-user-overlap/, label);
+          assert.match(result.diagnostic, /пересечение: пробелы=0, текст=1, не подтверждено=0/, label);
           assert.equal(result.clicks, 0, label);
           checked++;
           // Reflow the bar back without navigation or manual calibration.
