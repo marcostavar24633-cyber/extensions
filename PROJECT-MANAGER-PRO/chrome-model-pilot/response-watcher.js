@@ -865,7 +865,7 @@
     const legacy=snapshot(duringSelection);
     if(legacy.state==="completed"||legacy.user||!active()||
       discovery.source!=="none"||["ambiguous-main","ambiguous-transcript","grouped-transcript-ambiguous","structure-budget"].includes(discovery.reason))return legacy;
-    const eligible=visible,stats={bars:0,reason:"assistant-panel-missing"};
+    const eligible=visible,stats={bars:0,reason:"assistant-panel-missing",external:null,externalAccepted:0};
     discovery.direct=stats;
     const fail=reason=>{stats.reason=reason;return {...legacy,reason,source:"assistant-only",target:null};};
     const mains=[...document.querySelectorAll(mainSelector)].filter(e=>eligible(e)&&!e.parentElement?.closest(mainSelector));
@@ -905,13 +905,52 @@
     if(bare(parent)||[...parent.children].slice([...parent.children].indexOf(lastRow)+1).some(meaningful))
       return fail("assistant-unconfirmed-tail");
     // No competing chat-like content outside the transcript. A separate
-    // visible composer is allowed, not later arbitrary response text.
+    // visible composer and strictly identified static UI landmarks are
+    // allowed, never unknown text, interactive controls, or media.
+    const externalMedia="iframe,img,svg,canvas,video,audio,object,embed";
+    const externalInteractive=controlSelector+",a,input,select,textarea,form,[contenteditable],[tabindex],[role=link],[role=menu],[role=dialog]";
+    const externalTurn=roles+",article,[data-turn-id],[data-testid^='conversation-turn-'],.markdown,.prose";
+    const contains=(n,selector)=>n.matches(selector)||!!n.querySelector(selector);
+    const chromeText=n=>clean(n).replace(/\s+/g," ");
+    const labelLandmark=(n,position)=>{
+      const tag=n.tagName.toLowerCase(),roleValue=n.getAttribute("role");
+      if(position==="before"&&(tag==="header"&&(!roleValue||roleValue==="banner")||tag==="div"&&roleValue==="banner"))return "banner";
+      if(position==="after"&&(tag==="footer"&&(!roleValue||roleValue==="contentinfo")||tag==="div"&&roleValue==="contentinfo"))return "contentinfo";
+      return null;
+    };
+    function staticChrome(n,position){
+      const kind=labelLandmark(n,position);
+      if(!kind||contains(n,externalMedia)||contains(n,externalInteractive)||contains(n,externalTurn))return false;
+      const kids=[...n.querySelectorAll("*")];
+      if(kids.length>12||[n,...kids].some(x=>x.shadowRoot||x.hasAttribute("aria-hidden")||x.hasAttribute("hidden")||x.hasAttribute("inert")||x!==n&&!/^(DIV|SPAN|P|SMALL|STRONG|B|EM|I|BR)$/.test(x.tagName)))return false;
+      const raw=n.textContent||"",rendered=n.innerText||"";
+      if(raw.length>256||rendered.length>256||chromeText(raw)!==chromeText(rendered))return false;
+      const phrase=chromeText(rendered);
+      return kind==="banner"?phrase==="chatgpt":new Set([
+        "chatgpt can make mistakes. check important info.",
+        "chatgpt может допускать ошибки. проверяйте важную информацию.",
+        "chatgpt может ошибаться. проверяйте важную информацию."
+      ]).has(phrase);
+    }
+    function externalShape(n,position,level){
+      const t=n.tagName.toLowerCase(),r=n.getAttribute("role");
+      // Only fixed names and bounded counts: never return page text,
+      // URL, raw attributes, selectors, IDs or DOM coordinates.
+      const tag=["div","section","aside","header","footer","nav","main","article","span","p","iframe","button","form"].includes(t)?t:"other";
+      const landmark=["banner","contentinfo","navigation","complementary","region","status","alert","dialog","main"].includes(r)?r:"none-or-other";
+      return {level,position,tag,landmark,text:contentPresent(n)?1:0,controls:Math.min(99,n.querySelectorAll(controlSelector).length+(n.matches(controlSelector)?1:0)),media:contains(n,externalMedia)?1:0,turn:contains(n,externalTurn)?1:0,interactive:contains(n,externalInteractive)?1:0};
+    }
     for(let e=parent,i=0;e!==scope;e=e.parentElement){
       if(++i>36||!e.parentElement||bare(e.parentElement))return fail("assistant-transcript-boundary");
-      if([...e.parentElement.children].some(n=>n!==e&&meaningful(n)&&
-        !n.matches("textarea,[contenteditable=true],[contenteditable=plaintext-only]")&&
-        !n.querySelector("textarea,[contenteditable=true],[contenteditable=plaintext-only]")))
+      const siblings=[...e.parentElement.children],index=siblings.indexOf(e);
+      for(let j=0;j<siblings.length;j++){
+        const n=siblings[j];
+        if(n===e||!meaningful(n)||n.matches("textarea,[contenteditable=true],[contenteditable=plaintext-only]")||n.querySelector("textarea,[contenteditable=true],[contenteditable=plaintext-only]"))continue;
+        const position=j<index?"before":"after";
+        if(staticChrome(n,position)){stats.externalAccepted++;continue;}
+        stats.external=externalShape(n,position,i);
         return fail("assistant-external-content");
+      }
     }
     const relPath=(root,node)=>{
       const result=[];for(let e=node,i=0;e&&e!==root&&i<36;e=e.parentElement,i++){
@@ -1166,7 +1205,8 @@
       "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+
       "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0)+
       "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет")+"; внутренние пары="+info.anchor.innerPairs+"; внутренние части="+info.anchor.innerParts+"; восстановленные якоря="+(info.anchor.reused||0)+"; пересечение: пробелы="+info.anchor.overlapWhitespace+", текст="+info.anchor.overlapText+", не подтверждено="+info.anchor.overlapUnconfirmed+"; старые A без чтения="+info.anchor.latestPrefix+"; отдельные U="+info.anchor.isolatedUsers+"; визуально справа="+info.anchor.rightUsers+"; цветное облако="+info.anchor.bubbleUsers:"не требовался")+
-      "\nПанели ассистента: "+(info.direct?"количество="+info.direct.bars+"; причина="+info.direct.reason:"не требовалось")+
+      "\nПанели ассистента: "+(info.direct?"количество="+info.direct.bars+"; причина="+info.direct.reason+"; служебных="+info.direct.externalAccepted:"не требовалось")+
+      (info.direct?.external?"\nвнешний блок: уровень="+info.direct.external.level+"; позиция="+info.direct.external.position+"; тип="+info.direct.external.tag+"; роль="+info.direct.external.landmark+"; текст="+info.direct.external.text+"; кнопки="+info.direct.external.controls+"; медиа="+info.direct.external.media+"; сообщения="+info.direct.external.turn+"; интерактив="+info.direct.external.interactive:"")+
       "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);
   }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,latestSnapshot,read,watch,diagnose,same,beginCalibration});
