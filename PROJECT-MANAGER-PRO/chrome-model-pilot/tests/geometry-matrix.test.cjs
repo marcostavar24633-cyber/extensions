@@ -247,7 +247,60 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           assert.equal(result.target,null,label);
           assert.equal(result.clicks,0,label);
           checked++;
-          console.log("PASS", label, "geometry / historical isolated U / latest verified tail / stale or user directive / quote / pending / unknown tail / path mismatch / missing role / competing transcript");
+          // Physical 0.3.7 report: four explicit Edit labels, seven
+          // copies, only three recognized U anchors, UAUAAUA.
+          await page.evaluate(markup=>{
+            document.querySelector("main").firstElementChild.remove();
+            window.resetEditOnlyFixture=()=>{
+              const old=innerPairs,fresh=old.cloneNode(false);
+              fresh.innerHTML=markup;old.replaceWith(fresh);
+              for(const e of fresh.querySelectorAll('button[aria-label="Редактировать сообщение"]')){
+                const bar=e.parentElement,prompt=bar.parentElement.parentElement;
+                prompt.style.cssText="position:relative;min-height:62px";
+                prompt.querySelector("p").style.cssText="width:180px;margin:0";
+                bar.style.cssText="position:absolute;left:260px;top:0";
+              }
+              fresh.children[2].querySelector('button[aria-label="Скопировать сообщение"]').remove();
+            };
+            resetEditOnlyFixture();
+          }, pair("Earlier user","Old answer")+pair("Second user","Old answer")+pair("MODEL_NEXT: STOP","Older answer")+pair("MODEL_NEXT: INSTANT","MODEL_NEXT: HIGH"));
+          result=await snapshot();
+          assert.equal(result.state,"completed",label+" edit-only user in history\n"+result.diagnostic);
+          assert.equal(result.target,"HIGH",label);
+          assert.equal(result.clicks,0,label);
+          checked++;
+          await page.evaluate(()=>{resetEditOnlyFixture();innerPairs.children[2].querySelector('button[aria-label="Редактировать сообщение"]').setAttribute("aria-label","Редактировать");});
+          result=await snapshot();
+          assert.notEqual(result.state,"completed",label+" generic edit must not prove user");
+          assert.equal(result.target,null,label);
+          assert.equal(result.clicks,0,label);
+          checked++;
+          await page.evaluate(()=>{resetEditOnlyFixture();innerPairs.children[2].querySelector('button[aria-label="Редактировать сообщение"]').parentElement.style.left="0px";});
+          result=await snapshot();
+          assert.notEqual(result.state,"completed",label+" edit-only true overlap");
+          assert.equal(result.target,null,label);
+          assert.equal(result.clicks,0,label);
+          checked++;
+          await page.evaluate(()=>{resetEditOnlyFixture();const e=innerPairs.children[2].querySelector('button[aria-label="Редактировать сообщение"]');e.after(e.cloneNode(true));});
+          result=await snapshot();
+          assert.notEqual(result.state,"completed",label+" duplicated edit");
+          assert.equal(result.target,null,label);
+          assert.equal(result.clicks,0,label);
+          checked++;
+          await page.evaluate(()=>{resetEditOnlyFixture();const bar=innerPairs.children[2].querySelector('button[aria-label="Редактировать сообщение"]').parentElement;const div=document.createElement("div");bar.before(div);div.append(bar);});
+          result=await snapshot();
+          assert.notEqual(result.state,"completed",label+" edit-only path mismatch");
+          assert.equal(result.target,null,label);
+          assert.equal(result.clicks,0,label);
+          checked++;
+          await page.evaluate(markup=>{resetEditOnlyFixture();innerPairs.insertAdjacentHTML("beforeend",markup);},
+            '<div>'+deepUser("Pending request MODEL_NEXT: STOP")+'</div>');
+          result=await snapshot();
+          assert.equal(result.state,"waiting",label+" pending after edit-only");
+          assert.equal(result.target,null,label);
+          assert.equal(result.clicks,0,label);
+          checked++;
+          console.log("PASS", label, "geometry / historical isolated U / latest verified tail / edit-only U / generic and duplicate edit refused / overlap / path mismatch / pending");
         } finally {
           await page.close();
         }
