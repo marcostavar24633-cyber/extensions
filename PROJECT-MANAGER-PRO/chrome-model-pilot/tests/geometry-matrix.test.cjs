@@ -123,8 +123,14 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           await page.evaluate(markup => {
             innerPairs.children[1].insertAdjacentHTML("beforebegin", markup);
           }, '<div id="orphanFixture">'+deepUser("MODEL_NEXT: INSTANT")+'</div>');
+          // Right-aligned colored bubble is only corroboration, not a role.
+          await page.evaluate(() => {
+            const p=orphanFixture.querySelector("p");
+            p.style.cssText="width:180px;margin-left:auto;background:rgb(38,100,210);border-radius:12px;padding:4px";
+          });
           result = await snapshot();
           assert.match(result.diagnostic, /порядок=UAUUAUA/, label);
+          assert.match(result.diagnostic, /отдельные U=1; визуально справа=[1-4]; цветное облако=1/, label);
           assert.equal(result.state, "completed", label + " historical standalone user\n" + result.diagnostic);
           assert.equal(result.target, "HIGH", label + " do not read the orphan user's directive");
           assert.equal(result.clicks, 0, label);
@@ -137,7 +143,7 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           assert.equal(result.target, null, label);
           assert.equal(result.clicks, 0, label);
           checked++;
-          await page.evaluate(() => unprovenFixture.remove());
+          await page.evaluate(() => {unprovenFixture.remove();orphanFixture.querySelector("p").removeAttribute("style");});
           // Consecutive user anchors within the SAME row must remain invalid.
           await page.evaluate(() => innerPairs.children[2].prepend(orphanFixture));
           result = await snapshot();
