@@ -118,7 +118,55 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           assert.equal(result.target, "HIGH", label);
           assert.equal(result.clicks, 0, label);
           checked++;
-          console.log("PASS", label, "disjoint / whitespace-only / ambiguous fail-closed / reflow");
+          // Reproduce the physical UAUUAUA diagnostic: one isolated user row
+          // without a response between independently confirmed pairs.
+          await page.evaluate(markup => {
+            innerPairs.children[1].insertAdjacentHTML("beforebegin", markup);
+          }, '<div id="orphanFixture">'+deepUser("MODEL_NEXT: INSTANT")+'</div>');
+          // Right-aligned colored bubble is only corroboration, not a role.
+          await page.evaluate(() => {
+            const p=orphanFixture.querySelector("p");
+            p.style.cssText="width:180px;margin-left:auto;background:rgb(38,100,210);border-radius:12px;padding:4px";
+          });
+          result = await snapshot();
+          assert.match(result.diagnostic, /порядок=UAUUAUA/, label);
+          assert.match(result.diagnostic, /отдельные U=1; визуально справа=[1-4]; цветное облако=1/, label);
+          assert.equal(result.state, "completed", label + " historical standalone user\n" + result.diagnostic);
+          assert.equal(result.target, "HIGH", label + " do not read the orphan user's directive");
+          assert.equal(result.clicks, 0, label);
+          checked++;
+          // A second unexplained text branch in that row is not a proven
+          // user-only row, even if it carries a plausible model directive.
+          await page.evaluate(() => orphanFixture.insertAdjacentHTML("beforeend", '<div id="unprovenFixture"><p>MODEL_NEXT: STOP</p></div>'));
+          result = await snapshot();
+          assert.notEqual(result.state, "completed", label + " unproven sibling\n" + result.diagnostic);
+          assert.equal(result.target, null, label);
+          assert.equal(result.clicks, 0, label);
+          checked++;
+          await page.evaluate(() => {unprovenFixture.remove();orphanFixture.querySelector("p").removeAttribute("style");});
+          // Consecutive user anchors within the SAME row must remain invalid.
+          await page.evaluate(() => innerPairs.children[2].prepend(orphanFixture));
+          result = await snapshot();
+          assert.notEqual(result.state, "completed", label + " duplicate in same row\n" + result.diagnostic);
+          assert.equal(result.target, null, label);
+          assert.equal(result.clicks, 0, label);
+          checked++;
+          await page.evaluate(() => {innerPairs.children[1].before(orphanFixture);});
+          // A trailing user-only message must wait, never read an older reply.
+          await page.evaluate(markup => innerPairs.insertAdjacentHTML("beforeend", markup),
+            '<div id="pendingFixture">'+deepUser("MODEL_NEXT: STOP")+'</div>');
+          result = await snapshot();
+          assert.equal(result.state, "waiting", label + " pending user\n" + result.diagnostic);
+          assert.equal(result.target, null, label);
+          assert.equal(result.clicks, 0, label);
+          checked++;
+          await page.evaluate(() => pendingFixture.remove());
+          result = await snapshot();
+          assert.equal(result.state, "completed", label + " recovered history\n" + result.diagnostic);
+          assert.equal(result.target, "HIGH", label);
+          assert.equal(result.clicks, 0, label);
+          checked++;
+          console.log("PASS", label, "geometry / historical isolated U / unexplained sibling / same-row duplicate / pending U / recovery");
         } finally {
           await page.close();
         }

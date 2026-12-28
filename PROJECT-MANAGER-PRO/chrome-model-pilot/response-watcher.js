@@ -415,7 +415,7 @@
   // Never combine a user's copy with a distant assistant's rating.
   function anchorTranscript(scope,eligible){
     const controls=actions(scope,eligible,true),bars=new Map();
-    const stats={user:0,assistant:0,sequence:"",rows:0,parts:0,liftedPairs:0,liftedParts:0,innerPairs:0,innerParts:0,overlapWhitespace:0,overlapText:0,overlapUnconfirmed:0,geometry:"not-needed",outer:"",reason:"anchor-missing",outline:""};
+    const stats={user:0,assistant:0,sequence:"",rows:0,parts:0,liftedPairs:0,liftedParts:0,innerPairs:0,innerParts:0,isolatedUsers:0,rightUsers:0,bubbleUsers:0,overlapWhitespace:0,overlapText:0,overlapUnconfirmed:0,geometry:"not-needed",outer:"",reason:"anchor-missing",outline:""};
     discovery.anchor=stats;
     if(controls.length>1200){stats.reason="anchor-budget";return null;}
     for(const x of controls){
@@ -485,7 +485,7 @@
     stats.sequence=ordered.slice(-16).map(a=>a.r==="user"?"U":"A").join("");
     const fail=reason=>{stats.reason=reason;return null;};
     if(stats.assistant<2||stats.user<2)return fail("anchor-too-few-pairs");
-    if(ordered.length>120||ordered.some((a,i)=>i>0&&a.r===ordered[i-1].r||i===0&&a.r!=="user")||
+    if(ordered.length>120||ordered.some((a,i)=>i>0&&a.r==="assistant"&&ordered[i-1].r==="assistant"||i===0&&a.r!=="user")||
       ordered.some((a,i)=>ordered.some((b,j)=>i!==j&&a.e.contains(b.e))))return fail("anchor-order-conflict");
     function common(nodes){
       for(let e=nodes[0],i=0;e&&i<36;e=e.parentElement,i++)if(nodes.every(n=>e.contains(n)))return e;
@@ -632,8 +632,56 @@
     // All meaningful direct rows must belong to the same verified transcript;
     // no silently skipped later content or second competing transcript.
     if(bareText(parent)||[...parent.children].some(e=>meaningful(e)&&!rowGroups.has(e)))return fail("anchor-extra-transcript-row");
+    // A historical user-only row is allowed only between independent
+    // complete U/A rows. Prove a single local text branch and the original
+    // exact Edit+Copy toolbar; never absorb other unexplained row content.
+    const isolatedUser=(row,b)=>{
+      if(!strongBars.has(b)||reused.has(b)||row.querySelector("iframe,canvas,video,img,[contenteditable],textarea,form,dialog,[aria-busy=true],[data-is-streaming=true]"))return null;
+      const t=toolbar(row,eligible);
+      if(t.conflict||!t.user||t.assistant||t.all.length!==2||
+        !t.all.every(x=>b.contains(x.b)&&x.proof==="label"&&["copy","edit-message"].includes(x.kind)))return null;
+      if([...row.querySelectorAll(controlSelector)].some(c=>!b.contains(c)))return null;
+      const bodies=[];
+      for(let e=b,i=0;e!==row;e=e.parentElement){
+        if(++i>36||!e?.parentElement||bareText(e.parentElement))return null;
+        for(const child of e.parentElement.children){
+          if(child===e)continue;
+          if(contentPresent(child)){
+            if(child.matches(controlSelector)||child.querySelector(controlSelector)||!shown(child))return null;
+            bodies.push(child);
+          }else if(meaningful(child))return null;
+        }
+      }
+      if(bodies.length!==1||!textBox(bodies[0]))return null;
+      return bodies[0];
+    };
+    // Visual corroboration is intentionally optional: themes, widths and
+    // prompt formatting vary. Never infer a message role from color alone.
+    const visualUser=(prompt,row)=>{
+      const box=textBox(prompt),bounds=parent.getBoundingClientRect();
+      if(box&&bounds.width>0){
+        const left=Math.min(...box.rects.map(r=>r.left)),right=Math.max(...box.rects.map(r=>r.right));
+        if((left+right)/2>bounds.left+bounds.width*0.55)stats.rightUsers++;
+      }
+      for(let e=prompt,i=0;e&&row.contains(e)&&i<20;e=e.parentElement,i++){
+        const style=getComputedStyle(e),bg=style.backgroundColor;
+        if(bg!=="transparent"&&bg!=="rgba(0, 0, 0, 0)"&&parseFloat(style.borderTopLeftRadius)>0){
+          stats.bubbleUsers++;break;
+        }
+      }
+    };
+    const groups=[...rowGroups],completeGroup=g=>g?.length===2&&g[0].r==="user"&&g[1].r==="assistant";
     const entries=[];let pending=false,completed=0;
-    for(const [row,group] of rowGroups){
+    for(let index=0;index<groups.length;index++){
+      const [row,group]=groups[index];
+      if(group.length===1&&group[0].r==="user"&&index<groups.length-1){
+        if(stats.isolatedUsers||!completeGroup(groups[index-1]?.[1])||!completeGroup(groups[index+1]?.[1]))
+          return fail("anchor-historical-user-order");
+        const prompt=isolatedUser(row,group[0].e);
+        if(!prompt)return fail("anchor-historical-user-unconfirmed");
+        stats.isolatedUsers++;visualUser(prompt,row);
+        entries.push([prompt,"user",null,row]);continue;
+      }
       if(group.length===1&&group[0].r==="user"&&row===Array.from(rowGroups.keys()).at(-1)&&hasText(row)){
         entries.push([row,"user",null,row]);pending=true;continue;
       }
@@ -694,6 +742,7 @@
       }
       // The last body element is only an in-memory identity; all isolated
       // body segments are read together and checked again before selection.
+      visualUser(userBody,row);
       entries.push([userBody,"user",null,row],[response.at(-1),"assistant",a,row,response]);
       completed++;stats.parts+=response.length;
     }
@@ -957,7 +1006,7 @@
       "; с aria-label="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[aria-label],[role=button][aria-label]").length,0)+
       "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+
       "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0)+
-      "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет")+"; внутренние пары="+info.anchor.innerPairs+"; внутренние части="+info.anchor.innerParts+"; восстановленные якоря="+(info.anchor.reused||0)+"; пересечение: пробелы="+info.anchor.overlapWhitespace+", текст="+info.anchor.overlapText+", не подтверждено="+info.anchor.overlapUnconfirmed:"не требовался")+
+      "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет")+"; внутренние пары="+info.anchor.innerPairs+"; внутренние части="+info.anchor.innerParts+"; восстановленные якоря="+(info.anchor.reused||0)+"; пересечение: пробелы="+info.anchor.overlapWhitespace+", текст="+info.anchor.overlapText+", не подтверждено="+info.anchor.overlapUnconfirmed+"; отдельные U="+info.anchor.isolatedUsers+"; визуально справа="+info.anchor.rightUsers+"; цветное облако="+info.anchor.bubbleUsers:"не требовался")+
       "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);
   }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,read,watch,diagnose,same,beginCalibration});
