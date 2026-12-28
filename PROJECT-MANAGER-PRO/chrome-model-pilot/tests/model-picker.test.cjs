@@ -1,6 +1,11 @@
 const assert = require("node:assert/strict");
 const path = require("node:path");
 const { chromium } = require("playwright");
+// Assert panel and diagnostic versions against the actual manifest on every build.
+const manifestVersion = require("../manifest.json").version;
+assert.match(manifestVersion, /^\d+\.\d+\.\d+$/);
+const panelLabel = "AutoClick Pro " + manifestVersion;
+const diagnosticVersion = new RegExp("Скопировать диагностику.*Версия: " + manifestVersion.replaceAll(".", "\\."), "s");
 const source = path.resolve(__dirname, "../chrome-model-picker.js");
 const url = "https://chatgpt.com/c/12345678-1234-1234-1234-123456789abc";
 function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed=false,busy=false,navigate=false,modern=false,ambiguousEditor=false}={}) {
@@ -101,11 +106,12 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     async function panelClick(label){
       const pos=await panelPage.evaluate(text=>{
         const b=[...fixturePilot.querySelectorAll("button")].find(x=>x.textContent===text);
+        if(!b)throw Error("Fixture panel button missing: "+text);
         const r=b.getBoundingClientRect();return {x:r.left+r.width/2,y:r.top+r.height/2};
       },label);
       await panelPage.mouse.click(pos.x,pos.y);
     }
-    await panelClick("AutoClick Pro 0.3.5");
+    await panelClick(panelLabel);
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=340));
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".sub").hidden),true);
     await panelClick("Настройки");
@@ -130,7 +136,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelClick("Настройки");
     await panelClick("Диагностика");
     assert.equal(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").hidden),false);
-    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Скопировать диагностику.*Версия: 0.3.5/s);
+    assert.match(await panelPage.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),diagnosticVersion);
     await panelClick("Диагностика");
     assert.ok(await panelPage.evaluate(()=>fixturePilot.querySelector("section").getBoundingClientRect().height<=340));
     // Manual apply must leave previously enabled auto on, including an unconfirmed DOM read.
@@ -210,12 +216,12 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       await panelPage.waitForFunction(()=>document.getElementById("pmp-chrome-model-pilot").style.left!=="");
     }
     await reloadPanel();
-    await panelClick("AutoClick Pro 0.3.5");
+    await panelClick(panelLabel);
     assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(b=>b.textContent==="Автовыбор: вкл")?.getAttribute("aria-pressed")),"true");
     assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(b=>b.textContent==="Автопрокрутка: вкл")?.getAttribute("aria-pressed")),"true");
     await panelClick("Автовыбор: вкл");await panelClick("Автопрокрутка: вкл");
     await panelPage.waitForFunction(()=>localStorage.chromeAutoSelectEnabledV1==="false"&&localStorage.chromeAutoScrollEnabledV1==="false");
-    await panelClick("AutoClick Pro 0.3.5");
+    await panelClick(panelLabel);
     const handle=await panelPage.evaluate(()=>{
       const host=document.getElementById("pmp-chrome-model-pilot");
       const box=fixturePilot.querySelector(".handle").getBoundingClientRect();
@@ -232,9 +238,9 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
         fixturePilot.querySelector("section").hidden,clicks.send,Object.keys(localStorage).sort(),
         [...fixturePilot.querySelectorAll("button")].filter(b=>/Автовыбор: выкл|Автопрокрутка: выкл/.test(b.textContent)).length];
     }),["180px","130px","",true,0,["chromeAutoScrollEnabledV1","chromeAutoSelectEnabledV1","compactPanelPositionV1"],2]);
-    await panelClick("AutoClick Pro 0.3.5");await panelClick("Автовыбор: выкл");await panelClick("Автопрокрутка: выкл");
+    await panelClick(panelLabel);await panelClick("Автовыбор: выкл");await panelClick("Автопрокрутка: выкл");
     await panelPage.waitForFunction(()=>localStorage.chromeAutoSelectEnabledV1==="true"&&localStorage.chromeAutoScrollEnabledV1==="true");
-    await panelClick("AutoClick Pro 0.3.5");
+    await panelClick(panelLabel);
     await reloadPanel();
     assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].filter(b=>/Автовыбор: вкл|Автопрокрутка: вкл/.test(b.textContent)).length),2);
     await panelPage.evaluate(()=>history.pushState({},"","/c/other"));
@@ -264,7 +270,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
         const xy=await q.evaluate(([label,trusted])=>{const b=[...fixturePilot.querySelectorAll("button")].find(x=>x.textContent===label);if(!trusted){b.click();return null;}const r=b.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2];},[label,trusted]);
         if(xy)await q.mouse.click(...xy);
       };
-      await press("AutoClick Pro 0.3.5");
+      await press(panelLabel);
       await press("П · Продолжай",false);
       await q.waitForTimeout(150);
       assert.deepEqual(await q.evaluate(()=>delivered),[]);
