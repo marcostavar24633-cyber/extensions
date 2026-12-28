@@ -64,6 +64,42 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           assert.doesNotMatch(result.diagnostic, /Private fixture prompt|UNKNOWN_USER_ACTION/, label);
           assert.equal(result.clicks, 0, label);
           checked++;
+          // A full text-node range includes preserved spaces. Prove that the
+          // button intersects the full range but NOT the non-whitespace text.
+          const whitespaceFixture = await page.evaluate(() => {
+            const bar = innerPairs.querySelector('button[aria-label="Редактировать сообщение"]').parentElement;
+            const p = bar.parentElement.parentElement.querySelector("p");
+            window.savedPrompt = p.textContent;
+            p.textContent = "Prompt" + " ".repeat(30);
+            p.style.whiteSpace = "pre";
+            p.style.fontFamily = "monospace";
+            p.style.fontSize = "16px";
+            bar.style.left = "100px";
+            const range = document.createRange(), node = p.firstChild;
+            const intersects = (t,b) => Math.min(t.bottom,b.bottom)-Math.max(t.top,b.top)>1 &&
+              Math.min(t.right,b.right)-Math.max(t.left,b.left)>1;
+            const boxes = [...bar.querySelectorAll("button")].slice(0,2).map(b=>b.getBoundingClientRect());
+            range.selectNodeContents(node);
+            const full = [...range.getClientRects()].some(t=>boxes.some(b=>intersects(t,b)));
+            range.setStart(node,0); range.setEnd(node,6);
+            const ink = [...range.getClientRects()].some(t=>boxes.some(b=>intersects(t,b)));
+            return {full,ink};
+          });
+          assert.deepEqual(whitespaceFixture, {full:true,ink:false}, label + " invalid whitespace fixture");
+          result = await snapshot();
+          assert.equal(result.state, "completed", label + " whitespace-only intersection\n" + result.diagnostic);
+          assert.equal(result.target, "HIGH", label);
+          assert.equal(result.clicks, 0, label);
+          checked++;
+          await page.evaluate(() => {
+            const bar = innerPairs.querySelector('button[aria-label="Редактировать сообщение"]').parentElement;
+            const p = bar.parentElement.parentElement.querySelector("p");
+            p.textContent = window.savedPrompt;
+            p.style.whiteSpace = "";
+            p.style.fontFamily = "";
+            p.style.fontSize = "";
+            bar.style.left = "260px";
+          });
           // Introduce a real overlap in precisely ONE of the three message rows.
           // Refusal is correct, not success: don't read or act on an ambiguous transcript.
           await page.evaluate(() => innerPairs.querySelector('button[aria-label="Редактировать сообщение"]').parentElement.style.left = "0px");
@@ -80,7 +116,7 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           assert.equal(result.target, "HIGH", label);
           assert.equal(result.clicks, 0, label);
           checked++;
-          console.log("PASS", label, "disjoint / ambiguous fail-closed / reflow");
+          console.log("PASS", label, "disjoint / whitespace-only / ambiguous fail-closed / reflow");
         } finally {
           await page.close();
         }
