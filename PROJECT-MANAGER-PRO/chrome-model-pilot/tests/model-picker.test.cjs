@@ -218,8 +218,8 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await reloadPanel();
     await panelClick(panelLabel);
     assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(b=>b.textContent==="Автовыбор: вкл")?.getAttribute("aria-pressed")),"true");
-    assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(b=>b.textContent==="Автопрокрутка: вкл")?.getAttribute("aria-pressed")),"true");
-    await panelClick("Автовыбор: вкл");await panelClick("Автопрокрутка: вкл");
+    assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(b=>/^Автопрокрутка: (вкл|пауза)$/.test(b.textContent))?.getAttribute("aria-pressed")),"true");
+    await panelClick("Автовыбор: вкл");await panelClick(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].find(b=>/^Автопрокрутка: (вкл|пауза)$/.test(b.textContent)).textContent));
     await panelPage.waitForFunction(()=>localStorage.chromeAutoSelectEnabledV1==="false"&&localStorage.chromeAutoScrollEnabledV1==="false");
     await panelClick(panelLabel);
     const handle=await panelPage.evaluate(()=>{
@@ -242,10 +242,10 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await panelPage.waitForFunction(()=>localStorage.chromeAutoSelectEnabledV1==="true"&&localStorage.chromeAutoScrollEnabledV1==="true");
     await panelClick(panelLabel);
     await reloadPanel();
-    assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].filter(b=>/Автовыбор: вкл|Автопрокрутка: вкл/.test(b.textContent)).length),2);
+    assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].filter(b=>/Автовыбор: вкл|Автопрокрутка: (вкл|пауза)/.test(b.textContent)).length),2);
     await panelPage.evaluate(()=>history.pushState({},"","/c/other"));
     await panelPage.waitForTimeout(800);
-    assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].filter(b=>/Автовыбор: вкл|Автопрокрутка: вкл/.test(b.textContent)).length),2);
+    assert.equal(await panelPage.evaluate(()=>[...fixturePilot.querySelectorAll("button")].filter(b=>/Автовыбор: вкл|Автопрокрутка: (вкл|пауза)/.test(b.textContent)).length),2);
     console.log("PASS: persistent opt-in/opt-out, position, reload and navigation, empty input and no send");
     await panelPage.close();
     // Isolated quick-command fixture: only a trusted panel click may send;
@@ -936,7 +936,12 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       </body></html>`}));
     await scrollPage.goto(url);await scrollPage.bringToFront();await scrollPage.addScriptTag({path:path.resolve(__dirname,"../chat-scroll.js")});
     await scrollPage.evaluate(()=>{window.sc=PMProChatScroll.create((m,on,p)=>{window.scrollNote=m;});if(!sc.start())throw Error("start failed");});
-    await scrollPage.waitForFunction(()=>scroller.scrollTop===scroller.scrollHeight-scroller.clientHeight);
+    assert.equal(await scrollPage.evaluate(()=>sc.paused()&&scroller.scrollTop===0),true);
+    await scrollPage.waitForTimeout(900);
+    assert.equal(await scrollPage.evaluate(()=>scroller.scrollTop),0,"initial idle delay");
+    const startRemaining=await scrollPage.evaluate(()=>performance.now());
+    await scrollPage.waitForFunction(()=>!sc.paused()&&scroller.scrollTop===scroller.scrollHeight-scroller.clientHeight,null,{timeout:14000});
+    assert.ok(await scrollPage.evaluate(t=>performance.now()-t>=8500,startRemaining),"initial 10s delay");
     await scrollPage.evaluate(()=>turn.style.height="1700px");
     await scrollPage.waitForFunction(()=>scroller.scrollTop===scroller.scrollHeight-scroller.clientHeight);
     assert.equal(await scrollPage.evaluate(()=>side.scrollTop),0);
@@ -947,6 +952,18 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await scrollPage.waitForTimeout(900);
     assert.ok(await scrollPage.evaluate(()=>scroller.scrollTop<scroller.scrollHeight-scroller.clientHeight));
     assert.ok(oldTop>0);
+    // A second trusted gesture restarts the full deadline. Keep real elapsed
+    // time here; the browser timers and scroll events must interact correctly.
+    await scrollPage.waitForTimeout(4500);
+    await scrollPage.mouse.wheel(0,-100);
+    const resetAt=await scrollPage.evaluate(()=>performance.now());
+    await scrollPage.waitForTimeout(5200);
+    assert.equal(await scrollPage.evaluate(()=>sc.paused()),true,"deadline must restart");
+    assert.ok(await scrollPage.evaluate(()=>scroller.scrollTop<scroller.scrollHeight-scroller.clientHeight));
+    await scrollPage.waitForFunction(()=>!sc.paused()&&scroller.scrollTop===scroller.scrollHeight-scroller.clientHeight,null,{timeout:9000});
+    assert.ok(await scrollPage.evaluate(t=>performance.now()-t>=9800,resetAt),"no early resume");
+    await scrollPage.mouse.wheel(0,-100);
+    await scrollPage.waitForFunction(()=>sc.paused());
     await scrollPage.evaluate(()=>sc.jump());
     await scrollPage.waitForFunction(()=>!sc.paused()&&scroller.scrollTop===scroller.scrollHeight-scroller.clientHeight);
     await scrollPage.evaluate(()=>{const d=document.createElement("div");d.id="dialog";d.setAttribute("role","dialog");d.textContent="Model menu";document.body.append(d);turn.style.height="2600px";});
@@ -954,11 +971,15 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     assert.ok(await scrollPage.evaluate(()=>scroller.scrollTop<scroller.scrollHeight-scroller.clientHeight));
     await scrollPage.evaluate(()=>document.querySelector("#dialog").remove());
     await scrollPage.waitForFunction(()=>scroller.scrollTop===scroller.scrollHeight-scroller.clientHeight);
+    await scrollPage.evaluate(()=>{sc.stop();scroller.scrollTop=0;});
+    await scrollPage.waitForTimeout(600);
+    assert.equal(await scrollPage.evaluate(()=>!sc.enabled()&&scroller.scrollTop===0),true,"explicit off");
+    await scrollPage.evaluate(()=>sc.start());
     await scrollPage.evaluate(()=>history.pushState({},"","/c/another"));
     await scrollPage.waitForFunction(()=>!sc.enabled());
     assert.equal(await scrollPage.evaluate(()=>side.scrollTop),0);
     await scrollPage.close();
-    console.log("PASS: chat scroll follows new content, pauses on upward wheel, resumes, respects modal/navigation; no sidebar scroll");
+    console.log("PASS: chat scroll follows new content, pauses on interaction, resumes after 10s idle/reset, explicit jump/off, respects modal/navigation; no sidebar scroll");
     const updatePage=await browser.newPage();
     const updateHtml=require("node:fs").readFileSync(path.resolve(__dirname,"../update.html"),"utf8").replace(/<script[^>]*><\/script>/g,"").replace(/<link[^>]*>/g,"");
     await updatePage.setContent(updateHtml);

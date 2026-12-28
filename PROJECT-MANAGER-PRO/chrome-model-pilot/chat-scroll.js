@@ -34,18 +34,20 @@
     }
     return null;
   }
+  const IDLE_MS=10000;
   function create(report){
-    let enabled=false,paused=false,href="",timer=null,target=null,lastTop=0,lastMessage="";
+    let enabled=false,paused=false,href="",timer=null,target=null,lastTop=0,lastMessage="",idleUntil=0,held=new Set();
     const announce=s=>{if(s!==lastMessage){lastMessage=s;report(s,enabled,paused);}};
-    const stop=()=>{enabled=false;paused=false;target=null;clearInterval(timer);timer=null;announce("Автопрокрутка: выкл");};
-    function pause(){if(enabled&&!paused){paused=true;announce("Автопрокрутка: пауза — нажмите «В конец»");}}
+    const stop=()=>{enabled=false;paused=false;idleUntil=0;held.clear();target=null;clearInterval(timer);timer=null;announce("Автопрокрутка: выкл");};
+    function pause(){if(!enabled)return;paused=true;idleUntil=performance.now()+IDLE_MS;announce("Автопрокрутка: пауза — через 10 сек простоя");}
     function tick(force=false){
       if(!enabled&&!force)return false;
       if(enabled&&location.href!==href){stop();return false;}
-      if(!active()||modal()||paused&&!force)return false;
+      if(!active()||modal())return false;
+      if(paused&&!force&&(held.size||performance.now()<idleUntil))return false;
       const e=findTarget();
       if(!e){target=null;if(enabled)announce("Автопрокрутка: ожидаю область чата");return false;}
-      target=e;const max=Math.max(0,e.scrollHeight-e.clientHeight);
+      target=e;if(enabled){paused=false;idleUntil=0;}const max=Math.max(0,e.scrollHeight-e.clientHeight);
       if(max-e.scrollTop>3)e.scrollTop=max;
       lastTop=e.scrollTop;
       if(enabled)announce("Автопрокрутка: вкл");
@@ -53,17 +55,31 @@
     }
     function start(){
       if(!active())return false;
-      if(enabled){paused=false;tick(true);return true;}
-      enabled=true;paused=false;href=location.href;lastMessage="";
-      announce("Автопрокрутка: вкл");tick();timer=setInterval(()=>tick(),350);return true;
+      if(enabled){pause();return true;}
+      enabled=true;href=location.href;lastMessage="";target=findTarget();lastTop=target?.scrollTop||0;
+      pause();timer=setInterval(()=>tick(),350);return true;
     }
-    function jump(){if(!active())return false;if(enabled)paused=false;return tick(true);}
-    function inChat(node){return !!target&&node instanceof Node&&(target===document.scrollingElement?!!node.parentElement?.closest(mainSelector)||node===document.body:target.contains(node));}
-    // Trusted human movement upward pauses; programmatic scrolling does not emit wheel/key gestures.
-    document.addEventListener("wheel",e=>{if(e.isTrusted&&e.deltaY<0&&inChat(e.target))pause();},{capture:true,passive:true});
+    function jump(){if(!active()||modal())return false;return tick(true);}
+    function inChat(node){
+      if(!(node instanceof Element)||node.closest("nav,aside,[role=navigation],[role=complementary],[role=dialog],[role=menu],[role=listbox],#pmp-chrome-model-pilot"))return false;
+      const current=target?.isConnected?target:findTarget();
+      if(!current)return false;
+      if(current===document.scrollingElement)return !!node.closest(mainSelector)||node===document.body;
+      return current.contains(node)||!!current.closest(mainSelector)?.contains(node);
+    }
+    // Each trusted manual gesture resets a monotonic idle deadline. Synthetic
+    // wheel/key events and programmatic scrolling do not extend the deadline.
+    const manual=e=>{if(e.isTrusted&&inChat(e.target))pause();};
+    document.addEventListener("wheel",manual,{capture:true,passive:true});
+    document.addEventListener("pointerdown",e=>{if(enabled&&e.isTrusted&&inChat(e.target)){held.add(e.pointerId);pause();}},{capture:true,passive:true});
+    for(const event of ["pointerup","pointercancel","lostpointercapture"])document.addEventListener(event,e=>{if(e.isTrusted&&held.delete(e.pointerId))pause();},{capture:true,passive:true});
+    window.addEventListener("blur",()=>{if(held.size){held.clear();pause();}});
+    document.addEventListener("pointermove",e=>{if(e.buttons||e.pointerType==="touch")manual(e);},{capture:true,passive:true});
     document.addEventListener("keydown",e=>{
-      if(!e.isTrusted||!enabled||!["PageUp","Home","ArrowUp"].includes(e.key)&&!(e.key===" "&&e.shiftKey))return;
-      if(e.target?.closest?.("input,textarea,[contenteditable='true'],button,#pmp-chrome-model-pilot"))return;
+      if(!e.isTrusted||!enabled)return;
+      const typing=e.target?.closest?.("input,textarea,[contenteditable='true'],[contenteditable='plaintext-only']");
+      if(typing){if(inChat(e.target))pause();return;}
+      if(!["PageUp","PageDown","Home","End","ArrowUp","ArrowDown"," "].includes(e.key)||e.target?.closest?.("button,#pmp-chrome-model-pilot"))return;
       if(inChat(e.target)||e.target===document.body)pause();
     },true);
     document.addEventListener("scroll",e=>{
