@@ -415,7 +415,7 @@
   // Never combine a user's copy with a distant assistant's rating.
   function anchorTranscript(scope,eligible){
     const controls=actions(scope,eligible,true),bars=new Map();
-    const stats={user:0,assistant:0,sequence:"",rows:0,parts:0,liftedPairs:0,liftedParts:0,innerPairs:0,innerParts:0,isolatedUsers:0,rightUsers:0,bubbleUsers:0,overlapWhitespace:0,overlapText:0,overlapUnconfirmed:0,geometry:"not-needed",outer:"",reason:"anchor-missing",outline:""};
+    const stats={user:0,assistant:0,sequence:"",rows:0,parts:0,liftedPairs:0,liftedParts:0,innerPairs:0,innerParts:0,latestPrefix:0,isolatedUsers:0,rightUsers:0,bubbleUsers:0,overlapWhitespace:0,overlapText:0,overlapUnconfirmed:0,geometry:"not-needed",outer:"",reason:"anchor-missing",outline:""};
     discovery.anchor=stats;
     if(controls.length>1200){stats.reason="anchor-budget";return null;}
     for(const x of controls){
@@ -485,7 +485,12 @@
     stats.sequence=ordered.slice(-16).map(a=>a.r==="user"?"U":"A").join("");
     const fail=reason=>{stats.reason=reason;return null;};
     if(stats.assistant<2||stats.user<2)return fail("anchor-too-few-pairs");
-    if(ordered.length>120||ordered.some((a,i)=>i>0&&a.r==="assistant"&&ordered[i-1].r==="assistant"||i===0&&a.r!=="user")||
+    const firstUser=ordered.findIndex(a=>a.r==="user");
+    // Historical A-only prefix is not evidence of a new prompt or a reply
+    // to read. Defer this one bounded exception to the row/path verification.
+    // Adjacent A within the verified tail and nested anchors still conflict.
+    if(ordered.length>120||firstUser<0||firstUser>24||
+      ordered.some((a,i)=>i>firstUser&&a.r==="assistant"&&ordered[i-1].r==="assistant")||
       ordered.some((a,i)=>ordered.some((b,j)=>i!==j&&a.e.contains(b.e))))return fail("anchor-order-conflict");
     function common(nodes){
       for(let e=nodes[0],i=0;e&&i<36;e=e.parentElement,i++)if(nodes.every(n=>e.contains(n)))return e;
@@ -670,7 +675,29 @@
         }
       }
     };
-    const groups=[...rowGroups],completeGroup=g=>g?.length===2&&g[0].r==="user"&&g[1].r==="assistant";
+    const completeGroup=g=>g?.length===2&&g[0].r==="user"&&g[1].r==="assistant";
+    let groups=[...rowGroups];
+    if(firstUser>0){
+      // Never read historical A-only bodies, reconstruct their U roles, or
+      // use their MODEL_NEXT text. Permit only whole leading sibling rows
+      // with ONE assistant toolbar and a path independently repeated by the
+      // two immediately following complete, exact-label U/A rows. No
+      // arbitrary unknown middle/tail row, competing or nested toolbar.
+      const history=groups.slice(0,firstUser),tail=groups.slice(firstUser);
+      if(reused.size||history.length!==firstUser||!completeGroup(tail[0]?.[1])||
+        !completeGroup(tail[1]?.[1])||history.some(([,g])=>g.length!==1||g[0].r!=="assistant"))
+        return fail("anchor-latest-prefix-unconfirmed");
+      const aPath=barPath(tail[0][0],tail[0][1][1].e);
+      if(!aPath||aPath!==barPath(tail[1][0],tail[1][1][1].e)||
+        [tail[0],tail[1]].some(([,g])=>!strongBars.has(g[0].e)||
+          !toolbar(g[0].e,eligible).all.every(x=>x.proof==="label"))||
+        history.some(([row,g])=>barPath(row,g[0].e)!==aPath||
+          actions(row,eligible,true).some(x=>["edit-message","edit","stop"].includes(x.kind))||
+          !toolbar(g[0].e,eligible).assistant))
+        return fail("anchor-latest-prefix-path");
+      stats.latestPrefix=history.length;
+      groups=tail;
+    }
     const entries=[];let pending=false,completed=0;
     for(let index=0;index<groups.length;index++){
       const [row,group]=groups[index];
@@ -759,7 +786,7 @@
       }).filter(x=>x.row&&x.path);
       if(examples.length>=2)anchorExamples=examples;
     }
-    return {parent,entries,pending,layout:stats.innerPairs?"anchors-inner":stats.liftedPairs?"anchors-lifted":"anchors",rows:[...rowGroups.keys()],anchorExamples,anchorScope:scope};
+    return {parent,entries,pending,layout:stats.latestPrefix?(stats.innerPairs?"anchors-latest-inner":stats.liftedPairs?"anchors-latest-lifted":"anchors-latest"):stats.innerPairs?"anchors-inner":stats.liftedPairs?"anchors-lifted":"anchors",rows:groups.map(([row])=>row),anchorExamples,anchorScope:scope};
   }
   function completionSignal(a,boundary=learned?.parent,eligible=visible){
     // A structural turn has an already verified sibling boundary; don't
@@ -1006,7 +1033,7 @@
       "; с aria-label="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[aria-label],[role=button][aria-label]").length,0)+
       "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+
       "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0)+
-      "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет")+"; внутренние пары="+info.anchor.innerPairs+"; внутренние части="+info.anchor.innerParts+"; восстановленные якоря="+(info.anchor.reused||0)+"; пересечение: пробелы="+info.anchor.overlapWhitespace+", текст="+info.anchor.overlapText+", не подтверждено="+info.anchor.overlapUnconfirmed+"; отдельные U="+info.anchor.isolatedUsers+"; визуально справа="+info.anchor.rightUsers+"; цветное облако="+info.anchor.bubbleUsers:"не требовался")+
+      "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет")+"; внутренние пары="+info.anchor.innerPairs+"; внутренние части="+info.anchor.innerParts+"; восстановленные якоря="+(info.anchor.reused||0)+"; пересечение: пробелы="+info.anchor.overlapWhitespace+", текст="+info.anchor.overlapText+", не подтверждено="+info.anchor.overlapUnconfirmed+"; старые A без чтения="+info.anchor.latestPrefix+"; отдельные U="+info.anchor.isolatedUsers+"; визуально справа="+info.anchor.rightUsers+"; цветное облако="+info.anchor.bubbleUsers:"не требовался")+
       "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);
   }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,read,watch,diagnose,same,beginCalibration});
