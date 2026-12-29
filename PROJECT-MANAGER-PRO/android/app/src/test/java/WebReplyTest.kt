@@ -62,6 +62,21 @@ class WebReplyTest {
    WebPart("Done"),WebPart("Bad response",button=true))
   check(webReply(parts,"go")=="Done")
  }
+ @Test fun semanticFallbackReadsLatestAssistantOnly(){
+  val native=AxReplyResult("panel-count",controls="copy=1, rating=0, voice=0")
+  val prefix=turn.take(3).mapIndexed{i,part->if(i==1)part.copy(text="MODEL_NEXT: STOP")else part}
+  val response=prefix+listOf(WebPart("Описание MODEL_NEXT: в тексте"),WebPart("MODEL_NEXT: MEDIUM"),WebPart("Копировать",button=true,actionable=true),WebPart("Поделиться",button=true,actionable=true))
+  val found=semanticReplyCandidate(response,native)
+  check(found.state=="semantic-candidate"&&found.target=="MEDIUM"&&found.stamp!=null)
+  check(semanticReplyCandidate(response,native).stamp==found.stamp)
+  check(semanticReplyCandidate(response+WebPart("Неизвестный текст"),native).target==null)
+  check(semanticReplyCandidate(response+turn.take(2),native).target==null)
+  check(semanticReplyCandidate(response.dropLast(1),native).target==null)
+  val duplicate=response.toMutableList().apply{add(4,WebPart("MODEL_NEXT: HIGH"))}
+  check(semanticReplyCandidate(duplicate,native).target==null)
+  val fenced=response.toMutableList().apply{add(4,WebPart("```"))}
+  check(semanticReplyCandidate(fenced,native).target==null)
+ }
  @Test fun changedChatCancelsCountdown(){
   var time=0L
   var state=SessionEngine.State()

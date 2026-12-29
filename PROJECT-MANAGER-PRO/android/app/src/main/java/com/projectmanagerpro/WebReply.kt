@@ -175,6 +175,17 @@ fun parseWebReply(parts:List<WebPart>,command:String,freshAndClear:Boolean=false
    " · точных: "+promptParts.count{it==expected}+" · "+shape+" · узел "+(index+1)+"/"+(promptParts.getOrNull(index)?.length ?: 0)+" · "+category+" · граница управления "+boundary+" · роль "+(extra?.structuralRole?.ifBlank{"неизвестна"} ?: "нет"))
  }
  val body=turn.drop(bot+1)
+ val standard=standardCompletionIndex(body)
+ val check=if(standard<0 && freshAndClear && !baselineOnly)compactEnd(body,observedGeneration) else CompactCheck(standard)
+ val end=check.end
+ if(end<1)return ReplyInspection(null,"не найдены действия завершённого ответа"+if(check.issue.isEmpty())"" else " · "+check.issue)
+ val answer=body.take(end).filterNot{it.button}.joinToString("\n"){it.text}.takeIf{it.isNotBlank()}
+ return ReplyInspection(answer,if(answer==null)"пустой ответ" else "ответ найден",compact=standard<0 && answer!=null)
+}
+
+// Shared completion witnesses; the legacy automation gate uses the same
+// selection logic as before. Manual advisory fallback adds a separate tail check.
+private fun standardCompletionIndex(body:List<WebPart>):Int {
  val direct=body.indexOfFirst{it.button && actionLabel(it.text) in feedback}
  // A code block may expose its own Copy button. Prefer the last copy
  // preceding a response-level read-aloud action, never an isolated copy.
@@ -186,11 +197,36 @@ fun parseWebReply(parts:List<WebPart>,command:String,freshAndClear:Boolean=false
   actionLabel(body[i-1].text) in copyLabels &&
   body.drop(i+1).none{it.role() in botHeadings || it.role() in userHeadings}}?.minus(1) ?: -1
  val standard=if(direct>=0)direct else if(copy>=0)copy else shared
- val check=if(standard<0 && freshAndClear && !baselineOnly)compactEnd(body,observedGeneration) else CompactCheck(standard)
- val end=check.end
- if(end<1)return ReplyInspection(null,"не найдены действия завершённого ответа"+if(check.issue.isEmpty())"" else " · "+check.issue)
- val answer=body.take(end).filterNot{it.button}.joinToString("\n"){it.text}.takeIf{it.isNotBlank()}
- return ReplyInspection(answer,if(answer==null)"пустой ответ" else "ответ найден",compact=standard<0 && answer!=null)
+ return standard
+}
+
+internal fun semanticReplyCandidate(parts:List<WebPart>,native:AxReplyResult):AxReplyResult {
+ fun result(state:String, target:String?=null,stamp:String?=null,extra:String="")=
+  AxReplyResult(state,target,native.panels,stamp,listOf(native.controls,extra).filter{it.isNotBlank()}.joinToString(" · "))
+ val roles=compactRoles(parts)
+ val lastUser=roles.indexOfLast{it.role() in userHeadings}
+ if(lastUser<0)return result("semantic-user")
+ val turn=roles.drop(lastUser+1)
+ val bot=turn.indexOfFirst{it.role() in botHeadings}
+ if(bot<1||turn.drop(bot+1).any{it.role() in botHeadings})return result("semantic-assistant")
+ val body=turn.drop(bot+1)
+ val end=standardCompletionIndex(body)
+ val summary="роли: "+userTurns(parts)+" · "+toolbarSummary(parts)
+ val parsed=parseWebReply(parts,"",baselineOnly=true)
+ val answer=parsed.answer ?: return result("semantic-boundary",extra=summary)
+ if(end<1||answer.length>100000)return result("semantic-boundary",extra=summary)
+ // The old baseline may identify a reply even with an unknown tail. Never
+ // promote such a read to a recommendation. No automatic action in either case.
+ if(body.drop(end).any{p->p.heading||(!p.button&&normalized(p.text).isNotBlank()&&
+   actionLabel(p.text) !in footer&&!(p.actionable&&actionLabel(p.text) in chromeMenu))})
+  return result("semantic-tail",extra=summary)
+ val lines=answer.lines().map{it.trim()}.filter{it.isNotBlank()}
+ val cmd=Regex("^MODEL_NEXT: (INSTANT|MEDIUM|HIGH|LOW|EXTRA_HIGH|STOP)$")
+ val commands=lines.mapNotNull{cmd.matchEntire(it)?.groupValues?.get(1)}
+ val openFence=lines.count{it.startsWith("```")||it.startsWith("~~~")}%2!=0
+ val target=commands.singleOrNull()?.takeIf{!openFence&&cmd.matchEntire(lines.lastOrNull().orEmpty())!=null}
+ val stamp=java.security.MessageDigest.getInstance("SHA-256").digest(answer.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
+ return result("semantic-candidate",target,stamp,summary)
 }
 
 fun userTurns(parts:List<WebPart>)=compactRoles(parts).count{
