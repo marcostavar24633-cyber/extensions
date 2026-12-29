@@ -5,6 +5,8 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -35,6 +37,7 @@ class BrowserModelActivity:Activity(){
  private lateinit var browser:WebView
  private lateinit var status:TextView
  private lateinit var originLabel:TextView
+ private lateinit var recoveryBar:LinearLayout
  private val actions=mutableListOf<Button>()
  private val handler=Handler(Looper.getMainLooper())
  private var foreground=false
@@ -182,6 +185,27 @@ class BrowserModelActivity:Activity(){
   root.addView(nextStatus,-1,-2)
   status=TextView(this).apply{setTextIsSelectable(true);setTextColor(ProTheme.muted);text="Вход вручную. Старая сессия Chrome не переносится.";setPadding(8,6,8,6)}
   root.addView(status,-1,-2)
+  recoveryBar=LinearLayout(this).apply{
+   orientation=LinearLayout.HORIZONTAL
+   visibility=View.GONE
+  }
+  smallButton(recoveryBar,"В обычный браузер","Открыть ChatGPT в обычном браузере"){
+   // Only the fixed public home address, not the blocked OAuth URL or cookies.
+   val opened=runCatching{
+    startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(BrowserModelPolicy.home)).addCategory(Intent.CATEGORY_BROWSABLE))
+   }.isSuccess
+   if(opened)finish() else status.text="Браузер не найден. Закройте тест и откройте ChatGPT вручную."
+  }
+  smallButton(recoveryBar,"Начать заново","Перезагрузить официальный ChatGPT"){
+   if(blocked){
+    stopObservation();lastReport=null;ready=false;resetScroll();blocked=false
+    recoveryBar.visibility=View.GONE
+    browser.visibility=View.VISIBLE
+    invalidate("Загрузка ChatGPT…")
+    waitForPanel(20)
+   }
+  }
+  root.addView(recoveryBar,-1,-2)
   browser=WebView(this).apply{
    isFocusable=true
    isFocusableInTouchMode=true
@@ -200,14 +224,14 @@ class BrowserModelActivity:Activity(){
     override fun shouldOverrideUrlLoading(view:WebView,request:WebResourceRequest):Boolean{
      if(!request.isForMainFrame)return false
      if(BrowserModelPolicy.origin(request.url.toString())!=null)return false
-     stopObservation();invalidate("Внешний переход заблокирован. Если вход требует другой сервис, вернитесь к обычному браузеру.")
+     blockPage(view,"Вход во встроенном браузере требует внешнего сервиса. Откройте ChatGPT в обычном браузере или начните заново.")
      return true
     }
     override fun onPageStarted(view:WebView,url:String?,favicon:android.graphics.Bitmap?){
      stopObservation();lastReport=null;ready=false;resetScroll();invalidate("Загрузка…")
      val host=BrowserModelPolicy.origin(url)
      originLabel.text=host?.let{"HTTPS · "+it} ?: "Неподдерживаемый адрес"
-     if(host==null){blocked=true;view.stopLoading();view.visibility=View.INVISIBLE;status.text="Переход остановлен. Закройте тест.";return}
+     if(host==null){blockPage(view,"Неподдерживаемый адрес. Откройте обычный браузер или начните заново.");return}
     }
     override fun onPageFinished(view:WebView,url:String?){
      if(blocked || url!=view.url || BrowserModelPolicy.origin(view.url)==null)return
@@ -221,13 +245,13 @@ class BrowserModelActivity:Activity(){
      refresh()
     }
     override fun onReceivedSslError(view:WebView,handler:SslErrorHandler,error:SslError){
-     handler.cancel();blocked=true;stopObservation();invalidate("Ошибка защищённого соединения. Закройте тест.");view.visibility=View.INVISIBLE
+     handler.cancel();blockPage(view,"Ошибка защищённого соединения. Переход остановлен.")
     }
     override fun onReceivedHttpError(view:WebView,request:WebResourceRequest,errorResponse:android.webkit.WebResourceResponse){
-     if(request.isForMainFrame){blocked=true;stopObservation();invalidate("Сайт отклонил загрузку. Закройте тест.");view.visibility=View.INVISIBLE}
+     if(request.isForMainFrame)blockPage(view,"Сайт отклонил загрузку встроенного браузера.")
     }
     override fun onReceivedError(view:WebView,request:WebResourceRequest,error:WebResourceError){
-     if(request.isForMainFrame){blocked=true;invalidate("Страница недоступна. Закройте тест.")}
+     if(request.isForMainFrame)blockPage(view,"Страница недоступна во встроенном браузере.")
     }
    }
   }
@@ -265,6 +289,13 @@ class BrowserModelActivity:Activity(){
   if(script==null || quickScript==null || scrollScript==null || nextSource==null){status.text="Модуль отсутствует в сборке";blocked=true;refresh();return}
   // The old overlay must have finished its explicit shutdown before any browser loads.
   waitForPanel(20)
+ }
+ private fun blockPage(view:WebView,message:String){
+  if(blocked)return
+  blocked=true;ready=false;lastReport=null
+  stopObservation();resetScroll();invalidate(message)
+  view.stopLoading();view.visibility=View.INVISIBLE
+  recoveryBar.visibility=View.VISIBLE
  }
  private fun waitForPanel(attempts:Int){
   if(isFinishing||isDestroyed)return

@@ -65,7 +65,24 @@ const files=["recommendation.js","response-watcher.js","model-picker.js","webvie
     assert.equal(await step(),"next-no-new-request");
     await page.evaluate(()=>clock+=2000);await step();
     assert.deepEqual(await page.evaluate(()=>choices),["medium"]);
-    assert.equal(await page.evaluate(()=>clicks),0);checked+=3;
+    // A canceled generation can leave the old confirmed reply visible.
+    // Its Stop witness must not be reused by an unrelated appended row.
+    await page.evaluate(()=>composer.insertAdjacentHTML("beforeend",'<button id="s" aria-label="Stop generating">Stop</button>'));
+    assert.equal(await step(),"next-generating");
+    await page.evaluate(()=>s.remove());
+    assert.equal(await step(),"next-baseline");
+    await page.evaluate(markup=>transcript.insertAdjacentHTML("beforeend",markup),row("Prompt","MODEL_NEXT: INSTANT"));
+    assert.equal(await step(),"next-no-new-request");
+    await page.evaluate(()=>clock+=2000);await step();
+    assert.deepEqual(await page.evaluate(()=>choices),["medium"]);
+    // The following genuine observed generation still works.
+    await page.evaluate(()=>{composer.insertAdjacentHTML("beforeend",'<button id="s" aria-label="Stop generating">Stop</button>');transcript.insertAdjacentHTML("beforeend",'<div id="pending">Streaming</div>');});
+    assert.equal(await step(),"next-generating");
+    await page.evaluate(markup=>{s.remove();pending.remove();transcript.insertAdjacentHTML("beforeend",markup);},row("Prompt","MODEL_NEXT: HIGH"));
+    assert.equal(await step(),"next-stabilizing");
+    await page.evaluate(()=>clock+=1100);assert.equal(await step(),"Подтверждено: high");
+    await step();assert.deepEqual(await page.evaluate(()=>choices),["medium","high"]);
+    assert.equal(await page.evaluate(()=>clicks),0);checked+=5;
     console.log("PASS",width,"zoom",zoom,"assistant panel, tail, quote, current composer, no replay");
    }finally{await page.close();}
   }

@@ -58,6 +58,26 @@ const waiting=user=>({state:"waiting",user,reply:null,source:"semantic"});
  d=directTracker();now=0;d.observe(base);d.observe(gap,false,true);now=120000;assert.equal(d.observe(fresh).status,"next-no-new-request");
  d=directTracker();now=0;d.observe(base);d.observe(gap,false,true);base.row.isConnected=false;assert.equal(d.observe(fresh).status,"next-baseline");base.row.isConnected=true;
  d=directTracker();d.observe(base);d.observe(gap,false,true);d.observe(old);assert.equal(d.observe(fresh).status,"next-baseline");
+ // A canceled generation must not authorize a later unrelated reply.
+ d=directTracker();now=0;d.observe(base);d.observe(gap,false,true);
+ assert.equal(d.observe(base,true,false).status,"next-baseline");
+ assert.equal(d.observe(fresh).status,"next-no-new-request");
+ now=1100;assert.equal(d.observe(fresh).target,undefined);
+ // A later genuine generation must still be processed once.
+ d.observe(gap,false,true);const recovered=direct(4,"INSTANT");
+ assert.equal(d.observe(recovered).status,"next-stabilizing");
+ now=2200;assert.equal(d.observe(recovered).target,"INSTANT");
+ // Suspension invalidates already collected causal proof, even if the same
+ // conversation becomes active again.
+ let present=base,canObserve=true,gen=false,applied=0;
+ const directWatcher={snapshot:()=>present,read:async()=>present,same};
+ const directPicker={modelReadiness:()=>({ready:!gen,generating:gen}),choose:async()=>{applied++;return "Подтверждено: high";}};
+ const suspended=createSession(directWatcher,directPicker,()=>canObserve,true,()=>now);
+ await suspended.step();present=gap;gen=true;await suspended.step();
+ canObserve=false;assert.equal(await suspended.step(),"next-inactive");
+ canObserve=true;gen=false;present=fresh;assert.equal(await suspended.step(),"next-baseline");
+ now+=1200;await suspended.step();assert.equal(applied,0);
+ console.log("PASS: canceled generation, subsequent genuine response and suspended observation reset");
  console.log("PASS: assistant-only generation witness, stability, no replay, expiry, detached baseline and discovery mode rebase");
  console.log("PASS: MODEL_NEXT baseline, generation, stability, no replay, ID-less witness, structure, STOP, unsupported, diagnostic gate, bounded apply and manual reading");
 })().catch(err=>{console.error(err);process.exitCode=1;});
