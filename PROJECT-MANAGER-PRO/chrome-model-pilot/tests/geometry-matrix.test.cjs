@@ -315,6 +315,42 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           assert.equal(result.target,"HIGH",label);
           assert.equal(result.clicks,0,label);
           checked++;
+          // Physical 0.4.5: four assistant bars, a header 23 ancestors
+          // above the transcript, four icon controls, no response text.
+          // Only positively identified navigation controls are excluded.
+          await page.evaluate(markup=>{
+            setDirectFixture(markup);
+            const first=innerPairs;let outer=first;
+            for(let i=0;i<22;i++){const wrap=document.createElement("div");outer.before(wrap);wrap.append(outer);outer=wrap;}
+            outer.id="headerFixtureOuter";
+            outer.insertAdjacentHTML("beforebegin",'<header id="interactiveHeaderFixture"><button aria-label="Open sidebar"><svg width="16" height="16"><path d="M1 1L12 12"/></svg></button><button aria-label="Choose model"><svg width="16" height="16"></svg></button><button aria-label="Share chat"><svg width="16" height="16"></svg></button><button aria-label="Conversation options"><svg width="16" height="16"></svg></button></header>');
+          },directPair("first","First answer",directBar1)+directPair("second","Second answer",directBar1)+directPair("third","Third answer",directBar1)+directPair("last","MODEL_NEXT: HIGH",directBar1));
+          result=await direct();
+          assert.equal(result.state,"completed",label+" deep recognized header "+JSON.stringify(result));
+          assert.equal(result.target,"HIGH",label);
+          assert.equal(result.clicks,0,label);
+          assert.match(await page.evaluate(()=>PMProResponseWatcher.diagnose(true)),/шапок=1/,label);
+          checked++;
+          await page.evaluate(()=>interactiveHeaderFixture.lastElementChild.setAttribute("aria-label","Private unrelated label 23456"));
+          result=await direct();
+          assert.equal(result.reason,"assistant-external-content",label);
+          assert.equal(result.target,null,label);
+          const headerDiag=await page.evaluate(()=>PMProResponseWatcher.diagnose(true));
+          assert.match(headerDiag,/шапка-отказ=header-unknown-control/,label);
+          assert.doesNotMatch(headerDiag,/Private unrelated label|23456|interactiveHeaderFixture/,label);
+          checked++;
+          await page.evaluate(()=>interactiveHeaderFixture.lastElementChild.setAttribute("aria-label","Оценить ответ"));
+          result=await direct();assert.equal(result.target,null,label+" assistant action not navigation");checked++;
+          await page.evaluate(()=>{interactiveHeaderFixture.lastElementChild.setAttribute("aria-label","Conversation options");interactiveHeaderFixture.insertAdjacentHTML("beforeend",'<span hidden>MODEL_NEXT: STOP</span>');});
+          result=await direct();assert.equal(result.target,null,label+" hidden external directive");checked++;
+          await page.evaluate(()=>{interactiveHeaderFixture.lastElementChild.remove();interactiveHeaderFixture.style.cssText="position:absolute;top:0;left:0;width:100%;height:1000px";});
+          result=await direct();assert.equal(result.target,null,label+" overlapping header");checked++;
+          await page.evaluate(()=>{interactiveHeaderFixture.style.cssText="";headerFixtureOuter.after(interactiveHeaderFixture);});
+          result=await direct();assert.equal(result.target,null,label+" header after transcript");checked++;
+          await page.evaluate(()=>{headerFixtureOuter.before(interactiveHeaderFixture);interactiveHeaderFixture.insertAdjacentHTML("beforeend",'<iframe src="about:blank"></iframe>');});
+          result=await direct();assert.equal(result.target,null,label+" embedded header content");checked++;
+          await page.evaluate(()=>{interactiveHeaderFixture.lastElementChild.remove();interactiveHeaderFixture.remove();headerFixtureOuter.before(innerPairs);headerFixtureOuter.remove();});
+          result=await direct();assert.equal(result.state,"completed",label+" restore after header");assert.equal(result.target,"HIGH",label);assert.equal(result.clicks,0,label);checked++;
           // Physical 0.4.3: an anonymous media-only sibling at ancestor
           // level 3 before three assistant panels. The former external-media
           // guard rejects this whole transcript even though the latest body
