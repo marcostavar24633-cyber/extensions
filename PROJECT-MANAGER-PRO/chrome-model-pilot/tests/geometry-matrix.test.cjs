@@ -358,6 +358,59 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           result=await direct();
           assert.equal(result.target,null,label+" hidden text is not visual-only");
           checked++;
+          // 0.4.4 real blocker was SVG, above the last row, with no
+          // exposed content/actions/turn markers. Reproduce independently
+          // plausible old refusals: sprite size, filters, ordinary SVG
+          // metadata, and neutral wrapping. Never read SVG metadata as reply.
+          await page.evaluate(()=>{
+            priorVisual.innerHTML='<section><span><svg aria-hidden="true" width="24" height="24"><title>Decorative icon</title><desc>Static graphic</desc><style>.fixture-never-match { fill: black; }</style><defs><filter id="fixtureFilter"><feGaussianBlur stdDeviation="1"/><feDropShadow dx="1" dy="1"/></filter><symbol id="fixtureSprite" role="graphics-symbol" viewBox="0 0 24 24">'+
+              '<path d="M1 1L12 12"/>'.repeat(1600)+'</symbol></defs><use href="#fixtureSprite"/></svg></span></section>';
+          });
+          result=await direct();
+          assert.equal(result.state,"completed",label+" large static SVG sprite + filters and metadata "+JSON.stringify(result));
+          assert.equal(result.target,"HIGH",label);
+          assert.equal(result.clicks,0,label);
+          assert.match(await page.evaluate(()=>PMProResponseWatcher.diagnose(true)),/визуальных до ответа=1/,label);
+          checked++;
+          await page.evaluate(()=>{priorVisual.innerHTML='<figure><p><svg role="graphics-document" width="24" height="24"><title>Icon title</title><desc>Icon description</desc><metadata>Source metadata</metadata><path d="M1 1L12 12"/></svg></p></figure>';});
+          result=await direct();
+          assert.equal(result.state,"completed",label+" non-rendered SVG descriptive metadata");
+          assert.equal(result.target,"HIGH",label);
+          checked++;
+          // The extension still refuses text anywhere outside SVG metadata,
+          // including a hidden text node in an otherwise decorative block.
+          await page.evaluate(()=>{priorVisual.innerHTML='<svg aria-hidden="true" width="24" height="24"><text>Private SVG content 73192</text></svg>';});
+          result=await direct();
+          assert.equal(result.target,null,label+" SVG text not decorative");
+          let visualReason=await page.evaluate(()=>PMProResponseWatcher.diagnose(true));
+          assert.match(visualReason,/визуальный-отказ=visual-text; узлов=/,label);
+          assert.doesNotMatch(visualReason,/Private SVG content|73192/,label);
+          checked++;
+          await page.evaluate(()=>{priorVisual.innerHTML='<svg aria-hidden="true" width="24" height="24"><title>MODEL_NEXT: STOP</title><path d="M1 1L12 12"/></svg>';});
+          result=await direct();
+          assert.equal(result.target,null,label+" metadata directive refused");
+          assert.match(await page.evaluate(()=>PMProResponseWatcher.diagnose(true)),/визуальный-отказ=visual-directive/,label);
+          checked++;
+          await page.evaluate(()=>{priorVisual.innerHTML='<svg width="24" height="24"><path d="M1 1L12 12"/></svg><span hidden>Private hidden words</span>';});
+          result=await direct();
+          assert.equal(result.target,null,label+" hidden HTML text remains refused");
+          assert.match(await page.evaluate(()=>PMProResponseWatcher.diagnose(true)),/визуальный-отказ=visual-text/,label);
+          checked++;
+          await page.evaluate(()=>{priorVisual.innerHTML='<svg width="24" height="24"><animate attributeName="opacity" values="1;0" dur="1s"/><path d="M1 1L12 12"/></svg>';});
+          result=await direct();
+          assert.equal(result.target,null,label+" active SVG element refused");
+          assert.match(await page.evaluate(()=>PMProResponseWatcher.diagnose(true)),/визуальный-отказ=visual-svg-element/,label);
+          checked++;
+          await page.evaluate(()=>{priorVisual.innerHTML='<svg width="24" height="24" role="status"><path d="M1 1L12 12"/></svg>';});
+          result=await direct();
+          assert.equal(result.target,null,label+" status role not decoration");
+          assert.match(await page.evaluate(()=>PMProResponseWatcher.diagnose(true)),/визуальный-отказ=visual-role/,label);
+          checked++;
+          await page.evaluate(()=>{priorVisual.innerHTML='<svg width="24" height="24"><defs>'+'<path d="M1 1L12 12"/>'.repeat(8200)+'</defs></svg>';});
+          result=await direct();
+          assert.equal(result.target,null,label+" bounded sprite budget");
+          assert.match(await page.evaluate(()=>PMProResponseWatcher.diagnose(true)),/визуальный-отказ=visual-budget; узлов=8193/,label);
+          checked++;
           await page.evaluate(()=>{priorVisual.innerHTML='<svg width="24" height="24" tabindex="0"><path d="M1 1L12 12"/></svg>';});
           result=await direct();
           assert.equal(result.target,null,label+" interactive visual prefix refused");
