@@ -52,6 +52,20 @@
       return "Ответ генерируется.";
     return null;
   }
+  // Positive generation evidence must be local to the unique recognized
+  // composer. An arbitrary Stop-looking button elsewhere cannot witness it.
+  function generating() {
+    if(!context())return false;
+    const e=editor();
+    if(!e)return false;
+    const selector="[data-testid='stop-button'],button[aria-label='Stop generating'],button[aria-label='Остановить генерацию']";
+    for(let p=e.parentElement,i=0;p&&i<7;p=p.parentElement,i++){
+      if(p.matches("main,body,html")||p.querySelector("[data-message-author-role]"))break;
+      const stops=all(p,selector).filter(b=>enabled(b)&&!b.closest(menus));
+      if(stops.length)return stops.length===1;
+    }
+    return false;
+  }
   function idle() { return editorIssue() === null; }
   function preflight() { return contextIssue() || editorIssue(); }
   function opener() {
@@ -148,6 +162,6 @@
       window.removeEventListener("pagehide", cancel);
     }
   }
-  globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose, modelReadiness:()=>({ready:!pending&&!preflight()}) });
+  globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose, modelReadiness:()=>({ready:!pending&&!preflight(),generating:!pending&&generating()}) });
 })();
 

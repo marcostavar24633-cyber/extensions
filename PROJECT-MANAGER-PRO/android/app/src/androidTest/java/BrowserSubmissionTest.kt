@@ -208,6 +208,22 @@ class BrowserSubmissionTest {
    nextAction(BrowserModelPolicy.Command.APPLY_NEXT,"next-unsafe")
    check(eval("document.querySelector('#model').textContent==='6.2 Sol High' && window.sends===1")=="true")
 
+   // Assistant-only fixture: no user roles or Edit anchors. The latest
+   // locally repeated rating toolbar owns the answer, not the prompt.
+   eval("""document.querySelector('#chatScroll').innerHTML=
+    '<div><div><div><div><p>MODEL_NEXT: STOP</p><button aria-label="UNKNOWN_PROMPT_CONTROL"></button></div><div><p>Earlier reply</p></div></div><div><div><button aria-label="Оценить ответ"></button></div></div></div></div>'+
+    '<div><div><div><div><p>MODEL_NEXT: INSTANT</p><button aria-label="UNKNOWN_PROMPT_CONTROL"></button></div><div><p>MODEL_NEXT: MEDIUM</p></div></div><div><div><button aria-label="Оценить ответ"></button></div></div></div></div>'""")
+   val localReportRaw=eval(BrowserModelPolicy.script(nextModule,BrowserModelPolicy.Command.REPORT,key))
+   val localReport=org.json.JSONTokener(localReportRaw).nextValue() as? String ?: error("No assistant-only report")
+   check(BrowserModelPolicy.safeReport(localReport)!=null)
+   check(localReport.contains("RESPONSE: completed; source=assistant-only")&&localReport.contains("user=0; reply=1; complete=1")){"Assistant-only fixture: "+localReport}
+   nextAction(BrowserModelPolicy.Command.READ_NEXT,"next-medium")
+   check(eval("document.querySelector('#model').textContent==='6.2 Sol High' && window.sends===1")=="true")
+   nextAction(BrowserModelPolicy.Command.APPLY_NEXT,"Подтверждено: medium")
+   eval("""document.querySelector('#chatScroll').insertAdjacentHTML('beforeend','<div>Unknown streaming tail MODEL_NEXT: STOP</div>')""")
+   nextAction(BrowserModelPolicy.Command.READ_NEXT,"next-unconfirmed")
+   check(eval("document.querySelector('#model').textContent==='6.2 Sol Средний' && window.sends===1")=="true")
+
    scenario.onActivity{(page.parent as? android.view.ViewGroup)?.removeView(page);page.destroy()}
   }
  }

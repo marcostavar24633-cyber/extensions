@@ -37,5 +37,47 @@ const waiting=user=>({state:"waiting",user,reply:null,source:"semantic"});
  approved=true;assert.equal(await manual(watcher,picker,()=>approved,false),"next-high");assert.equal(choices,1);
  assert.equal(await manual(watcher,picker,()=>approved,true),"Подтверждено: high");assert.equal(choices,2);
  current={...next,signal:null};assert.equal(await manual(watcher,picker,()=>approved,true),"next-unconfirmed");assert.equal(choices,2);
+ // Assistant-only must use proven generation, never a new-looking reply alone.
+ const container={isConnected:true,contains:r=>r?.container===container};
+ const direct=(id,target="MEDIUM",owner=container)=>({state:"completed",source:"assistant-only",user:null,reply:"node:assistant:"+id,target,signal:"toolbar-rating",stamp:"stable",row:{isConnected:true,container:owner,id},container:owner});
+ const base=direct(1),fresh=direct(2,"HIGH"),later=direct(3,"STOP");
+ const gap={state:"waiting",source:"assistant-only",user:null,reply:null,reason:"assistant-unconfirmed-tail"};
+ const directTracker=()=>createTracker({same,now:()=>now,assistantContinuity:(a,b)=>a.row.id<b.row.id});
+ let d=directTracker();now=0;
+ assert.equal(d.observe(base).status,"next-baseline");
+ assert.equal(d.observe(fresh).status,"next-no-new-request");
+ assert.equal(d.observe(fresh).target,undefined);
+ assert.equal(d.observe(gap,false,true).status,"next-generating");
+ assert.equal(d.observe(later,false).status,"next-composer-busy");
+ assert.equal(d.observe(later).status,"next-stabilizing");
+ now=1099;assert.equal(d.observe(later).status,"next-stabilizing");
+ now=1100;assert.equal(d.observe(later).status,"next-stop");
+ assert.equal(d.observe(direct(4)).status,"next-stop");
+ d=directTracker();now=0;d.observe(base);d.observe(gap,false,true);
+ assert.equal(d.observe(fresh).status,"next-stabilizing");now=1100;assert.equal(d.observe(fresh).target,"HIGH");assert.equal(d.observe(fresh).target,undefined);
+ d=directTracker();now=0;d.observe(base);d.observe(gap,false,true);now=120000;assert.equal(d.observe(fresh).status,"next-no-new-request");
+ d=directTracker();now=0;d.observe(base);d.observe(gap,false,true);base.row.isConnected=false;assert.equal(d.observe(fresh).status,"next-baseline");base.row.isConnected=true;
+ d=directTracker();d.observe(base);d.observe(gap,false,true);d.observe(old);assert.equal(d.observe(fresh).status,"next-baseline");
+ // A canceled generation must not authorize a later unrelated reply.
+ d=directTracker();now=0;d.observe(base);d.observe(gap,false,true);
+ assert.equal(d.observe(base,true,false).status,"next-baseline");
+ assert.equal(d.observe(fresh).status,"next-no-new-request");
+ now=1100;assert.equal(d.observe(fresh).target,undefined);
+ // A later genuine generation must still be processed once.
+ d.observe(gap,false,true);const recovered=direct(4,"INSTANT");
+ assert.equal(d.observe(recovered).status,"next-stabilizing");
+ now=2200;assert.equal(d.observe(recovered).target,"INSTANT");
+ // Suspension invalidates already collected causal proof, even if the same
+ // conversation becomes active again.
+ let present=base,canObserve=true,gen=false,applied=0;
+ const directWatcher={snapshot:()=>present,read:async()=>present,same};
+ const directPicker={modelReadiness:()=>({ready:!gen,generating:gen}),choose:async()=>{applied++;return "Подтверждено: high";}};
+ const suspended=createSession(directWatcher,directPicker,()=>canObserve,true,()=>now);
+ await suspended.step();present=gap;gen=true;await suspended.step();
+ canObserve=false;assert.equal(await suspended.step(),"next-inactive");
+ canObserve=true;gen=false;present=fresh;assert.equal(await suspended.step(),"next-baseline");
+ now+=1200;await suspended.step();assert.equal(applied,0);
+ console.log("PASS: canceled generation, subsequent genuine response and suspended observation reset");
+ console.log("PASS: assistant-only generation witness, stability, no replay, expiry, detached baseline and discovery mode rebase");
  console.log("PASS: MODEL_NEXT baseline, generation, stability, no replay, ID-less witness, structure, STOP, unsupported, diagnostic gate, bounded apply and manual reading");
 })().catch(err=>{console.error(err);process.exitCode=1;});
