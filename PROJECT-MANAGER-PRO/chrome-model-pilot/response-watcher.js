@@ -865,7 +865,7 @@
     const legacy=snapshot(duringSelection);
     if(legacy.state==="completed"||legacy.user||!active()||
       discovery.source!=="none"||["ambiguous-main","ambiguous-transcript","grouped-transcript-ambiguous","structure-budget"].includes(discovery.reason))return legacy;
-    const eligible=visible,stats={bars:0,reason:"assistant-panel-missing",external:null,externalAccepted:0,visualPrefixAccepted:0};
+    const eligible=visible,stats={bars:0,reason:"assistant-panel-missing",external:null,externalAccepted:0,visualPrefixAccepted:0,headerAccepted:0};
     discovery.direct=stats;
     const fail=reason=>{stats.reason=reason;return {...legacy,reason,source:"assistant-only",target:null};};
     const mains=[...document.querySelectorAll(mainSelector)].filter(e=>eligible(e)&&!e.parentElement?.closest(mainSelector));
@@ -935,6 +935,61 @@
     }
     const mediaKinds=n=>["svg","img","canvas","iframe","video","audio","object","embed"].filter(tag=>contains(n,tag));
     const aboveLast=n=>{const r=n.getBoundingClientRect(),last=lastRow.getBoundingClientRect();return r.width>0&&r.height>0&&r.bottom<=last.top+1;};
+    // An interactive top-level banner is not a response. Require positive
+    // identification of every control, not merely a header tag or empty text.
+    // Unknown labels are counted, never returned or clicked.
+    const headerLabels=new Map([
+      ...["open sidebar","close sidebar","toggle sidebar","открыть боковую панель","закрыть боковую панель","открыть меню","свернуть боковую панель"].map(x=>[x,"sidebar"]),
+      ...["new chat","start new chat","новый чат","начать новый чат"].map(x=>[x,"new"]),
+      ...["choose model","select model","switch model","model selector","model switcher","выбрать модель","выбор модели","сменить модель","переключить модель"].map(x=>[x,"model"]),
+      ...["share","share chat","share conversation","поделиться","поделиться чатом","поделиться беседой"].map(x=>[x,"share"]),
+      ...["conversation options","chat options","open conversation menu","more options","more actions","опции чата","меню чата","действия с чатом","другие действия","ещё","еще"].map(x=>[x,"menu"])
+    ]);
+    const headerIds=new Map([["model-switcher-dropdown-button","model"],["share-chat-button","share"],
+      ["conversation-options-button","menu"],["new-chat-button","new"],["open-sidebar-button","sidebar"],["close-sidebar-button","sidebar"]]);
+    const headerKind=raw=>{
+      const v=chromeText(raw);
+      return headerLabels.get(v)||(/^(?:chatgpt(?: 6\.2 sol)?|6\.2 sol)(?: (?:instant|thinking|medium|high|средний|высокий))?$/.test(v)?"model":null);
+    };
+    function interactiveHeader(n,position){
+      const reject=(reason,known=0,total=0)=>({ok:false,reason,known,total});
+      if(labelLandmark(n,position)!=="banner")return reject("header-not-banner");
+      if(!aboveLast(n))return reject("header-overlap");
+      if(contains(n,externalTurn)||contains(n,"iframe,img,canvas,video,audio,object,embed,script,form,input,select,textarea,a,[contenteditable],[role=link],[role=menu],[role=dialog]"))return reject("header-foreign");
+      if(contentPresent(n))return reject("header-content");
+      const buttons=[...n.querySelectorAll(controlSelector)],total=Math.min(99,buttons.length);
+      if(buttons.length<2||buttons.length>6)return reject("header-count",0,total);
+      const accepted=new Set(),categories=new Set();
+      for(const b of buttons){
+        if(!visible(b)||buttons.some(other=>other!==b&&other.contains(b)))return reject("header-control-shape",accepted.size,total);
+        const names=[b.getAttribute("aria-label"),b.getAttribute("title"),b.innerText].filter(v=>v?.trim());
+        const fromId=headerIds.get(b.getAttribute("data-testid")),kinds=names.map(headerKind);
+        // Reject inconsistent or unknown explicit names, even with a known ID.
+        if(kinds.some(k=>!k)||!fromId&&!kinds.length||new Set([...kinds,...(fromId?[fromId]:[])]).size!==1)
+          return reject("header-unknown-control",accepted.size,total);
+        accepted.add(b);categories.add(fromId||kinds[0]);
+      }
+      if(categories.size<2||![...categories].some(k=>["sidebar","new","model"].includes(k)))return reject("header-menu-only",accepted.size,total);
+      const all=[n,...n.querySelectorAll("*")];
+      if(all.length>1024||(n.textContent||"").length>2048||/MODEL_NEXT\s*:/i.test(n.textContent||""))return reject("header-budget-or-directive",accepted.size,total);
+      const svgNS="http://www.w3.org/2000/svg";
+      const htmlTags=new Set(["header","div","span","button","p","small","strong","b","i","em","br"]);
+      const svgTags=new Set(["svg","g","path","rect","circle","ellipse","line","polyline","polygon","defs","symbol","use","clipPath","mask","linearGradient","radialGradient","stop","title","desc"]);
+      for(const el of all){
+        const role=el.getAttribute("role");
+        if(el.shadowRoot||el.hasAttribute("hidden")||el.hasAttribute("inert")||el.getAttribute("focusable")==="true"||el.getAttributeNames().some(a=>/^on/i.test(a)))return reject("header-active",accepted.size,total);
+        if(!accepted.has(el)&&(el.hasAttribute("tabindex")||role&&!["banner","none","presentation","img"].includes(role)))return reject("header-extra-control",accepted.size,total);
+        if(el.namespaceURI===svgNS?!svgTags.has(el.localName):!htmlTags.has(el.localName))return reject("header-element",accepted.size,total);
+        for(const child of el.childNodes){
+          if(child.nodeType!==Node.TEXT_NODE||!child.textContent.trim())continue;
+          // Only previously identified button labels; no arbitrary hidden
+          // markup or external conversation text, including SVG captions.
+          const b=el.closest(controlSelector);
+          if(!b||!accepted.has(b)||el.namespaceURI===svgNS||!visible(el)||!headerKind(child.textContent))return reject("header-raw-text",accepted.size,total);
+        }
+      }
+      return {ok:true,reason:"header-confirmed",known:accepted.size,total};
+    }
     function staticVisualPrefix(n,position){
       // A prior visual-only sibling is never a message source. The root
       // must precede and lie above the final independently verified row.
@@ -982,13 +1037,13 @@
       }
       return {ok:true,reason:"visual-static",nodes};
     }
-    function externalShape(n,position,level,visual){
+    function externalShape(n,position,level,visual,header){
       const t=n.tagName.toLowerCase(),r=n.getAttribute("role");
       // Only fixed names and bounded counts: never return page text,
       // URL, raw attributes, selectors, IDs or DOM coordinates.
       const tag=["div","section","aside","header","footer","nav","main","article","span","p","iframe","button","form"].includes(t)?t:"other";
       const landmark=["banner","contentinfo","navigation","complementary","region","status","alert","dialog","main"].includes(r)?r:"none-or-other";
-      return {level,position,tag,landmark,text:contentPresent(n)?1:0,controls:Math.min(99,n.querySelectorAll(controlSelector).length+(n.matches(controlSelector)?1:0)),media:contains(n,externalMedia)?1:0,mediaKinds:mediaKinds(n).join("+")||"none",aboveLast:aboveLast(n)?1:0,visualReason:visual.reason,visualNodes:visual.nodes,turn:contains(n,externalTurn)?1:0,interactive:contains(n,externalInteractive)?1:0};
+      return {level,position,tag,landmark,text:contentPresent(n)?1:0,controls:Math.min(99,n.querySelectorAll(controlSelector).length+(n.matches(controlSelector)?1:0)),media:contains(n,externalMedia)?1:0,mediaKinds:mediaKinds(n).join("+")||"none",aboveLast:aboveLast(n)?1:0,visualReason:visual.reason,visualNodes:visual.nodes,headerReason:header.reason,headerKnown:header.known,headerTotal:header.total,turn:contains(n,externalTurn)?1:0,interactive:contains(n,externalInteractive)?1:0};
     }
     for(let e=parent,i=0;e!==scope;e=e.parentElement){
       if(++i>36||!e.parentElement||bare(e.parentElement))return fail("assistant-transcript-boundary");
@@ -998,9 +1053,11 @@
         if(n===e||!meaningful(n)||n.matches("textarea,[contenteditable=true],[contenteditable=plaintext-only]")||n.querySelector("textarea,[contenteditable=true],[contenteditable=plaintext-only]"))continue;
         const position=j<index?"before":"after";
         if(staticChrome(n,position)){stats.externalAccepted++;continue;}
+        const header=interactiveHeader(n,position);
+        if(header.ok){stats.headerAccepted++;continue;}
         const visual=staticVisualPrefix(n,position);
         if(visual.ok){stats.visualPrefixAccepted++;continue;}
-        stats.external=externalShape(n,position,i,visual);
+        stats.external=externalShape(n,position,i,visual,header);
         return fail("assistant-external-content");
       }
     }
@@ -1266,8 +1323,8 @@
       "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+
       "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0)+
       "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет")+"; внутренние пары="+info.anchor.innerPairs+"; внутренние части="+info.anchor.innerParts+"; восстановленные якоря="+(info.anchor.reused||0)+"; пересечение: пробелы="+info.anchor.overlapWhitespace+", текст="+info.anchor.overlapText+", не подтверждено="+info.anchor.overlapUnconfirmed+"; старые A без чтения="+info.anchor.latestPrefix+"; отдельные U="+info.anchor.isolatedUsers+"; визуально справа="+info.anchor.rightUsers+"; цветное облако="+info.anchor.bubbleUsers:"не требовался")+
-      "\nПанели ассистента: "+(info.direct?"количество="+info.direct.bars+"; причина="+info.direct.reason+"; служебных="+info.direct.externalAccepted+"; визуальных до ответа="+info.direct.visualPrefixAccepted:"не требовалось")+
-      (info.direct?.external?"\nвнешний блок: уровень="+info.direct.external.level+"; позиция="+info.direct.external.position+"; тип="+info.direct.external.tag+"; роль="+info.direct.external.landmark+"; текст="+info.direct.external.text+"; кнопки="+info.direct.external.controls+"; медиа="+info.direct.external.media+"; медиа-типы="+info.direct.external.mediaKinds+"; выше последнего="+info.direct.external.aboveLast+"; визуальный-отказ="+info.direct.external.visualReason+"; узлов="+info.direct.external.visualNodes+"; сообщения="+info.direct.external.turn+"; интерактив="+info.direct.external.interactive:"")+
+      "\nПанели ассистента: "+(info.direct?"количество="+info.direct.bars+"; причина="+info.direct.reason+"; служебных="+info.direct.externalAccepted+"; визуальных до ответа="+info.direct.visualPrefixAccepted+"; шапок="+info.direct.headerAccepted:"не требовалось")+
+      (info.direct?.external?"\nвнешний блок: уровень="+info.direct.external.level+"; позиция="+info.direct.external.position+"; тип="+info.direct.external.tag+"; роль="+info.direct.external.landmark+"; текст="+info.direct.external.text+"; кнопки="+info.direct.external.controls+"; медиа="+info.direct.external.media+"; медиа-типы="+info.direct.external.mediaKinds+"; выше последнего="+info.direct.external.aboveLast+"; визуальный-отказ="+info.direct.external.visualReason+"; узлов="+info.direct.external.visualNodes+"; шапка-отказ="+info.direct.external.headerReason+"; известных-кнопок="+info.direct.external.headerKnown+"/"+info.direct.external.headerTotal+"; сообщения="+info.direct.external.turn+"; интерактив="+info.direct.external.interactive:"")+
       "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);
   }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,latestSnapshot,read,watch,diagnose,same,beginCalibration});
