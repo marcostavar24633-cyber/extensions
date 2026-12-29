@@ -455,8 +455,8 @@
       window.removeEventListener("pagehide", cancel);
     }
   }
-  // Only these explicit user-selected commands can be staged. No watcher, timer,
-  // arbitrary prompt, keyboard shortcut or background worker can send them.
+  // Manual quick commands still require their own trusted click. The separate
+  // auto-continue session is limited to one fixed word and explicit opt-in.
   const quickCommands=Object.freeze([
     Object.freeze({label:"П · Продолжай",text:"п"}),
     Object.freeze({label:"Д · Действуй",text:"д"}),
@@ -493,7 +493,11 @@
     e.textContent===command&&typeof e.innerText==="string"&&e.innerText.replace(/\n$/,"")===command;
   const quickResult=(reason,message)=>{lastQuickReason=reason;return message;};
   async function sendQuick(evt,command,allowed=()=>true){
-    if(!evt?.isTrusted||quickBusy||!quickCommands.some(c=>c.text===command)||!allowed())return quickResult("invalid-action","Команда не выполнена: действие не подтверждено.");
+    if(!evt?.isTrusted||!quickCommands.some(c=>c.text===command)||!allowed())return quickResult("invalid-action","Команда не выполнена: действие не подтверждено.");
+    return sendConfirmed(command,allowed);
+  }
+  async function sendConfirmed(command,allowed){
+    if(quickBusy||!allowed())return quickResult("invalid-action","Команда не выполнена: действие не подтверждено.");
     if(performance.now()-lastQuickAt<1200)return quickResult("duplicate","Повторное нажатие заблокировано. Дождитесь ответа.");
     const issue=preflight();if(issue)return quickResult("preflight",issue);
     const e=editor(),href=location.href;
@@ -516,32 +520,87 @@
       // of receipt, even if the page clears the editor.
       lastQuickAt=performance.now();b.click();
       return quickResult("click-attempted","Команда передана кнопке отправки. Проверьте ответ в чате.");
-    }catch{return "Команда не подтверждена. Проверьте редактор и чат; повторной отправки нет.";}
+    }catch{return quickResult("exception","Команда не подтверждена. Проверьте редактор и чат; повторной отправки нет.");}
     finally{quickBusy=false;}
   }
-  function modelReadiness(){
-    const issue=preflight();
-    const proven=all(document,editables).filter(e=>safeEditor(e)&&composerModel(e).button);
+  function completionState(e){
     const stops=all(document,stopControls);
-    const generating=context()&&proven.length===1&&stops.length===1&&
-      composerScopes(proven[0]).some(p=>p.contains(stops[0]));
-    // Observe the verified composer's actual Stop -> Send or Voice state.
-    // No clicks; disabled Send is still the idle arrow in an empty composer.
-    const composerNode=proven.length===1?proven[0]:null;
+    const generating=!!(context()&&e?.isConnected&&stops.length===1&&composerScopes(e).some(p=>p.contains(stops[0])));
     const voiceNames=new Set(["voice","voice mode","start voice mode","start voice conversation","start voice chat","dictate","dictation","dictate message","голосовой режим","голосовой чат","начать голосовой режим","начать голосовой чат","диктовка","диктовать","диктовать сообщение","голосовой ввод"]);
     const voiceIds=new Set(["voice-mode-button","start-voice-button","composer-speech-button","dictation-button"]);
     let idleControl=null;
-    if(context()&&composerNode&&!stops.length){
-      if(sendButton(composerNode))idleControl="send";
+    if(context()&&e&&!stops.length){
+      if(sendButton(e))idleControl="send";
       else{
-        const voices=[...new Set(composerScopes(composerNode).flatMap(p=>all(p,"button,[role='button']").filter(b=>!b.closest(menus)&&
+        const voices=[...new Set(composerScopes(e).flatMap(p=>all(p,"button,[role='button']").filter(b=>!b.closest(menus)&&
           (voiceIds.has(b.getAttribute("data-testid"))||names(b).some(n=>voiceNames.has(n))))))];
         if(voices.length===1)idleControl="voice";
       }
     }
-    return {ready:!issue&&!pending&&!teaching&&!quickBusy,reason:issue||"—",generating,idleControl,composerNode};
+    return {generating,idleControl};
   }
-  globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose, beginCalibration, quickCommands, sendQuick, modelReadiness,
+  function modelReadiness(){
+    const issue=preflight();
+    const proven=all(document,editables).filter(e=>safeEditor(e)&&composerModel(e).button);
+    const composerNode=proven.length===1?proven[0]:null;
+    return {ready:!issue&&!pending&&!teaching&&!quickBusy,reason:issue||"—",...completionState(composerNode),composerNode};
+  }
+  // Session authorization lives only in this closure. No synthetic event,
+  // persisted opt-in, model recommendation, transcript text or background worker.
+  let continueSession=null;
+  function beginAutoContinue(evt,report,allowed=()=>true){
+    if(!evt?.isTrusted||continueSession?.active()||!allowed()||quickBusy||pending||teaching||!context())return null;
+    const e=editor(),href=location.href;
+    if(!e||!safeEditor(e)||editorAudit().reason==="unique-scoped-editor-among-empty-fields")return null;
+    let stopped=false,armed=false,idleAt=0,idleKind=null,inFlight=false,attemptAt=0,count=0,timer=null;
+    const valid=()=>!stopped&&allowed()&&location.href===href&&context()&&editor()===e&&e.isConnected&&
+      editorAudit().reason!=="unique-scoped-editor-among-empty-fields"&&!pending&&!teaching&&!all(document,menus).length&&!hasAttachments(e);
+    const stop=(message="Автопродолжение выключено.")=>{
+      if(stopped)return;stopped=true;clearInterval(timer);
+      document.removeEventListener("click",cancelClick,true);
+      document.removeEventListener("visibilitychange",lost);
+      window.removeEventListener("blur",lost);window.removeEventListener("pagehide",lost);
+      report(message,false,count);
+    };
+    const lost=()=>stop("Автопродолжение остановлено: чат потерял фокус или изменился.");
+    const cancelClick=event=>{
+      if(event.isTrusted&&event.target instanceof Element&&event.target.closest(stopControls))stop("Автопродолжение остановлено пользователем.");
+    };
+    async function step(){
+      if(stopped||inFlight)return;
+      if(!valid()){stop("Автопродолжение остановлено: контекст не подтверждён.");return;}
+      const state=completionState(e);
+      if(state.generating){armed=true;idleAt=0;idleKind=null;attemptAt=0;report("Автопродолжение: ожидаю завершения ответа.",true,count);return;}
+      if(attemptAt){
+        if(performance.now()-attemptAt>15000)stop("Новая генерация не подтверждена. Повторной отправки нет.");
+        return;
+      }
+      if(!armed)return;
+      if(!state.idleControl||!quickContext(e,href)){idleAt=0;idleKind=null;return;}
+      if(all(document,"[role=alert]").some(x=>clean(x.innerText))){stop("Автопродолжение остановлено: видимое предупреждение в чате.");return;}
+      if(clean(e.value??e.innerText)){stop("В редакторе черновик. Автопродолжение остановлено.");return;}
+      if(!idleAt||idleKind!==state.idleControl){idleKind=state.idleControl;idleAt=performance.now();report("Автопродолжение: проверка завершения (2 с).",true,count);return;}
+      if(performance.now()-idleAt<2000)return;
+      armed=false;idleAt=0;inFlight=true;
+      try{
+        const result=await sendConfirmed("продолжай",valid);
+        if(stopped)return;
+        if(lastQuickReason!=="click-attempted"||!result.startsWith("Команда передана кнопке отправки.")){stop(result);return;}
+        count++;attemptAt=performance.now();
+        if(count>=10){stop("Автопродолжение: 10 попыток отправки. Лимит сеанса; включите заново при необходимости.");return;}
+        report("Команда передана кнопке. Ожидаю новую генерацию; повтора нет.",true,count);
+      }catch{stop("Автопродолжение остановлено: отправка не подтверждена.");}
+      finally{inFlight=false;}
+    }
+    continueSession={active:()=>!stopped,stop};
+    document.addEventListener("click",cancelClick,true);
+    document.addEventListener("visibilitychange",lost);
+    window.addEventListener("blur",lost);window.addEventListener("pagehide",lost);
+    timer=setInterval(()=>void step(),250);
+    report("Автопродолжение: ожидаю новую генерацию.",true,count);
+    return continueSession;
+  }
+  globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose, beginCalibration, quickCommands, sendQuick, modelReadiness, beginAutoContinue,
     isBusy:()=>pending||teaching||quickBusy,autoBind:(allowed=()=>true)=>choose("instant",allowed,true) });
 })();
 
