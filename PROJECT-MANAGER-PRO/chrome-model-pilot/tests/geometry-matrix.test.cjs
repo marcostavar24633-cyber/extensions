@@ -315,6 +315,77 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           assert.equal(result.target,"HIGH",label);
           assert.equal(result.clicks,0,label);
           checked++;
+          // Physical 0.4.3: an anonymous media-only sibling at ancestor
+          // level 3 before three assistant panels. The former external-media
+          // guard rejects this whole transcript even though the latest body
+          // and completion bar are independently verified.
+          const visualSvg='<div id="priorVisual"><span><svg aria-hidden="true" width="24" height="24"><path d="M1 1L12 12"/></svg></span></div>';
+          await page.evaluate(({markup,svg})=>{
+            setDirectFixture(markup);
+            const main=document.querySelector("main"),a=document.createElement("div"),b=document.createElement("div");
+            a.id="visualL1";b.id="visualL2";innerPairs.before(b);b.append(a);a.append(innerPairs);
+            b.insertAdjacentHTML("beforebegin",svg);
+          },{markup:directPair("Past request","Past answer",directBar2)+directMarkup(directBar2),svg:visualSvg});
+          result=await direct();
+          assert.equal(result.state,"completed",label+" prior SVG at third ancestor "+JSON.stringify(result));
+          assert.equal(result.target,"HIGH",label);
+          assert.equal(result.source,"assistant-only",label);
+          const visualDiag=await page.evaluate(()=>PMProResponseWatcher.diagnose(true));
+          assert.match(visualDiag,/количество=3; причина=ok;.*визуальных до ответа=1/,label);
+          assert.equal(result.clicks,0,label);
+          checked++;
+          await page.evaluate(()=>priorVisual.innerHTML='<img width="24" height="24" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">');
+          result=await direct();
+          assert.equal(result.state,"completed",label+" prior static image");
+          assert.equal(result.target,"HIGH",label);
+          checked++;
+          // The same visual markup after the transcript is still unknown
+          // content; it may be a pending input or an unfinished answer.
+          await page.evaluate(()=>visualL2.after(priorVisual));
+          result=await direct();
+          assert.equal(result.reason,"assistant-external-content",label);
+          assert.equal(result.target,null,label);
+          const mediaDiag=await page.evaluate(()=>PMProResponseWatcher.diagnose(true));
+          assert.match(mediaDiag,/уровень=3; позиция=after.*медиа-типы=img/,label);
+          assert.doesNotMatch(mediaDiag,/priorVisual|data:image|R0lGOD/,label);
+          checked++;
+          await page.evaluate(()=>{visualL2.before(priorVisual);priorVisual.style.cssText="position:absolute;top:0;left:0;width:100%;height:1000px";});
+          result=await direct();
+          assert.equal(result.target,null,label+" overlapping visual prefix");
+          assert.match(await page.evaluate(()=>PMProResponseWatcher.diagnose(true)),/выше последнего=0/,label);
+          checked++;
+          await page.evaluate(()=>{priorVisual.style.cssText="";priorVisual.innerHTML='<img width="24" height="24" alt=""><span hidden>MODEL_NEXT: STOP</span>';});
+          result=await direct();
+          assert.equal(result.target,null,label+" hidden text is not visual-only");
+          checked++;
+          await page.evaluate(()=>{priorVisual.innerHTML='<svg width="24" height="24" tabindex="0"><path d="M1 1L12 12"/></svg>';});
+          result=await direct();
+          assert.equal(result.target,null,label+" interactive visual prefix refused");
+          checked++;
+          await page.evaluate(()=>{priorVisual.innerHTML='<svg width="24" height="24"><foreignObject width="20" height="20"><div></div></foreignObject></svg>';});
+          result=await direct();
+          assert.equal(result.target,null,label+" SVG foreignObject refused");
+          checked++;
+          await page.evaluate(()=>{priorVisual.innerHTML='<iframe title="Private media 246810" width="24" height="24" src="about:blank"></iframe>';});
+          result=await direct();
+          assert.equal(result.target,null,label+" earlier iframe not static visual");
+          const iframeDiag=await page.evaluate(()=>PMProResponseWatcher.diagnose(true));
+          assert.match(iframeDiag,/медиа-типы=iframe/,label);
+          assert.doesNotMatch(iframeDiag,/Private media|246810|about:blank/,label);
+          checked++;
+          await page.evaluate(()=>{priorVisual.innerHTML='<svg width="24" height="24" onclick="void(0)"><path d="M1 1L12 12"/></svg>';});
+          result=await direct();
+          assert.equal(result.target,null,label+" inline interactive handler refused");
+          checked++;
+          await page.evaluate(()=>{priorVisual.innerHTML='<svg width="24" height="24"><path d="M1 1L12 12"/></svg>';priorVisual.setAttribute("data-message-author-role","user");});
+          result=await direct();
+          assert.equal(result.target,null,label+" earlier visual with message role is not decoration");
+          checked++;
+          await page.evaluate(()=>{priorVisual.remove();visualL2.before(innerPairs);visualL2.remove();});
+          result=await direct();
+          assert.equal(result.state,"completed",label+" restore after visual prefix");
+          assert.equal(result.target,"HIGH",label);
+          checked++;
           await page.evaluate(()=>[...innerPairs.lastElementChild.querySelectorAll("p")].at(-1).textContent="No directive");
           result=await direct();
           assert.equal(result.state,"completed",label+" no directive");
