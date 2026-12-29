@@ -60,5 +60,8 @@ class BrowserModelPolicyTest {
   assertNull(BrowserModelPolicy.safeReport(report.replace("copy=5","copy=100")))
   assertNull(BrowserModelPolicy.safeReport(report.replace("no-confirmed-transcript","https://example.org/c/private")))
   assertNull(BrowserModelPolicy.safeReport(report.replace("user=0","user=123")))
+  val direct=report.replace("source=none","source=assistant-only").replace("no-confirmed-transcript","assistant-external-content")
+  assertEquals(direct,BrowserModelPolicy.safeReport(direct))
+  assertNull(BrowserModelPolicy.safeReport(direct.replace("assistant-external-content","private arbitrary text")))
  }
 }

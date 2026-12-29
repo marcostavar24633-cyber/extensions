@@ -1,4 +1,4 @@
-/* Shared transcript discovery/read port, Chrome 0.3.5 51deb6d586b827bddad01585510b6f8d9daec703. Native session owns polling. */
+/* Legacy transcript reader retained; independent assistant panel fallback ported from Chrome 0.4.2 de1cb30e690b1e15d637283b1065ed2a6769fa42. Native session owns polling. */
 /* Local, opt-in MODEL_NEXT reading. Never sends or stores conversation contents. */
 (() => {
   "use strict";
@@ -742,28 +742,172 @@
     let hash=2166136261;for(let i=0;i<text.length;i++)hash=Math.imul(hash^text.charCodeAt(i),16777619);
     return {state:"completed",user:key(user),userNode,container,reply,node:last,source,stamp:text.length+":"+String(hash>>>0),target,signal,completionRoot:completionRoots.get(last)||last,parts,reason:unsafe?"directive-in-quote-code-or-control":null};
   }
-  const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.reply===b.reply&&(a.reply!==null||a.node===b.node)&&a.user===b.user&&a.stamp===b.stamp&&a.target===b.target&&(a.source!=="structure"||b.source==="structure"&&a.node===b.node&&a.container===b.container&&a.userNode===b.userNode&&a.completionRoot===b.completionRoot&&a.parts.length===b.parts.length&&a.parts.every((p,i)=>p===b.parts[i]));
+  // Independent assistant-panel reader. Never assign a role to prompts,
+  // borrow a prior directive, click page actions, or persist conversation text.
+  function latestSnapshot(duringSelection=false){
+    const legacy=snapshot(duringSelection);
+    if(legacy.state==="completed"||legacy.user||!active()||
+      discovery.source!=="none"||["ambiguous-main","ambiguous-transcript","grouped-transcript-ambiguous","structure-budget"].includes(discovery.reason))return legacy;
+    const eligible=visible,stats={bars:0,reason:"assistant-panel-missing",external:null,externalAccepted:0};
+    discovery.direct=stats;
+    const fail=reason=>{stats.reason=reason;return {...legacy,reason,source:"assistant-only",target:null};};
+    const mains=[...document.querySelectorAll(mainSelector)].filter(e=>eligible(e)&&!e.parentElement?.closest(mainSelector));
+    if(mains.length!==1)return legacy;
+    const scope=mains[0],controls=actions(scope,eligible),bars=new Map();
+    if(controls.length>1200)return fail("assistant-panel-budget");
+    const labelSignal=e=>{
+      const a=actions(e,eligible),n=k=>a.filter(x=>x.kind===k&&x.proof==="label").length;
+      if(a.some(x=>["edit","edit-message","stop"].includes(x.kind))||
+        ["rate","up","down","copy","voice"].some(k=>a.filter(x=>x.kind===k).length>1))return null;
+      return n("rate")===1||n("up")===1||n("down")===1?"rating":
+        n("copy")===1&&n("voice")===1?"copy+voice":null;
+    };
+    for(const x of controls){
+      if(x.proof!=="label"||!["rate","up","down","copy","voice"].includes(x.kind))continue;
+      let best=null,signal=null;
+      for(let e=x.b.parentElement,i=0;e&&e!==scope&&i<8;e=e.parentElement,i++){
+        if(e.querySelectorAll(controlSelector).length>12||contentPresent(e))break;
+        const v=labelSignal(e);if(v){best=e;signal=v;}
+      }
+      if(best)bars.set(best,signal);
+    }
+    const ordered=[...bars.keys()].sort((a,b)=>a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
+    stats.bars=ordered.length;
+    if(ordered.length<2||ordered.length>120||ordered.some((a,i)=>ordered.some((b,j)=>i!==j&&a.contains(b))))return fail("assistant-panel-count");
+    const common=nodes=>{for(let e=nodes[0],i=0;e&&i<36;e=e.parentElement,i++)if(nodes.every(n=>e.contains(n)))return e;return null;};
+    const branch=(parent,node)=>{for(let e=node,i=0;e&&i<36;e=e.parentElement,i++)if(e.parentElement===parent)return e;return null;};
+    const parent=common(ordered);
+    if(!parent||parent===scope||blocked(parent,outside)||parent.querySelector("textarea,[contenteditable],nav,form,dialog,iframe"))
+      return fail("assistant-transcript-boundary");
+    const rows=ordered.map(a=>branch(parent,a));
+    if(rows.some(r=>!r)||new Set(rows).size!==rows.length)return fail("assistant-competing-panels");
+    const bodyText=e=>eligible(e)&&contentPresent(e);
+    const meaningful=e=>eligible(e)&&(contentPresent(e)||e.matches(controlSelector+",img,svg,canvas,video,iframe")||e.querySelector(controlSelector+",img,svg,canvas,video,iframe"));
+    const bare=e=>[...e.childNodes].some(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim());
+    const lastRow=rows.at(-1);
+    if(bare(parent)||[...parent.children].slice([...parent.children].indexOf(lastRow)+1).some(meaningful))
+      return fail("assistant-unconfirmed-tail");
+    // No competing chat-like content outside the transcript. A separate
+    // visible composer and strictly identified static UI landmarks are
+    // allowed, never unknown text, interactive controls, or media.
+    const externalMedia="iframe,img,svg,canvas,video,audio,object,embed";
+    const externalInteractive=controlSelector+",a,input,select,textarea,form,[contenteditable],[tabindex],[role=link],[role=menu],[role=dialog]";
+    const externalTurn=roles+",article,[data-turn-id],[data-testid^='conversation-turn-'],.markdown,.prose";
+    const contains=(n,selector)=>n.matches(selector)||!!n.querySelector(selector);
+    const chromeText=n=>clean(n).replace(/\s+/g," ");
+    const labelLandmark=(n,position)=>{
+      const tag=n.tagName.toLowerCase(),roleValue=n.getAttribute("role");
+      if(position==="before"&&(tag==="header"&&(!roleValue||roleValue==="banner")||tag==="div"&&roleValue==="banner"))return "banner";
+      if(position==="after"&&(tag==="footer"&&(!roleValue||roleValue==="contentinfo")||tag==="div"&&roleValue==="contentinfo"))return "contentinfo";
+      return null;
+    };
+    function staticChrome(n,position){
+      const kind=labelLandmark(n,position);
+      if(!kind||contains(n,externalMedia)||contains(n,externalInteractive)||contains(n,externalTurn))return false;
+      const kids=[...n.querySelectorAll("*")];
+      if(kids.length>12||[n,...kids].some(x=>x.shadowRoot||x.hasAttribute("aria-hidden")||x.hasAttribute("hidden")||x.hasAttribute("inert")||x!==n&&!/^(DIV|SPAN|P|SMALL|STRONG|B|EM|I|BR)$/.test(x.tagName)))return false;
+      const raw=n.textContent||"",rendered=n.innerText||"";
+      if(raw.length>256||rendered.length>256||chromeText(raw)!==chromeText(rendered))return false;
+      const phrase=chromeText(rendered);
+      return kind==="banner"?phrase==="chatgpt":new Set([
+        "chatgpt can make mistakes. check important info.",
+        "chatgpt может допускать ошибки. проверяйте важную информацию.",
+        "chatgpt может ошибаться. проверяйте важную информацию."
+      ]).has(phrase);
+    }
+    function externalShape(n,position,level){
+      const t=n.tagName.toLowerCase(),r=n.getAttribute("role");
+      // Only fixed names and bounded counts: never return page text,
+      // URL, raw attributes, selectors, IDs or DOM coordinates.
+      const tag=["div","section","aside","header","footer","nav","main","article","span","p","iframe","button","form"].includes(t)?t:"other";
+      const landmark=["banner","contentinfo","navigation","complementary","region","status","alert","dialog","main"].includes(r)?r:"none-or-other";
+      return {level,position,tag,landmark,text:contentPresent(n)?1:0,controls:Math.min(99,n.querySelectorAll(controlSelector).length+(n.matches(controlSelector)?1:0)),media:contains(n,externalMedia)?1:0,turn:contains(n,externalTurn)?1:0,interactive:contains(n,externalInteractive)?1:0};
+    }
+    for(let e=parent,i=0;e!==scope;e=e.parentElement){
+      if(++i>36||!e.parentElement||bare(e.parentElement))return fail("assistant-transcript-boundary");
+      const siblings=[...e.parentElement.children],index=siblings.indexOf(e);
+      for(let j=0;j<siblings.length;j++){
+        const n=siblings[j];
+        if(n===e||!meaningful(n)||n.matches("textarea,[contenteditable=true],[contenteditable=plaintext-only]")||n.querySelector("textarea,[contenteditable=true],[contenteditable=plaintext-only]"))continue;
+        const position=j<index?"before":"after";
+        if(staticChrome(n,position)){stats.externalAccepted++;continue;}
+        stats.external=externalShape(n,position,i);
+        return fail("assistant-external-content");
+      }
+    }
+    const relPath=(root,node)=>{
+      const result=[];for(let e=node,i=0;e&&e!==root&&i<36;e=e.parentElement,i++){
+        if(!e.parentElement)return null;
+        result.unshift(e.tagName+":"+[...e.parentElement.children].indexOf(e));
+        if(e.parentElement===root)return result.join("/");
+      }return null;
+    };
+    const hasControl=e=>e.matches(controlSelector)||!!e.querySelector(controlSelector);
+    const localBody=(row,bar)=>{
+      let candidate=null;
+      // Collect exactly one nearest body branch before the verified bar.
+      // Any later visible content is unsafe, even above the nearest ancestor.
+      for(let e=bar,i=0;e!==row;e=e.parentElement){
+        if(++i>36||!e.parentElement||bare(e.parentElement))return null;
+        const siblings=[...e.parentElement.children].filter(meaningful),index=siblings.indexOf(e);
+        if(index<0||siblings.slice(index+1).length)return null;
+        const before=siblings.slice(0,index);
+        if(candidate){if(before.some(n=>!hasControl(n)))return null;continue;}
+        const text=before.filter(bodyText);
+        if(text.length){candidate=text.at(-1);if(before.at(-1)!==candidate||before.slice(0,-1).some(n=>!hasControl(n)))return null;}
+      }
+      if(!candidate)return null;
+      // A broad branch can contain prompt controls plus a separate final
+      // body. Descend only across explicit control-bearing boundaries.
+      for(let i=0;hasControl(candidate);i++){
+        if(i>=12||bare(candidate))return null;
+        const kids=[...candidate.children].filter(meaningful),tail=kids.at(-1);
+        if(!tail||!bodyText(tail)||kids.slice(0,-1).some(n=>!hasControl(n)))return null;
+        if(kids.length===1&&hasControl(tail)===false)return null;
+        candidate=tail;
+      }
+      if(!bodyText(candidate)||candidate.querySelector("iframe,canvas,video,img,textarea,[contenteditable]"))return null;
+      const barRect=bar.getBoundingClientRect(),r=candidate.getBoundingClientRect();
+      if(r.width<=0||r.height<=0||r.bottom>barRect.top+1||r.left>barRect.left+Math.max(24,row.getBoundingClientRect().width*.12))return null;
+      return candidate;
+    };
+    const a=ordered.at(-1),b=ordered.at(-2),row=lastRow,previous=rows.at(-2),part=localBody(row,a),other=localBody(previous,b);
+    if(!part||!other||relPath(row,a)!==relPath(previous,b)||relPath(row,part)!==relPath(previous,other))
+      return fail("assistant-local-body-unconfirmed");
+    if(busy(part,eligible)||busy(a,eligible))return fail("assistant-generating");
+    const text=part.innerText;
+    if(typeof text!=="string"||!text.trim()||text.length>100000)return fail("assistant-empty-body");
+    const parsed=PMProRecommendation.parse(text);
+    const unsafe=parsed&&[part,...part.querySelectorAll(excluded+",button,[role=button]")].some(e=>
+      e.matches(excluded+",button,[role=button]")&&/MODEL_NEXT:/.test(e.textContent||""));
+    let hash=2166136261;for(let i=0;i<text.length;i++)hash=Math.imul(hash^text.charCodeAt(i),16777619);
+    detected.set(part,"assistant");
+    stats.reason="ok";discovery.reason="ok";discovery.source="assistant-only";discovery.layout="assistant-local-panel";
+    return {state:"completed",source:"assistant-only",user:null,container:parent,row,reply:nodeKey(part),node:part,
+      completionRoot:a,parts:[part],stamp:text.length+":"+String(hash>>>0),target:unsafe?null:parsed,signal:"toolbar-"+bars.get(a),reason:unsafe?"directive-in-quote-code-or-control":null};
+  }
+  const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.reply===b.reply&&(a.reply!==null||a.node===b.node)&&a.user===b.user&&a.stamp===b.stamp&&a.target===b.target&&a.source===b.source&&(!["structure","assistant-only"].includes(a.source)||a.row===b.row&&a.node===b.node&&a.container===b.container&&a.userNode===b.userNode&&a.completionRoot===b.completionRoot&&a.parts.length===b.parts.length&&a.parts.every((p,i)=>p===b.parts[i]));
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   async function read(){
-    const href=location.href,a=snapshot();
+    const href=location.href,a=latestSnapshot();
     if(a.state!=="completed")return a;
     await sleep(1100);
-    const b=snapshot();
+    const b=latestSnapshot();
     return location.href===href&&same(a,b)?b:{state:"unconfirmed"};
   }
   // Explicit diagnostics only: static reason codes and bounded counts, no message text,
   // identity, address, DOM class, attributes, clipboard access, or content fingerprint.
-  const diagnosticReasons=new Set(["ambiguous-main","ambiguous-order","ambiguous-semantic-turns","anchor-after-toolbar-text","anchor-assistant-body","anchor-body-overlap","anchor-budget","anchor-direct-pair-text","anchor-extra-pair-content","anchor-extra-transcript-row","anchor-inner-no-body","anchor-inner-not-repeated","anchor-inner-unbounded-text","anchor-inner-user-body","anchor-inner-user-endpoints","anchor-inner-user-overlap","anchor-lifted-after-toolbar","anchor-lifted-before-user","anchor-lifted-endpoints","anchor-lifted-no-text-box","anchor-lifted-not-repeated","anchor-lifted-overlap","anchor-missing","anchor-order-conflict","anchor-outside-pair-content","anchor-pair-boundary","anchor-pair-order","anchor-row-boundary","anchor-too-few-pairs","anchor-transcript-boundary","anchor-unbounded-text","anchor-user-body","anchor-user-overlap","assistant-action-anchor-missing","assistant-turn-not-visible","between","completion-marker-missing","directive-in-quote-code-or-control","grouped-transcript-ambiguous","no-confirmed-transcript","none","not-scanned","ok","other","structure-budget","tab-not-active","transcript-boundary-not-found","turn-role-not-recognized","unknown-sibling","unknown-streaming-tail"]);
+  const diagnosticReasons=new Set(["assistant-panel-missing","assistant-panel-budget","assistant-panel-count","assistant-transcript-boundary","assistant-competing-panels","assistant-unconfirmed-tail","assistant-external-content","assistant-local-body-unconfirmed","assistant-generating","assistant-empty-body", "ambiguous-main","ambiguous-order","ambiguous-semantic-turns","anchor-after-toolbar-text","anchor-assistant-body","anchor-body-overlap","anchor-budget","anchor-direct-pair-text","anchor-extra-pair-content","anchor-extra-transcript-row","anchor-inner-no-body","anchor-inner-not-repeated","anchor-inner-unbounded-text","anchor-inner-user-body","anchor-inner-user-endpoints","anchor-inner-user-overlap","anchor-lifted-after-toolbar","anchor-lifted-before-user","anchor-lifted-endpoints","anchor-lifted-no-text-box","anchor-lifted-not-repeated","anchor-lifted-overlap","anchor-missing","anchor-order-conflict","anchor-outside-pair-content","anchor-pair-boundary","anchor-pair-order","anchor-row-boundary","anchor-too-few-pairs","anchor-transcript-boundary","anchor-unbounded-text","anchor-user-body","anchor-user-overlap","assistant-action-anchor-missing","assistant-turn-not-visible","between","completion-marker-missing","directive-in-quote-code-or-control","grouped-transcript-ambiguous","no-confirmed-transcript","none","not-scanned","ok","other","structure-budget","tab-not-active","transcript-boundary-not-found","turn-role-not-recognized","unknown-sibling","unknown-streaming-tail"]);
   const reasonCode=value=>diagnosticReasons.has(value)?value:"other";
   function summary(){
-    const s=snapshot(),mains=[...document.querySelectorAll(mainSelector)].filter(e=>visible(e)&&!e.parentElement?.closest(mainSelector));
+    const s=latestSnapshot(),mains=[...document.querySelectorAll(mainSelector)].filter(e=>visible(e)&&!e.parentElement?.closest(mainSelector));
     const scope=mains.length===1?mains[0]:null;
     const controls=scope?openScopes(scope,visible).flatMap(root=>actions(root,visible,true)):[];
     const n=x=>Math.min(99,x);
     const count=k=>n(controls.filter(x=>x.kind===k).length);
     const state=["inactive","waiting","generating","unconfirmed","completed"].includes(s.state)?s.state:"unconfirmed";
-    const source=["none","semantic","manual","structure"].includes(discovery.source)?discovery.source:"none";
-    const primary=reasonCode(s.discovery||s.reason||discovery.reason||"none");
+    const source=["none","semantic","manual","structure","assistant-only"].includes(s.source)?s.source:"none";
+    const primary=reasonCode(s.reason||s.discovery||discovery.reason||"none");
     const anchor=reasonCode(discovery.anchor?.reason||"none");
     return "RESPONSE: "+state+"; source="+source+"; reason="+primary+"; anchor="+anchor+
       "; user="+Number(!!s.user)+"; reply="+Number(!!s.reply)+"; complete="+Number(!!s.signal)+
@@ -771,5 +915,5 @@
       "; role="+n(scope?.querySelectorAll(roles).length||0)+"; copy="+count("copy")+
       "; edit="+n(count("edit")+count("edit-message"))+"; stop="+count("stop");
   }
-  globalThis.PMProResponseWatcher=Object.freeze({snapshot,read,same,summary});
+  globalThis.PMProResponseWatcher=Object.freeze({snapshot,latestSnapshot,read,same,summary});
 })();
