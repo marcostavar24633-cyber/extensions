@@ -10,7 +10,7 @@ permissions:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
         with:
@@ -19,17 +19,22 @@ jobs:
         with:
           node-version: '22'
       - run: node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/recommendation.test.cjs
+      - run: node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/ocr-result.test.cjs
+      - run: node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/visual-gates.test.cjs
+      - run: node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/visual-background.test.cjs
       - run: node --test PROJECT-MANAGER-PRO/chrome-model-pilot/tests/update-core.test.cjs
       - run: python3 -m unittest discover -s PROJECT-MANAGER-PRO/chrome-model-pilot/windows-updater -p "test_*.py"
       - run: |
-          npm install --no-save --ignore-scripts playwright@1.62.1
+          npm install --no-save --ignore-scripts playwright@1.62.1 tesseract.js@7.0.0 tesseract.js-core@7.0.0 @tesseract.js-data/eng@1.0.0
           npx playwright install --with-deps chromium
           export CHROMIUM_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          python3 PROJECT-MANAGER-PRO/chrome-model-pilot/build.py chrome-pilot-dist
+          node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/ocr-installed.test.cjs chrome-pilot-dist
+          node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/visual-geometry.test.cjs
           node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/timing-settings.test.cjs
           node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/model-picker.test.cjs
           node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/geometry-matrix.test.cjs
           node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/combined-cycle.test.cjs
-      - run: python3 PROJECT-MANAGER-PRO/chrome-model-pilot/build.py chrome-pilot-dist
       - uses: actions/upload-artifact@v4
         with:
           name: chrome-model-pilot-unpacked-test-only

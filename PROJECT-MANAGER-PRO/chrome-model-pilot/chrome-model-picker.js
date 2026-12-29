@@ -576,7 +576,7 @@
     if(!evt?.isTrusted||continueSession?.active()||!allowed()||quickBusy||pending||teaching||!context())return null;
     const e=editor(),href=location.href;
     if(!e||!safeEditor(e)||editorAudit().reason==="unique-scoped-editor-among-empty-fields")return null;
-    let stopped=false,armed=false,idleAt=0,idleKind=null,inFlight=false,attemptAt=0,count=0,timer=null,manualUntil=0,editEpoch=0;
+    let stopped=false,armed=false,idleAt=0,idleKind=null,inFlight=false,attemptAt=0,count=0,timer=null,manualUntil=0,editEpoch=0,generationAt=0;
     const bound=()=>!stopped&&allowed()&&location.href===href&&context()&&e.isConnected;
     const valid=()=>bound()&&!paused()&&editor()===e&&
       editorAudit().reason!=="unique-scoped-editor-among-empty-fields"&&!pending&&!teaching&&!all(document,menus).length&&!hasAttachments(e);
@@ -595,7 +595,7 @@
     const manualInput=event=>{
       if(!event.isTrusted||!(event.target===e||e.contains(event.target))||quickBusy)return;
       editEpoch++;manualUntil=performance.now()+Math.max(1000,Math.min(300000,Number(manualDelay())||5000));
-      armed=false;idleAt=0;idleKind=null;
+      armed=false;idleAt=0;idleKind=null;generationAt=0;
       report("Автопродолжение: пауза ручного ввода.",true,count);
     };
     async function step(){
@@ -603,12 +603,12 @@
       if(!bound()){stop("Автопродолжение остановлено: контекст не подтверждён.");return;}
       if(!valid()){
         // No replay of a completion that occurred during a transient ambiguity.
-        armed=false;idleAt=0;idleKind=null;
+        armed=false;idleAt=0;idleKind=null;generationAt=0;
         if(attemptAt&&performance.now()-attemptAt>15000){stop("Новая генерация не подтверждена. Повторной отправки нет.");return;}
         report("Автопродолжение: пауза, жду подтверждённый редактор и новую генерацию.",true,count);return;
       }
       const state=completionState(e);
-      if(state.generating){armed=true;idleAt=0;idleKind=null;attemptAt=0;report("Автопродолжение: ожидаю завершения ответа.",true,count);return;}
+      if(state.generating){if(!armed)generationAt=performance.now();armed=true;idleAt=0;idleKind=null;attemptAt=0;report("Автопродолжение: ожидаю завершения ответа.",true,count);return;}
       if(attemptAt){
         if(performance.now()-attemptAt>15000)stop("Новая генерация не подтверждена. Повторной отправки нет.");
         return;
@@ -629,7 +629,7 @@
       try{
         const epoch=editEpoch;
         const prepareGuard=()=>bound()&&editor()===e&&editEpoch===epoch&&!teaching&&!quickBusy&&!hasAttachments(e)&&!all(document,stopControls).length&&!clean(e.value??e.innerText);
-        const plan=await prepare(prepareGuard);
+        const plan=await prepare(prepareGuard,generationAt);
         if(stopped)return;
         if(editEpoch!==epoch){report("Автопродолжение: ручной ввод, жду новую генерацию.",true,count);return;}
         if(!plan?.ok){stop(plan?.message||"Автопродолжение: модель не подтверждена; отправки нет.");return;}

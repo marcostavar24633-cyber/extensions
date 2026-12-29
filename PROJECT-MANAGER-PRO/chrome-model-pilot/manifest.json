@@ -1,9 +1,9 @@
 {
   "manifest_version": 3,
   "name": "AutoClick Pro — Chrome MODEL_NEXT (pilot)",
-  "version": "0.4.14",
-  "description": "Выбор модели, автопрокрутка и команды по явному клику в активном ChatGPT.",
-  "minimum_chrome_version": "114",
+  "version": "0.4.15",
+  "description": "Автовыбор модели, автопродолжение и локальное резервное OCR по явному разрешению.",
+  "minimum_chrome_version": "116",
   "content_scripts": [
     {
       "matches": [
@@ -14,6 +14,7 @@
         "recommendation.js",
         "response-watcher.js",
         "chat-scroll.js",
+        "visual-reader.js",
         "panel.js"
       ],
       "run_at": "document_idle",
@@ -21,7 +22,9 @@
     }
   ],
   "permissions": [
-    "storage"
+    "storage",
+    "activeTab",
+    "offscreen"
   ],
   "optional_host_permissions": [
     "https://api.github.com/*"
@@ -34,10 +37,13 @@
     "open_in_tab": true
   },
   "action": {
-    "default_title": "AutoClick Pro — обновления"
+    "default_title": "AutoClick Pro — включить/отключить OCR в текущем чате"
   },
   "optional_permissions": [
     "downloads",
     "nativeMessaging"
-  ]
+  ],
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'; worker-src 'self'; connect-src 'self' https://api.github.com"
+  }
 }

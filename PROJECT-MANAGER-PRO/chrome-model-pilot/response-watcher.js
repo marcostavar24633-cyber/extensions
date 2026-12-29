@@ -1238,15 +1238,9 @@
   }
   const follows=(a,b)=>!!(a&&b&&a!==b&&a.isConnected&&b.isConnected&&!a.contains(b)&&!b.contains(a)&&(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING));
   function continuationBase(){return {href:location.href,snapshot:latestSnapshot(),marks:continuationBars()};}
-  function continuationSnapshot(base,during=false){
+  function continuationFrame(base,marks=continuationBars()){
     if(!base||base.href!==location.href||!active())return null;
-    const s=latestSnapshot(during),old=base.snapshot,marks=continuationBars();
-    // Normal DOM route: the prior confirmed message must still precede a
-    // different newly completed message; never reuse a changed old node.
-    if(s.state==="completed"&&old?.state==="completed"&&old.node&&s.node&&
-      follows(old.node,s.node)&&old.container===s.container&&
-      (!old.user||s.user&&s.user!==old.user))return {...s,continuationSource:"dom"};
-    const prev=base.marks;
+    const prev=base?.marks;
     if(!prev||!marks||prev.main!==marks.main||!follows(prev.bar,marks.bar))return null;
     const editor=globalThis.PMProModelPicker?.modelReadiness?.().composerNode;
     const edit=marks.edits.at(-1);
@@ -1259,6 +1253,76 @@
     while(row.parentElement!==common){row=row.parentElement;if(!row)return null;}
     if(row.contains(edit)||row.contains(prev.bar)||blocked(row,outside)||semanticRole(row)==="user"||[...row.querySelectorAll(roles)].some(e=>semanticRole(e)==="user")||row.querySelector("[contenteditable],textarea,form,iframe,dialog")||
       actions(row,visible,true).some(a=>["edit","edit-message","stop"].includes(a.kind)))return null;
+    return {row,edit,bar:marks.bar,editor};
+  }
+  // Nominate a single, fully visible last line from a newly appended local
+  // assistant row. The OCR path does not choose a region by matching words.
+  // No screenshot for an already confirmed DOM answer, ambiguous transcript,
+  // user content, code/quotes, multiple directives or covered/offscreen lines.
+  function visualTail(base,forCapture=true){
+    if(!base||base.href!==location.href||!active())return null;
+    const s=latestSnapshot(!forCapture);
+    if(s.state==="completed"||!["assistant-local-body-unconfirmed","assistant-unconfirmed-tail","assistant-external-content","assistant-empty-body","turn-role-not-recognized"].includes(s.reason))return null;
+    const frame=continuationFrame(base);
+    if(!frame)return null;
+    const {row,bar,edit,editor}=frame,walker=document.createTreeWalker(row,NodeFilter.SHOW_TEXT);
+    // Reject a meaningful unknown tail before the verified composer. A
+    // later user request without an Edit control is not safe to read past.
+    const main=bar.closest(mainSelector),tailWalker=document.createTreeWalker(main,NodeFilter.SHOW_TEXT);
+    let t,tailCount=0;
+    while((t=tailWalker.nextNode())){
+      if(++tailCount>5000)return null;
+      if(t.nodeValue.trim()&&follows(bar,t)&&follows(t,editor)&&visible(t.parentElement)&&!t.parentElement.closest(controlSelector+",script,style,[hidden],[aria-hidden=true],.sr-only,.visually-hidden"))return null;
+    }
+    if([...main.querySelectorAll("img,svg,video,canvas,iframe,audio,object,embed")].some(e=>visible(e)&&follows(bar,e)&&follows(e,editor)&&!e.closest(controlSelector)))return null;
+    let last=null,n,visited=0;
+    while((n=walker.nextNode())){
+      if(++visited>1200)return null;
+      const p=n.parentElement;
+      if(!n.nodeValue.trim()||!p||!visible(p)||p.closest(controlSelector+",script,style,[hidden],[aria-hidden=true],.sr-only,.visually-hidden"))continue;
+      if(bar.contains(p))continue;
+      if(!follows(n,bar))return null;
+      last=n;
+    }
+    if(!last||last.parentElement.closest(excluded+",[role=link],li,table,svg,button,[role=button]"))return null;
+    const block=last.parentElement.closest("p,div");
+    if(!block||block===row||!row.contains(block)||block.contains(bar)||block.querySelector(excluded+",button,[role=button],img,svg,video,iframe,[role=link]"))return null;
+    if([...row.querySelectorAll("img,svg,video,canvas,iframe,audio,object,embed")].some(e=>visible(e)&&!bar.contains(e)&&follows(block,e)&&follows(e,bar)))return null;
+    const text=block.innerText;
+    if(!text.trim()||text.length>160||(row.innerText.match(/MODEL_NEXT:/g)||[]).length>1)return null;
+    let hash=2166136261;for(let i=0;i<text.length;i++)hash=Math.imul(hash^text.charCodeAt(i),16777619);
+    const result={row,bar,edit,editor,block,stamp:text.length+":"+(hash>>>0)};
+    if(!forCapture)return result;
+    if(window.visualViewport&&(Math.abs(visualViewport.scale-1)>0.01||visualViewport.offsetLeft||visualViewport.offsetTop))return null;
+    const range=document.createRange();range.selectNodeContents(block);
+    const rects=[...range.getClientRects()].filter(r=>r.width>0&&r.height>0);
+    if(!rects.length||rects.length>30)return null;
+    const x=Math.floor(Math.min(...rects.map(r=>r.left)))-2,y=Math.floor(Math.min(...rects.map(r=>r.top)))-2;
+    const right=Math.ceil(Math.max(...rects.map(r=>r.right)))+2,bottom=Math.ceil(Math.max(...rects.map(r=>r.bottom)))+2;
+    const w=right-x,h=bottom-y,br=bar.getBoundingClientRect();
+    // All fragments must occupy one line, not a wrapped paragraph or a
+    // selected substring. A compact gap to the confirmed toolbar is required.
+    if(Math.max(...rects.map(r=>r.top))>=Math.min(...rects.map(r=>r.bottom))||w<40||w>650||h<8||h>64||x<0||y<0||right>innerWidth||bottom>innerHeight||br.top<bottom-2||br.top-bottom>100)return null;
+    for(const xx of [x+3,(x+right)/2,right-3])for(const yy of [y+3,(y+bottom)/2,bottom-3]){
+      const hit=document.elementFromPoint(xx,yy);
+      if(!hit||!(hit===block||block.contains(hit)))return null;
+    }
+    return {...result,rect:{x,y,w,h},viewport:{w:innerWidth,h:innerHeight}};
+  }
+  function sameVisual(a,b,geometry=false){
+    return !!(a&&b&&["row","bar","edit","editor","block","stamp"].every(k=>a[k]===b[k])&&(!geometry||a.rect&&b.rect&&a.viewport&&b.viewport&&Object.keys(a.rect).every(k=>a.rect[k]===b.rect[k])&&a.viewport.w===b.viewport.w&&a.viewport.h===b.viewport.h));
+  }
+  function continuationSnapshot(base,during=false){
+    if(!base||base.href!==location.href||!active())return null;
+    const s=latestSnapshot(during),old=base.snapshot,marks=continuationBars();
+    // Normal DOM route: the prior confirmed message must still precede a
+    // different newly completed message; never reuse a changed old node.
+    if(s.state==="completed"&&old?.state==="completed"&&old.node&&s.node&&
+      follows(old.node,s.node)&&old.container===s.container&&
+      (!old.user||s.user&&s.user!==old.user))return {...s,continuationSource:"dom"};
+    const frame=continuationFrame(base,marks);
+    if(!frame)return null;
+    const {row,edit}=frame;
     if(s.state==="completed"&&row.contains(s.node))return {...s,continuationSource:"dom"};
     // Independent final-line route. No arbitrary search across history. Only
     // a new, labelled completed toolbar with a local, standalone text block.
@@ -1503,5 +1567,5 @@
       (info.direct?.externalBlocks?.length>1?"\nДополнительные внешние блоки: "+info.direct.externalBlocks.slice(1).map(x=>x.level+"/"+x.position+"/"+x.tag+"/"+x.visualReason+"/"+x.visualRole+"/"+x.visualRoleNode+"/"+x.headerReason+"/"+x.headerKnown+"/"+x.headerTotal).join(" | "):"")+
       "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);
   }
-  globalThis.PMProResponseWatcher=Object.freeze({snapshot,latestSnapshot,read,watch,diagnose,same,beginCalibration,continuationBase,continuationSnapshot,sameContinuation});
+  globalThis.PMProResponseWatcher=Object.freeze({snapshot,latestSnapshot,read,watch,diagnose,same,beginCalibration,continuationBase,continuationSnapshot,sameContinuation,visualTail,sameVisual});
 })();
