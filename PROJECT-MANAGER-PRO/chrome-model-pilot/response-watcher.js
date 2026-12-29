@@ -936,32 +936,59 @@
     const mediaKinds=n=>["svg","img","canvas","iframe","video","audio","object","embed"].filter(tag=>contains(n,tag));
     const aboveLast=n=>{const r=n.getBoundingClientRect(),last=lastRow.getBoundingClientRect();return r.width>0&&r.height>0&&r.bottom<=last.top+1;};
     function staticVisualPrefix(n,position){
-      // A prior visual-only sibling cannot be today's last reply. Prove
-      // DOM order AND spatial separation from the final independently
-      // identified row. Never accept images inside the candidate body,
-      // interactive/embedded media, or any unknown trailing sibling.
-      if(position!=="before"||!aboveLast(n)||contains(n,externalInteractive)||contains(n,externalTurn)||
-         (n.textContent||"").trim()||!contains(n,"svg,img")||contains(n,"canvas,iframe,video,audio,object,embed"))return false;
-      const all=[n,...n.querySelectorAll("*")];
-      if(all.length>120)return false;
-      const htmlTags=new Set(["div","span","img"]);
-      const svgTags=new Set(["svg","g","path","rect","circle","ellipse","line","polyline","polygon","defs","symbol","use","clipPath","mask","linearGradient","radialGradient","stop","title","desc","pattern"]);
-      return all.every(el=>{
+      // A prior visual-only sibling is never a message source. The root
+      // must precede and lie above the final independently verified row.
+      // Permit ordinary complex SVG sprites, not just simple icon paths.
+      // All reasons are fixed enums; never expose text or raw DOM attributes.
+      const reject=(reason,nodes=0)=>({ok:false,reason,nodes});
+      if(position!=="before")return reject("visual-after");
+      if(!aboveLast(n))return reject("visual-overlap");
+      if(contains(n,externalInteractive)||contains(n,externalTurn))return reject("visual-control-or-turn");
+      if(contains(n,"canvas,iframe,video,audio,object,embed"))return reject("visual-embedded");
+      if(!contains(n,"svg,img"))return reject("visual-no-svg-img");
+      const all=[n,...n.querySelectorAll("*")],nodes=Math.min(all.length,8193);
+      if(all.length>8192)return reject("visual-budget",nodes);
+      const htmlTags=new Set(["div","span","section","p","i","b","small","strong","em","figure","picture","source","img","br","header","footer","aside"]);
+      const svgTags=new Set([
+        "svg","g","path","rect","circle","ellipse","line","polyline","polygon","defs","symbol","use","clipPath","mask",
+        "linearGradient","radialGradient","stop","title","desc","pattern","marker","filter","image","view","switch",
+        "metadata","style","text","tspan","textPath","feBlend","feColorMatrix","feComponentTransfer","feComposite",
+        "feConvolveMatrix","feDiffuseLighting","feDisplacementMap","feDistantLight","feDropShadow","feFlood","feFuncA",
+        "feFuncB","feFuncG","feFuncR","feGaussianBlur","feImage","feMerge","feMergeNode","feMorphology","feOffset",
+        "fePointLight","feSpecularLighting","feSpotLight","feTile","feTurbulence"
+      ]);
+      const svgNS="http://www.w3.org/2000/svg",htmlNS="http://www.w3.org/1999/xhtml";
+      const nonRenderingSvgText=new Set(["title","desc","metadata","style"]);
+      const visualRoles=new Set(["none","presentation","img","graphics-document","graphics-object","graphics-symbol"]);
+      // SVG may contain harmless title/desc, metadata, stylesheet or filters.
+      // Text in a visible SVG text node or in ANY HTML wrapper is still
+      // refused (including hidden spans). No external directive is accepted,
+      // not even in metadata. We never inspect image bytes or use this text.
+      const raw=n.textContent||"";
+      if(raw.length>131072)return reject("visual-text-budget",nodes);
+      if(/MODEL_NEXT\s*:/i.test(raw))return reject("visual-directive",nodes);
+      for(const el of all){
         const role=el.getAttribute("role");
-        if(el.shadowRoot||el.getAttribute("focusable")==="true"||
-           role&&!["none","presentation","img"].includes(role)||
-           el.getAttributeNames().some(a=>/^on/i.test(a)))return false;
-        return el.namespaceURI==="http://www.w3.org/2000/svg"?svgTags.has(el.localName):
-          el.namespaceURI==="http://www.w3.org/1999/xhtml"&&htmlTags.has(el.localName);
-      });
+        if(el.shadowRoot)return reject("visual-shadow",nodes);
+        if(el.getAttribute("focusable")==="true"||el.getAttributeNames().some(a=>/^on/i.test(a)))return reject("visual-handler",nodes);
+        if(role&&!visualRoles.has(role))return reject("visual-role",nodes);
+        if(el.namespaceURI===svgNS){
+          if(!svgTags.has(el.localName))return reject("visual-svg-element",nodes);
+        }else if(el.namespaceURI!==htmlNS||!htmlTags.has(el.localName))return reject("visual-wrapper",nodes);
+        for(const child of el.childNodes){
+          if(child.nodeType!==Node.TEXT_NODE||!child.textContent.trim())continue;
+          if(el.namespaceURI!==svgNS||!nonRenderingSvgText.has(el.localName))return reject("visual-text",nodes);
+        }
+      }
+      return {ok:true,reason:"visual-static",nodes};
     }
-    function externalShape(n,position,level){
+    function externalShape(n,position,level,visual){
       const t=n.tagName.toLowerCase(),r=n.getAttribute("role");
       // Only fixed names and bounded counts: never return page text,
       // URL, raw attributes, selectors, IDs or DOM coordinates.
       const tag=["div","section","aside","header","footer","nav","main","article","span","p","iframe","button","form"].includes(t)?t:"other";
       const landmark=["banner","contentinfo","navigation","complementary","region","status","alert","dialog","main"].includes(r)?r:"none-or-other";
-      return {level,position,tag,landmark,text:contentPresent(n)?1:0,controls:Math.min(99,n.querySelectorAll(controlSelector).length+(n.matches(controlSelector)?1:0)),media:contains(n,externalMedia)?1:0,mediaKinds:mediaKinds(n).join("+")||"none",aboveLast:aboveLast(n)?1:0,turn:contains(n,externalTurn)?1:0,interactive:contains(n,externalInteractive)?1:0};
+      return {level,position,tag,landmark,text:contentPresent(n)?1:0,controls:Math.min(99,n.querySelectorAll(controlSelector).length+(n.matches(controlSelector)?1:0)),media:contains(n,externalMedia)?1:0,mediaKinds:mediaKinds(n).join("+")||"none",aboveLast:aboveLast(n)?1:0,visualReason:visual.reason,visualNodes:visual.nodes,turn:contains(n,externalTurn)?1:0,interactive:contains(n,externalInteractive)?1:0};
     }
     for(let e=parent,i=0;e!==scope;e=e.parentElement){
       if(++i>36||!e.parentElement||bare(e.parentElement))return fail("assistant-transcript-boundary");
@@ -971,8 +998,9 @@
         if(n===e||!meaningful(n)||n.matches("textarea,[contenteditable=true],[contenteditable=plaintext-only]")||n.querySelector("textarea,[contenteditable=true],[contenteditable=plaintext-only]"))continue;
         const position=j<index?"before":"after";
         if(staticChrome(n,position)){stats.externalAccepted++;continue;}
-        if(staticVisualPrefix(n,position)){stats.visualPrefixAccepted++;continue;}
-        stats.external=externalShape(n,position,i);
+        const visual=staticVisualPrefix(n,position);
+        if(visual.ok){stats.visualPrefixAccepted++;continue;}
+        stats.external=externalShape(n,position,i,visual);
         return fail("assistant-external-content");
       }
     }
@@ -1239,7 +1267,7 @@
       "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0)+
       "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет")+"; внутренние пары="+info.anchor.innerPairs+"; внутренние части="+info.anchor.innerParts+"; восстановленные якоря="+(info.anchor.reused||0)+"; пересечение: пробелы="+info.anchor.overlapWhitespace+", текст="+info.anchor.overlapText+", не подтверждено="+info.anchor.overlapUnconfirmed+"; старые A без чтения="+info.anchor.latestPrefix+"; отдельные U="+info.anchor.isolatedUsers+"; визуально справа="+info.anchor.rightUsers+"; цветное облако="+info.anchor.bubbleUsers:"не требовался")+
       "\nПанели ассистента: "+(info.direct?"количество="+info.direct.bars+"; причина="+info.direct.reason+"; служебных="+info.direct.externalAccepted+"; визуальных до ответа="+info.direct.visualPrefixAccepted:"не требовалось")+
-      (info.direct?.external?"\nвнешний блок: уровень="+info.direct.external.level+"; позиция="+info.direct.external.position+"; тип="+info.direct.external.tag+"; роль="+info.direct.external.landmark+"; текст="+info.direct.external.text+"; кнопки="+info.direct.external.controls+"; медиа="+info.direct.external.media+"; медиа-типы="+info.direct.external.mediaKinds+"; выше последнего="+info.direct.external.aboveLast+"; сообщения="+info.direct.external.turn+"; интерактив="+info.direct.external.interactive:"")+
+      (info.direct?.external?"\nвнешний блок: уровень="+info.direct.external.level+"; позиция="+info.direct.external.position+"; тип="+info.direct.external.tag+"; роль="+info.direct.external.landmark+"; текст="+info.direct.external.text+"; кнопки="+info.direct.external.controls+"; медиа="+info.direct.external.media+"; медиа-типы="+info.direct.external.mediaKinds+"; выше последнего="+info.direct.external.aboveLast+"; визуальный-отказ="+info.direct.external.visualReason+"; узлов="+info.direct.external.visualNodes+"; сообщения="+info.direct.external.turn+"; интерактив="+info.direct.external.interactive:"")+
       "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);
   }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,latestSnapshot,read,watch,diagnose,same,beginCalibration});
