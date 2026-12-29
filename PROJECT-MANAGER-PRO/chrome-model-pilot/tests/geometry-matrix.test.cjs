@@ -606,6 +606,49 @@ const scripts = ["recommendation.js", "response-watcher.js"];
             await page.evaluate(()=>voiceWatcher.stop());
             checked+=4;
           }
+          // Local ownership over two independent rows; a preceding empty
+          // live status icon and unknown navigation controls cannot supply
+          // a directive or override the confirmed composer.
+          const localPair=(q,a)=>directPair(q,a,button("Озвучить текст")).replace("UNKNOWN_PROMPT_CONTROL","Редактировать сообщение");
+          await page.evaluate(markup=>{
+            setDirectFixture(markup);
+            window.fixtureComposer=document.querySelector("textarea");
+            globalThis.PMProModelPicker={modelReadiness:()=>({ready:true,generating:false,idleControl:"voice",composerNode:fixtureComposer})};
+            innerPairs.insertAdjacentHTML("beforebegin",'<header id="localNav"><button aria-label="Unknown nav one"><svg width="12" height="12"></svg></button><button aria-label="Unknown nav two"><svg width="12" height="12"></svg></button></header><div id="localStatus"><div role="status" aria-live="polite"><svg width="24" height="24"><path d="M1 1L12 12"/></svg></div></div>');
+          },localPair("Earlier prompt","Earlier reply")+localPair("MODEL_NEXT: STOP","MODEL_NEXT: HIGH"));
+          result=await direct();
+          assert.equal(result.target,"HIGH",label+" local reply "+JSON.stringify(result));
+          assert.match(await page.evaluate(()=>PMProResponseWatcher.diagnose(true)),/схема=assistant-voice-local/,label);
+          checked++;
+          await page.evaluate(()=>localStatus.insertAdjacentHTML("beforeend","<span>Unverified external directive MODEL_NEXT: STOP</span>"));
+          result=await direct();assert.notEqual(result.target,"STOP",label+" never external directive");assert.notEqual((await page.evaluate(()=>PMProResponseWatcher.latestSnapshot())).localized,true,label+" external content not isolated");checked++;
+          await page.evaluate(()=>{localStatus.lastElementChild.remove();innerPairs.insertAdjacentHTML("afterend",'<div id="localTail"><p>Unverified pending reply</p></div>');});
+          result=await direct();assert.notEqual((await page.evaluate(()=>PMProResponseWatcher.latestSnapshot())).localized,true,label+" no local tail");checked++;
+          await page.evaluate(()=>localTail.remove());
+          if(width===900&&zoom===1){
+            await page.evaluate(()=>{
+              window.localGenerating=false;window.localIdle="voice";window.localChoices=[];
+              globalThis.PMProModelPicker={modelReadiness:()=>({ready:!localGenerating,generating:localGenerating,idleControl:localIdle,composerNode:fixtureComposer})};
+              window.localWatcher=PMProResponseWatcher.watch(()=>{},async(target,guard)=>{
+                localChoices.push({target,guard:guard()});return "Подтверждено: "+target.toLowerCase();
+              },()=>false,true);
+            });
+            await page.waitForTimeout(700);
+            assert.deepEqual(await page.evaluate(()=>localChoices),[],label+" local cold start");
+            await page.evaluate(()=>{localGenerating=true;localIdle=null;innerPairs.insertAdjacentHTML("beforeend",'<div id="localPending"><p>Generating</p></div>');});
+            await page.waitForTimeout(800);
+            await page.evaluate(markup=>{localPending.remove();innerPairs.insertAdjacentHTML("beforeend",markup);localGenerating=false;localIdle="voice";},localPair("Fresh prompt","MODEL_NEXT: MEDIUM"));
+            await page.waitForTimeout(1400);
+            assert.deepEqual(await page.evaluate(()=>localChoices),[],label+" local settling delay");
+            await page.waitForFunction(()=>localChoices.length===1,{},{timeout:7000});
+            assert.deepEqual(await page.evaluate(()=>localChoices),[{target:"MEDIUM",guard:true}],label+" local scoped stop and idle");
+            await page.waitForTimeout(2300);
+            assert.equal(await page.evaluate(()=>localChoices.length),1,label+" no duplicate");
+            await page.evaluate(()=>localWatcher.stop());
+            checked+=4;
+          }
+          await page.evaluate(()=>{localStatus.remove();localNav.remove();});
+          assert.equal(await page.evaluate(()=>window.clickCount),0,label);
           console.log("PASS", label, "geometry / historical U / latest tail / assistant-only rating or copy+voice / stale, quote, pending, busy, hidden guards");
         } finally {
           await page.close();
