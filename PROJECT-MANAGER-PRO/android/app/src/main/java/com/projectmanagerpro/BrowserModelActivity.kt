@@ -10,6 +10,8 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.view.View
+import android.view.MotionEvent
+import android.view.KeyEvent
 import android.webkit.CookieManager
 import android.webkit.SslErrorHandler
 import android.webkit.WebResourceError
@@ -62,20 +64,53 @@ class BrowserModelActivity:Activity(){
  private var scrollScript:String?=null
  private var autoScroll=true
  private var scrollBusy=false
+ private val scrollIdle=ScrollIdleGate()
+ private var scrollReady=false
+ private var scrollGeneration=0L
+ private var scrollInteraction=0L
  private var lastQuickAt=-5000L
  private var scrollLabel:Button?=null
  private val prefs by lazy { getSharedPreferences("browser_model_pilot",MODE_PRIVATE) }
  private val scrollTick=object:Runnable{
   override fun run(){
    if(isDestroyed||isFinishing||!foreground)return
-   if(autoScroll && !scrollBusy && ticket==null && canAct() && browser.hasFocus()) {
-    scrollScript?.let { js ->
-     scrollBusy=true
-     browser.evaluateJavascript(js){scrollBusy=false}
-    }
-   }
+   val eligible=autoScroll&&ticket==null&&canAct()&&browser.hasFocus()&&BrowserModelPolicy.conversation(browser.url)
+   scrollReady=scrollIdle.ready(if(eligible)browser.url else null,SystemClock.elapsedRealtime())
+   updateScrollLabel()
+   if(scrollReady&&!scrollBusy)scrollOnce()
    handler.postDelayed(this,800)
   }
+ }
+ private fun updateScrollLabel(){
+  val label=if(!autoScroll)"Прокрутка: выкл" else if(scrollReady)"Прокрутка: вкл" else "Прокрутка: пауза"
+  if(scrollLabel?.text!=label)scrollLabel?.text=label
+ }
+ private fun resetScroll(){
+  scrollIdle.reset(SystemClock.elapsedRealtime());scrollReady=false;scrollGeneration++;scrollInteraction++;scrollBusy=false;updateScrollLabel()
+ }
+ private fun manualScrollActivity(held:Boolean?=null){
+  val now=SystemClock.elapsedRealtime()
+  if(held==null)scrollIdle.activity(now) else scrollIdle.touch(now,held)
+  scrollInteraction++;scrollReady=false;updateScrollLabel()
+ }
+ private fun scrollOnce(){
+  if(scrollBusy||ticket!=null||!canAct()||!browser.hasFocus()||!BrowserModelPolicy.conversation(browser.url))return
+  scrollScript?.let{js->
+   val generation=++scrollGeneration
+   scrollBusy=true
+   browser.evaluateJavascript(js){if(generation==scrollGeneration)scrollBusy=false}
+  }
+ }
+ private fun jumpToEnd(){
+  if(ticket!=null||!canAct()||!BrowserModelPolicy.conversation(browser.url))return
+  val address=browser.url
+  val stamp=epoch
+  manualScrollActivity()
+  val interaction=scrollInteraction
+  if(!browser.requestFocus())return
+  handler.postDelayed({
+   if(stamp==epoch&&interaction==scrollInteraction&&address==browser.url&&canAct())scrollOnce()
+  },150)
  }
  private fun canAct()=foreground && hasWindowFocus() && ready && !blocked &&
   !OverlayService.panelAvailable && !OverlayService.automationRunning &&
@@ -84,7 +119,7 @@ class BrowserModelActivity:Activity(){
   ::browser.isInitialized && browser.isShown && BrowserModelPolicy.chat(browser.url)
 
 
- @SuppressLint("SetJavaScriptEnabled")
+ @SuppressLint("SetJavaScriptEnabled","ClickableViewAccessibility")
  override fun onCreate(savedInstanceState:Bundle?){
   super.onCreate(savedInstanceState)
   val root=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setBackgroundColor(ProTheme.bg)}
@@ -122,10 +157,10 @@ class BrowserModelActivity:Activity(){
   actions+=smallButton(quickBar,"План","План следующих действий"){perform(BrowserModelPolicy.Command.PLAN)}
   root.addView(quickBar,-1,-2)
   val controlBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
-  scrollLabel=smallButton(controlBar,if(autoScroll)"Прокрутка: вкл" else "Прокрутка: выкл","Переключить автопрокрутку"){
+  scrollLabel=smallButton(controlBar,if(autoScroll)"Прокрутка: пауза" else "Прокрутка: выкл","Переключить автопрокрутку"){
    autoScroll=!autoScroll
    prefs.edit().putBoolean("autoScroll",autoScroll).apply()
-   scrollLabel?.text=if(autoScroll)"Прокрутка: вкл" else "Прокрутка: выкл"
+   resetScroll()
    if(autoScroll && canAct())browser.requestFocus()
   }
   autoLabel=smallButton(controlBar,autoModelText(),"Переключить наблюдение MODEL_NEXT"){
@@ -141,6 +176,7 @@ class BrowserModelActivity:Activity(){
   actions+=smallButton(nextBar,"Читать MODEL_NEXT","Прочитать завершённый ответ"){perform(BrowserModelPolicy.Command.READ_NEXT)}
   actions+=smallButton(nextBar,"Применить","Применить подтверждённый MODEL_NEXT"){perform(BrowserModelPolicy.Command.APPLY_NEXT)}
   smallButton(nextBar,"Копировать","Копировать обезличенную диагностику"){copyReport()}
+  actions+=smallButton(nextBar,"В конец","Перейти в конец чата"){jumpToEnd()}
   root.addView(nextBar,-1,-2)
   nextStatus=TextView(this).apply{setTextColor(ProTheme.muted);text=if(autoModel)"Автовыбор: наблюдение (пилот)" else "Автовыбор выключен";setPadding(8,2,8,2)}
   root.addView(nextStatus,-1,-2)
@@ -168,7 +204,7 @@ class BrowserModelActivity:Activity(){
      return true
     }
     override fun onPageStarted(view:WebView,url:String?,favicon:android.graphics.Bitmap?){
-     stopObservation();lastReport=null;ready=false;scrollBusy=false;invalidate("Загрузка…")
+     stopObservation();lastReport=null;ready=false;resetScroll();invalidate("Загрузка…")
      val host=BrowserModelPolicy.origin(url)
      originLabel.text=host?.let{"HTTPS · "+it} ?: "Неподдерживаемый адрес"
      if(host==null){blocked=true;view.stopLoading();view.visibility=View.INVISIBLE;status.text="Переход остановлен. Закройте тест.";return}
@@ -194,6 +230,22 @@ class BrowserModelActivity:Activity(){
      if(request.isForMainFrame){blocked=true;invalidate("Страница недоступна. Закройте тест.")}
     }
    }
+  }
+  // Observe only actual native user input, never consume it or synthesize gestures.
+  browser.setOnTouchListener{_,event->
+   when(event.actionMasked){
+    MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN,MotionEvent.ACTION_MOVE->manualScrollActivity(true)
+    MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL->manualScrollActivity(false)
+   }
+   false
+  }
+  browser.setOnGenericMotionListener{_,event->
+   if(event.actionMasked==MotionEvent.ACTION_SCROLL)manualScrollActivity()
+   false
+  }
+  browser.setOnKeyListener{_,_,event->
+   if(event.action==KeyEvent.ACTION_DOWN||event.action==KeyEvent.ACTION_UP)manualScrollActivity()
+   false
   }
   root.addView(browser,LinearLayout.LayoutParams(-1,0,1f))
   androidx.core.view.ViewCompat.setOnApplyWindowInsetsListener(root){v,insets->
@@ -338,17 +390,18 @@ class BrowserModelActivity:Activity(){
   invalidate(result ?: "Результат не подтверждён. Проверьте редактор и модель вручную.")
   refresh()
  }
- override fun onResume(){super.onResume();foreground=true;browser.onResume();refresh();handler.removeCallbacks(scrollTick);handler.post(scrollTick);handler.removeCallbacks(nextTick);handler.post(nextTick)}
+ override fun onResume(){super.onResume();foreground=true;browser.onResume();resetScroll();refresh();handler.removeCallbacks(scrollTick);handler.post(scrollTick);handler.removeCallbacks(nextTick);handler.post(nextTick)}
  override fun onWindowFocusChanged(hasFocus:Boolean){
   super.onWindowFocusChanged(hasFocus)
   if(::browser.isInitialized && !isDestroyed){
-   if(!hasFocus)stopObservation()
+   if(!hasFocus){stopObservation();resetScroll()}
    if(!hasFocus && ticket!=null)invalidate("Фокус изменился. Проверьте редактор и модель вручную.")
    refresh()
   }
  }
  override fun onPause(){
   foreground=false
+  resetScroll()
   handler.removeCallbacks(scrollTick)
   handler.removeCallbacks(nextTick);stopObservation()
   if(ticket!=null)invalidate("Действие прервано. Проверьте редактор и модель вручную.")
