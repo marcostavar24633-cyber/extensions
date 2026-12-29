@@ -34,20 +34,32 @@
     }
     return null;
   }
-  const IDLE_MS=10000;
   function create(report){
-    let enabled=false,paused=false,href="",timer=null,target=null,lastTop=0,lastMessage="",idleUntil=0,held=new Set();
+    let enabled=false,paused=false,href="",timer=null,target=null,lastTop=0,lastMessage="",idleSince=0,held=new Set();
+    let idleMs=PMProTiming.ms("idle"),intervalMs=PMProTiming.ms("scroll");
     const announce=s=>{if(s!==lastMessage){lastMessage=s;report(s,enabled,paused);}};
-    const stop=()=>{enabled=false;paused=false;idleUntil=0;held.clear();target=null;clearInterval(timer);timer=null;announce("Автопрокрутка: выкл");};
-    function pause(){if(!enabled)return;paused=true;idleUntil=performance.now()+IDLE_MS;announce("Автопрокрутка: пауза — через 10 сек простоя");}
+    const stop=()=>{enabled=false;paused=false;idleSince=0;held.clear();target=null;clearTimeout(timer);timer=null;announce("Автопрокрутка: выкл");};
+    const pauseStatus=()=>announce("Автопрокрутка: пауза — через "+idleMs/1000+" сек простоя");
+    function pause(){if(!enabled)return;paused=true;idleSince=performance.now();pauseStatus();}
+    function schedule(){
+      clearTimeout(timer);
+      timer=enabled?setTimeout(()=>{timer=null;try{tick();}finally{if(enabled)schedule();}},intervalMs):null;
+    }
+    function configure(idleSeconds,intervalSeconds){
+      const nextIdle=PMProTiming.ms("idle",idleSeconds),nextInterval=PMProTiming.ms("scroll",intervalSeconds);
+      const changed=idleMs!==nextIdle||intervalMs!==nextInterval;
+      idleMs=nextIdle;intervalMs=nextInterval;
+      if(enabled&&paused)pauseStatus();
+      if(enabled&&changed)schedule();
+    }
     function tick(force=false){
       if(!enabled&&!force)return false;
       if(enabled&&location.href!==href){stop();return false;}
       if(!active()||modal())return false;
-      if(paused&&!force&&(held.size||performance.now()<idleUntil))return false;
+      if(paused&&!force&&(held.size||performance.now()-idleSince<idleMs))return false;
       const e=findTarget();
       if(!e){target=null;if(enabled)announce("Автопрокрутка: ожидаю область чата");return false;}
-      target=e;if(enabled){paused=false;idleUntil=0;}const max=Math.max(0,e.scrollHeight-e.clientHeight);
+      target=e;if(enabled){paused=false;idleSince=0;}const max=Math.max(0,e.scrollHeight-e.clientHeight);
       if(max-e.scrollTop>3)e.scrollTop=max;
       lastTop=e.scrollTop;
       if(enabled)announce("Автопрокрутка: вкл");
@@ -57,7 +69,7 @@
       if(!active())return false;
       if(enabled){pause();return true;}
       enabled=true;href=location.href;lastMessage="";target=findTarget();lastTop=target?.scrollTop||0;
-      pause();timer=setInterval(()=>tick(),350);return true;
+      pause();schedule();return true;
     }
     function jump(){if(!active()||modal())return false;return tick(true);}
     function inChat(node){
@@ -89,7 +101,7 @@
       lastTop=now;
     },true);
     window.addEventListener("pagehide",stop);
-    return Object.freeze({start,stop,jump,enabled:()=>enabled,paused:()=>paused,diagnose:()=>findTarget()?"Область прокрутки: найдена":"Область прокрутки: не распознана"});
+    return Object.freeze({start,stop,jump,configure,enabled:()=>enabled,paused:()=>paused,diagnose:()=>findTarget()?"Область прокрутки: найдена":"Область прокрутки: не распознана"});
   }
   globalThis.PMProChatScroll=Object.freeze({create});
 })();

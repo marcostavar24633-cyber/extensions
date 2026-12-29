@@ -1012,11 +1012,20 @@
     const b=capture();
     return location.href===href&&same(a,b)?b:{state:"unconfirmed"};
   }
-  function watch(onStatus,onChoice,isPaused=()=>false,assistantMode=false){
+  function watch(onStatus,onChoice,isPaused=()=>false,assistantMode=false,modelDelay=()=>0){
     const capture=assistantMode?latestSnapshot:snapshot,href=location.href,baseline=capture();
     let lastUser=baseline.user,lastReply=baseline.reply,lastUserNode=baseline.userNode,lastContainer=baseline.container,baselineKnown=!!baseline.user,stable=null,stableAt=0,running=false,stopped=false,status="",pendingNodeUser=null,waitingSince=0,waitingUser=null,generationGap=null;
     let assistantBase=baseline.source==="assistant-only"&&baseline.state==="completed"?baseline:null,assistantGap=null,assistantStable=null,assistantStableAt=0;
     const announce=s=>{if(s!==status){status=s;onStatus(s);}};
+    // The preference adds to (never replaces) the existing stability gate.
+    // Read it on each sample so live edits do not restart/replay the watcher.
+    const stableEnough=(s,at)=>{
+      const extra=PMProRecommendation.supported(s.target)?PMProTiming.ms("model",modelDelay()):0;
+      const elapsed=performance.now()-at;
+      if(elapsed<1100)return false;
+      if(elapsed<1100+extra){announce("Автовыбор: подтверждённый ответ; пауза "+Math.ceil((1100+extra-elapsed)/1000)+" сек.");return false;}
+      return true;
+    };
     const stop=()=>{if(stopped)return;stopped=true;clearInterval(timer);window.removeEventListener("pagehide",stop);document.removeEventListener("visibilitychange",hidden);};
     const hidden=()=>{if(document.visibilityState!=="visible"){stop();announce("Автовыбор остановлен: вкладка скрыта.");}};
     async function step(){
@@ -1042,7 +1051,7 @@
         }
         if(!readiness?.ready){assistantStable=null;return;}
         if(!assistantStable||!same(assistantStable,s)){assistantStable=s;assistantStableAt=performance.now();return;}
-        if(performance.now()-assistantStableAt<1100)return;
+        if(!stableEnough(s,assistantStableAt))return;
         assistantBase=s;assistantGap=null;assistantStable=null;
         await applyChoice(s);return;
       }
@@ -1083,7 +1092,7 @@
       // A refused/uncertain click is still never retried.
       if(readiness&&!readiness.ready){stable=null;announce("Автовыбор: ожидаю готовность редактора.");return;}
       if(!stable||!same(stable,s)){stable=s;stableAt=performance.now();return;}
-      if(performance.now()-stableAt<1100)return;
+      if(!stableEnough(s,stableAt))return;
       lastUser=s.user;lastReply=s.reply;lastUserNode=s.userNode;lastContainer=s.container;stable=null;pendingNodeUser=null;generationGap=null;
       await applyChoice(s);
     }

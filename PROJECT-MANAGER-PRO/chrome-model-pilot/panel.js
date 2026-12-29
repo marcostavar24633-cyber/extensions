@@ -6,10 +6,10 @@
   host.id="pmp-chrome-model-pilot";
   host.style.cssText="position:fixed;top:72px;right:12px;z-index:2147483646;max-width:calc(100vw - 24px);pointer-events:auto";
   const root=host.attachShadow({mode:"closed"}), style=document.createElement("style");
-  style.textContent=`:host{font:12px/1.35 system-ui;color:#e8edf5;display:block;width:280px;max-width:calc(100vw - 24px)}*{box-sizing:border-box}button{pointer-events:auto;touch-action:manipulation}[hidden]{display:none!important}button,textarea{font:inherit;color:inherit;background:#26334c;border:1px solid #526078;border-radius:7px;padding:6px;min-width:0}button{cursor:pointer;min-height:30px}button:disabled{opacity:.48;cursor:default}button[aria-pressed=true]{background:#144e4c;border-color:#4ac0a5;color:#d6fff2}button:focus-visible,textarea:focus-visible{outline:2px solid #8bb7ff}header{display:flex;gap:5px;align-items:center;background:#152036;border:1px solid #65738a;border-radius:10px;padding:5px;box-shadow:0 5px 18px #0004}header button:first-child{flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:transparent;border:0;font-weight:600}header .handle{touch-action:none;cursor:grab;min-width:28px}section{display:grid;gap:5px;background:#152036;border:1px solid #65738a;border-radius:10px;padding:7px;margin-top:3px;width:100%;box-shadow:0 7px 24px #0005;max-height:calc(100vh - 116px);overflow:auto}.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.tools{display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px}.quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.quick button{font-size:11px;line-height:1.2;padding:5px 3px}.sub{display:grid;gap:5px;border-top:1px solid #44516a;padding-top:6px}textarea{width:100%;resize:vertical;min-height:64px;display:block;margin-top:4px}output{display:block;white-space:pre-wrap;overflow-wrap:anywhere;max-height:44px;overflow:auto;color:#d9e5f4}small{color:#bdc8da}.diagnostic{white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}.mode{font-variant-numeric:tabular-nums;color:#a5efda;font-weight:600;font-size:11px;white-space:nowrap}`;
+  style.textContent=`:host{font:12px/1.35 system-ui;color:#e8edf5;display:block;width:280px;max-width:calc(100vw - 24px)}*{box-sizing:border-box}button{pointer-events:auto;touch-action:manipulation}[hidden]{display:none!important}button,textarea,input[type=number]{font:inherit;color:inherit;background:#26334c;border:1px solid #526078;border-radius:7px;padding:6px;min-width:0}button{cursor:pointer;min-height:30px}button:disabled{opacity:.48;cursor:default}button[aria-pressed=true]{background:#144e4c;border-color:#4ac0a5;color:#d6fff2}button:focus-visible,textarea:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #8bb7ff}header{display:flex;gap:5px;align-items:center;background:#152036;border:1px solid #65738a;border-radius:10px;padding:5px;box-shadow:0 5px 18px #0004}header button:first-child{flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:transparent;border:0;font-weight:600}header .handle{touch-action:none;cursor:grab;min-width:28px}section{display:grid;gap:5px;background:#152036;border:1px solid #65738a;border-radius:10px;padding:7px;margin-top:3px;width:100%;box-shadow:0 7px 24px #0005;max-height:calc(100vh - 116px);overflow:auto}.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.tools{display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px}.quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.quick button{font-size:11px;line-height:1.2;padding:5px 3px}.sub{display:grid;gap:5px;border-top:1px solid #44516a;padding-top:6px}textarea{width:100%;resize:vertical;min-height:64px;display:block;margin-top:4px}output{display:block;white-space:pre-wrap;overflow-wrap:anywhere;max-height:44px;overflow:auto;color:#d9e5f4}small{color:#bdc8da}.diagnostic{white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}.timing summary{cursor:pointer;padding:7px 0;font-weight:600}.timing-grid{display:grid;gap:8px}.timing-row{display:grid;grid-template-columns:minmax(0,1fr) 78px 20px;align-items:center;gap:5px}.timing-row input{width:100%;text-align:right;font-variant-numeric:tabular-nums}.mode{font-variant-numeric:tabular-nums;color:#a5efda;font-weight:600;font-size:11px;white-space:nowrap}`;
   root.append(style);
   const toggle=document.createElement("button");
-  toggle.textContent="AutoClick Pro 0.4.2";toggle.setAttribute("aria-expanded","false");
+  toggle.textContent="AutoClick Pro 0.4.3";toggle.setAttribute("aria-expanded","false");
   const header=document.createElement("header"),mode=document.createElement("span"),handle=document.createElement("button");mode.className="mode";mode.textContent="—";handle.className="handle";handle.textContent="↕";handle.title="Переместить панель";handle.setAttribute("aria-label","Переместить панель");header.append(toggle,mode,handle);
   const section=document.createElement("section");section.hidden=true;
   const direct=document.createElement("div");
@@ -24,7 +24,7 @@
   label.append(input);
   // Keep keyboard/clipboard events inside the panel. Do not read the clipboard
   // unless the user actually pastes in this field. No clipboard permission.
-  for(const type of ["pointerdown","mousedown","click","keydown","keyup","keypress","beforeinput","input","copy","cut","paste","focusin","focusout"])
+  for(const type of ["pointerdown","mousedown","click","keydown","keyup","keypress","beforeinput","input","change","copy","cut","paste","focusin","focusout"])
     root.addEventListener(type,event=>event.stopPropagation());
   input.addEventListener("click",()=>input.focus({preventScroll:true}));
   input.addEventListener("paste",event=>{
@@ -53,6 +53,30 @@
   const scroll=PMProChatScroll.create((message,on,paused)=>{syncScroll();scrollStatus.textContent=message;scrollToggle.title=message;});
   const settings=document.createElement("button");settings.textContent="Настройки";settings.setAttribute("aria-expanded","false");
   const options=document.createElement("div");options.className="sub";options.hidden=true;options.append(label,read,bindMessages,autoBind,teach,clear,note);
+  const timingDetails=document.createElement("details");timingDetails.className="timing";
+  const timingTitle=document.createElement("summary");timingTitle.textContent="Время и интервалы (сек.)";
+  const timingGrid=document.createElement("div");timingGrid.className="timing-grid";
+  const timingFields={};
+  for(const [name,f] of Object.entries(PMProTiming.fields)){
+    const row=document.createElement("label");row.className="timing-row";
+    const caption=document.createElement("span");caption.textContent=f.label;
+    const value=document.createElement("input");value.type="number";value.min=String(f.min);value.max=String(f.max);value.step=String(f.step);
+    value.value=String(f.default);value.dataset.timing=name;value.title=f.min+"–"+f.max+" сек.";
+    const unit=document.createElement("small");unit.textContent="с";
+    row.append(caption,value,unit);timingGrid.append(row);timingFields[name]=value;
+    value.addEventListener("change",e=>{
+      if(!e.isTrusted)return;
+      if(!PMProTiming.valid(name,value.valueAsNumber)){
+        value.value=String(timings[name]);status.textContent="Допустимо: "+f.min+"–"+f.max+" сек., шаг "+f.step+".";return;
+      }
+      saveTiming({[name]:value.valueAsNumber});
+    });
+  }
+  const timingNote=document.createElement("small");timingNote.textContent="Пауза автовыбора добавляется только после проверки завершения ответа. Защитные проверки не сокращаются.";
+  const resetTiming=document.createElement("button");resetTiming.textContent="Сбросить интервалы";
+  resetTiming.addEventListener("click",e=>{if(e.isTrusted)saveTiming(PMProTiming.defaults());});
+  timingGrid.append(timingNote,resetTiming);timingDetails.append(timingTitle,timingGrid);options.append(timingDetails);
+
   const updateButton=document.createElement("button");updateButton.textContent="Обновить";options.append(updateButton);
   updateButton.addEventListener("click",async e=>{if(!e.isTrusted||running||manualBusy)return;try{const result=await chrome.runtime.sendMessage({type:"open-update-page"});if(!result?.ok)throw Error("not opened");}catch{status.textContent="Откройте параметры AutoClick Pro через chrome://extensions.";}});
   const diagnostic=document.createElement("div");diagnostic.className="sub diagnostic";diagnostic.hidden=true;
@@ -64,7 +88,7 @@
   inspect.setAttribute("aria-expanded","false");
   const switches=document.createElement("div");switches.className="row";switches.append(auto,scrollToggle);
   const tools=document.createElement("div");tools.className="tools";tools.append(jump,settings,inspect);
-  scrollStatus.hidden=true;
+  scrollStatus.hidden=false;
   const quick=document.createElement("div");quick.className="quick";quick.setAttribute("role","group");quick.setAttribute("aria-label","Быстрые команды");
   const extraQuick=document.createElement("div");extraQuick.className="quick";options.append(extraQuick);
   const stopAutomation=document.createElement("button");stopAutomation.textContent="СТОП · Автоматика";
@@ -86,7 +110,7 @@
     (index<6?quick:extraQuick).append(b);return b;
   });
   section.append(switches,quick,apply,tools,status,scrollStatus,options,diagnostic);
-  settings.addEventListener("click",e=>{if(!e.isTrusted)return;options.hidden=!options.hidden;settings.setAttribute("aria-expanded",String(!options.hidden));if(!options.hidden){diagnostic.hidden=true;inspect.setAttribute("aria-expanded","false");}});
+  settings.addEventListener("click",e=>{if(!e.isTrusted)return;options.hidden=!options.hidden;settings.setAttribute("aria-expanded",String(!options.hidden));if(!options.hidden){diagnostic.hidden=true;cancelDiagnostic();inspect.setAttribute("aria-expanded","false");}});
   scrollToggle.addEventListener("click",e=>{if(!e.isTrusted)return;
     setPreference("scroll",!prefs.scroll);
   });
@@ -96,6 +120,21 @@
   // New chat/focus gap/reload rebases the watcher, never replays an old reply.
   let prefs={auto:true,scroll:true},prefsReady=false,leaving=false,engineHref="",manualKeys=new Set();
   const keys={auto:"chromeAutoSelectEnabledV1",scroll:"chromeAutoScrollEnabledV1"};
+  let timings=PMProTiming.defaults(),timingEdits=new Set(),diagnosticTimer=null;
+  function syncTiming(){
+    for(const name of Object.keys(timingFields))timingFields[name].value=String(timings[name]);
+    scroll.configure(timings.idle,timings.scroll);
+  }
+  function saveTiming(values){
+    const changed={};
+    for(const [name,value] of Object.entries(values)){
+      if(!PMProTiming.valid(name,value))continue;
+      timings[name]=value;timingEdits.add(name);changed[PMProTiming.fields[name].key]=value;
+    }
+    syncTiming();if(!diagnostic.hidden)refreshDiagnostic();
+    status.textContent="Интервалы применены.";
+    if(storage)void storage.set(changed).catch(()=>{status.textContent="Не удалось сохранить интервалы. Они действуют в этой вкладке.";});
+  }
   const activeChat=()=>boundChat()&&document.visibilityState==="visible"&&document.hasFocus()&&host.isConnected;
   const syncAuto=()=>{auto.textContent=prefs.auto?"Автовыбор: вкл":"Автовыбор: выкл";auto.setAttribute("aria-pressed",String(prefs.auto));};
   function syncScroll(){scrollToggle.textContent=prefs.scroll?(scroll.paused()?"Автопрокрутка: пауза":"Автопрокрутка: вкл"):"Автопрокрутка: выкл";scrollToggle.setAttribute("aria-pressed",String(prefs.scroll));}
@@ -109,7 +148,7 @@
     }
     if(!activeChat()||engineHref!==location.href){stopAuto();scroll.stop();engineHref=location.href;}
     if(!activeChat()||manualBusy||running||PMProModelPicker.isBusy())return;
-    if(prefs.auto&&!watcher?.active())watcher=PMProResponseWatcher.watch(message=>{lastAuto=message;syncAuto();auto.title=message;},(target,guard)=>choose(target,()=>prefs.auto&&guard()),()=>manualBusy||running||PMProModelPicker.isBusy(),true);
+    if(prefs.auto&&!watcher?.active())watcher=PMProResponseWatcher.watch(message=>{lastAuto=message;syncAuto();auto.title=message;},(target,guard)=>choose(target,()=>prefs.auto&&guard()),()=>manualBusy||running||PMProModelPicker.isBusy(),true,()=>timings.model);
     if(!prefs.auto&&watcher)stopAuto();
     if(prefs.scroll&&!scroll.enabled())scroll.start();
     if(!prefs.scroll&&scroll.enabled())scroll.stop();
@@ -121,12 +160,15 @@
     if(storage)void storage.set({[keys[key]]:on}).catch(()=>{status.textContent="Не удалось сохранить настройку. Она действует в этой вкладке.";});
     syncAuto();syncScroll();ensureRuntime();
   }
-  const show=open=>{section.hidden=!open;toggle.setAttribute("aria-expanded",String(open));if(open&&host.style.left){const r=host.getBoundingClientRect();place(r.left,r.top);}if(!open){options.hidden=true;diagnostic.hidden=true;settings.setAttribute("aria-expanded","false");inspect.setAttribute("aria-expanded","false");}};
+  const show=open=>{section.hidden=!open;toggle.setAttribute("aria-expanded",String(open));if(open&&host.style.left){const r=host.getBoundingClientRect();place(r.left,r.top);}if(!open){options.hidden=true;diagnostic.hidden=true;cancelDiagnostic();settings.setAttribute("aria-expanded","false");inspect.setAttribute("aria-expanded","false");}};
   function refreshMode(){if(!host.isConnected||document.visibilityState!=="visible"||running)return;const match=PMProModelPicker.inspect().match(/^Модель: (instant|medium|high)$/);const value=match?.[1]||"";mode.textContent=({instant:"Instant",medium:"Medium",high:"High"})[value]||"—";for(const [button,key] of [[instant,"instant"],[medium,"medium"],[high,"high"]])button.setAttribute("aria-pressed",String(key===value));}
   const placeKey="compactPanelPositionV1",storage=globalThis.chrome?.storage?.local;let drag=null,moved=false;
   async function loadPrefs(){
-    if(storage)await Promise.all(Object.keys(keys).map(async key=>{try{const v=await storage.get(keys[key]);if(!manualKeys.has(key)&&typeof v[keys[key]]==="boolean")prefs[key]=v[keys[key]];}catch{}}));
-    prefsReady=true;syncAuto();syncScroll();ensureRuntime();
+    if(storage)await Promise.all([
+      ...Object.keys(keys).map(async key=>{try{const v=await storage.get(keys[key]);if(!manualKeys.has(key)&&typeof v[keys[key]]==="boolean")prefs[key]=v[keys[key]];}catch{}}),
+      ...Object.entries(PMProTiming.fields).map(async([name,f])=>{try{const v=await storage.get(f.key);if(!timingEdits.has(name))timings[name]=PMProTiming.normalize(name,v[f.key]);}catch{}})
+    ]);
+    prefsReady=true;syncTiming();syncAuto();syncScroll();ensureRuntime();
   }
   const onStorage=(changes,area)=>{
     if(area!=="local")return;
@@ -134,6 +176,11 @@
       prefs[key]=changes[keys[key]].newValue;manualKeys.add(key);
       if(!prefs[key]){if(key==="auto")stopAuto();else scroll.stop();}
     }
+    let timingChanged=false;
+    for(const [name,f] of Object.entries(PMProTiming.fields))if(Object.hasOwn(changes,f.key)){
+      timings[name]=PMProTiming.normalize(name,changes[f.key]?.newValue);timingEdits.add(name);timingChanged=true;
+    }
+    if(timingChanged){syncTiming();if(!diagnostic.hidden)refreshDiagnostic();}
     syncAuto();syncScroll();ensureRuntime();
   };
   globalThis.chrome?.storage?.onChanged?.addListener(onStorage);
@@ -152,20 +199,30 @@
     show(section.hidden);
     if(!section.hidden)status.textContent=boundChat()?PMProModelPicker.inspect():"Откройте существующий чат.";
   });
-  const reportDiagnostic=()=>"Версия: 0.4.2\nПоследняя команда: "+lastQuick+"\nАвтовыбор: "+lastAuto+"\nПоследний выбор: "+lastChoice+"\nПоследнее чтение: "+lastRead+"\n"+PMProModelPicker.inspect()+"\n"+PMProModelPicker.diagnose()+"\n"+PMProResponseWatcher.diagnose(true)+"\n"+scroll.diagnose();
+  const reportDiagnostic=()=>"Версия: 0.4.3\nПоследняя команда: "+lastQuick+"\nАвтовыбор: "+lastAuto+"\nПоследний выбор: "+lastChoice+"\nПоследнее чтение: "+lastRead+"\n"+PMProModelPicker.inspect()+"\n"+PMProModelPicker.diagnose()+"\n"+PMProResponseWatcher.diagnose(true)+"\n"+scroll.diagnose()+"\nИнтервалы (сек.): простой="+timings.idle+"; прокрутка="+timings.scroll+"; автовыбор="+timings.model+"; диагностика="+timings.diagnostic;
   copyDiagnostic.addEventListener("click",async e=>{
     if(!e.isTrusted||running||manualBusy)return;
     const value=reportDiagnostic();diagnosticText.textContent=value;
     try{await navigator.clipboard.writeText(value);diagnosticFallback.hidden=true;status.textContent="Диагностика скопирована, без текста чата.";}
     catch{diagnosticFallback.value=value;diagnosticFallback.hidden=false;diagnosticFallback.focus();diagnosticFallback.select();status.textContent="Нажмите Ctrl+C, чтобы скопировать выделенную диагностику.";}
   });
+  function cancelDiagnostic(){clearTimeout(diagnosticTimer);diagnosticTimer=null;}
+  function refreshDiagnostic(){
+    cancelDiagnostic();diagnosticText.textContent=reportDiagnostic();
+    if(timings.diagnostic===0)return;
+    const href=location.href;
+    diagnosticText.textContent+="\nЧерез "+timings.diagnostic+" сек. повторная диагностика. Можно открыть штатное меню вручную.";
+    diagnosticTimer=setTimeout(()=>{
+      diagnosticTimer=null;
+      if(!running&&!manualBusy&&!diagnostic.hidden&&location.href===href&&document.visibilityState==="visible")
+        diagnosticText.textContent=reportDiagnostic();
+    },PMProTiming.ms("diagnostic",timings.diagnostic));
+  }
   inspect.addEventListener("click",e=>{
     if(!e.isTrusted||running||manualBusy)return;
-    diagnostic.hidden=!diagnostic.hidden;inspect.setAttribute("aria-expanded",String(!diagnostic.hidden));if(diagnostic.hidden)return;
+    diagnostic.hidden=!diagnostic.hidden;inspect.setAttribute("aria-expanded",String(!diagnostic.hidden));if(diagnostic.hidden){cancelDiagnostic();return;}
     options.hidden=true;settings.setAttribute("aria-expanded","false");
-    const update=()=>{diagnosticText.textContent=reportDiagnostic();};
-    update();diagnosticFallback.hidden=true;diagnosticText.textContent+="\nЧерез 5 секунд повторная диагностика. Можно открыть штатное меню вручную.";
-    setTimeout(()=>{if(!running&&!diagnostic.hidden)update();},5000);
+    diagnosticFallback.hidden=true;refreshDiagnostic();
   });
   autoBind.addEventListener("click",async e=>{
     if(!e.isTrusted)return;
@@ -245,7 +302,7 @@
     setPreference("auto",!prefs.auto);
     if(!prefs.auto)status.textContent="Автовыбор выключен.";
   });
-  window.addEventListener("pagehide",()=>{leaving=true;stopAuto();scroll.stop();clearInterval(modeTimer);clearInterval(runtimeTimer);globalThis.chrome?.storage?.onChanged?.removeListener(onStorage);input.value="";});
+  window.addEventListener("pagehide",()=>{leaving=true;cancelDiagnostic();stopAuto();scroll.stop();clearInterval(modeTimer);clearInterval(runtimeTimer);globalThis.chrome?.storage?.onChanged?.removeListener(onStorage);input.value="";});
   root.append(header,section);
   document.documentElement.append(host);
   void loadPrefs();

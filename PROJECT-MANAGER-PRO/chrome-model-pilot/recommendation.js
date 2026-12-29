@@ -25,3 +25,21 @@
   globalThis.PMProRecommendation = Object.freeze({parse,supported});
   if (typeof module !== "undefined" && module.exports) module.exports=globalThis.PMProRecommendation;
 })();
+/* User-facing timing only. Store numeric seconds, never chat data. */
+(() => {
+  "use strict";
+  const fields=Object.freeze({
+    idle:Object.freeze({key:"chromeScrollIdleSecondsV1",label:"Простой до прокрутки",min:1,max:300,step:1,default:10}),
+    scroll:Object.freeze({key:"chromeScrollIntervalSecondsV1",label:"Интервал прокрутки",min:0.1,max:5,step:0.05,default:0.35}),
+    model:Object.freeze({key:"chromeModelDelaySecondsV1",label:"Пауза перед автовыбором",min:0,max:60,step:1,default:0}),
+    diagnostic:Object.freeze({key:"chromeDiagnosticDelaySecondsV1",label:"Повтор диагностики (0 — выкл)",min:0,max:60,step:1,default:5})
+  });
+  const valid=(name,value)=>{
+    const f=fields[name];
+    return !!f&&typeof value==="number"&&Number.isFinite(value)&&value>=f.min&&value<=f.max&&Math.abs((value-f.min)/f.step-Math.round((value-f.min)/f.step))<1e-8;
+  };
+  const normalize=(name,value)=>valid(name,value)?value:fields[name].default;
+  const defaults=()=>Object.fromEntries(Object.keys(fields).map(name=>[name,fields[name].default]));
+  const ms=(name,value)=>Math.round(normalize(name,value)*1000);
+  globalThis.PMProTiming=Object.freeze({fields,valid,normalize,defaults,ms});
+})();

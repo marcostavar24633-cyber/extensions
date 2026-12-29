@@ -25,6 +25,7 @@ jobs:
           npm install --no-save --ignore-scripts playwright@1.62.1
           npx playwright install --with-deps chromium
           export CHROMIUM_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/timing-settings.test.cjs
           node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/model-picker.test.cjs
           node PROJECT-MANAGER-PRO/chrome-model-pilot/tests/geometry-matrix.test.cjs
       - run: python3 PROJECT-MANAGER-PRO/chrome-model-pilot/build.py chrome-pilot-dist
