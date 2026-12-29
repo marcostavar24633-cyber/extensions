@@ -25,7 +25,7 @@ jobs:
       - run: node --test PROJECT-MANAGER-PRO/chrome-model-pilot/tests/update-core.test.cjs
       - run: python3 -m unittest discover -s PROJECT-MANAGER-PRO/chrome-model-pilot/windows-updater -p "test_*.py"
       - run: |
-          npm install --no-save --ignore-scripts playwright@1.62.1 tesseract.js@7.0.0 tesseract.js-core@7.0.0 @tesseract.js-data/eng@1.0.0
+          npm install --no-save --ignore-scripts playwright@1.62.1 tesseract.js-core@7.0.0 @tesseract.js-data/eng@1.0.0
           npx playwright install --with-deps chromium
           export CHROMIUM_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
           python3 PROJECT-MANAGER-PRO/chrome-model-pilot/build.py chrome-pilot-dist
