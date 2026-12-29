@@ -442,6 +442,30 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           assert.equal(result.target,null,label+" status role not decoration");
           assert.match(await page.evaluate(()=>PMProResponseWatcher.diagnose(true)),/визуальный-отказ=visual-role/,label);
           checked++;
+          // Actual 0.4.6 reports level-3 seven-node visual-role refusal.
+          // Neutral group/figure roles and safe fallback role lists are
+          // accepted only on an otherwise static SVG-only prefix.
+          await page.evaluate(()=>{priorVisual.setAttribute("role","group");priorVisual.innerHTML='<span role="generic"><svg role="graphics-symbol img" width="24" height="24"><g role="group"><path d="M1 1L12 12"/><path d="M2 2L8 8"/></g></svg></span>';});
+          result=await direct();assert.equal(result.state,"completed",label+" group and safe fallback roles "+JSON.stringify(result));assert.equal(result.target,"HIGH",label);assert.equal(result.clicks,0,label);checked++;
+          await page.evaluate(()=>{priorVisual.setAttribute("role","figure");});
+          result=await direct();assert.equal(result.target,"HIGH",label+" figure role");checked++;
+          await page.evaluate(()=>{priorVisual.querySelector("g").setAttribute("role","progressbar");});
+          result=await direct();assert.equal(result.target,null,label+" progressbar refused");
+          assert.match(await page.evaluate(()=>PMProResponseWatcher.diagnose(true)),/визуальная-роль=progressbar; узел-роли=svg/,label);checked++;
+          await page.evaluate(()=>{priorVisual.querySelector("g").setAttribute("role","group mystery-private-role-24680");});
+          result=await direct();assert.equal(result.target,null,label+" unknown fallback role refused");
+          const roleDiag=await page.evaluate(()=>PMProResponseWatcher.diagnose(true));
+          assert.match(roleDiag,/визуальная-роль=other; узел-роли=svg/,label);assert.doesNotMatch(roleDiag,/mystery-private-role|24680/,label);checked++;
+          await page.evaluate(()=>{priorVisual.querySelector("g").setAttribute("role","group");priorVisual.setAttribute("aria-live","polite");});
+          result=await direct();assert.equal(result.target,null,label+" live group refused");assert.match(await page.evaluate(()=>PMProResponseWatcher.diagnose(true)),/визуальный-отказ=visual-live/,label);checked++;
+          await page.evaluate(()=>{priorVisual.removeAttribute("aria-live");priorVisual.setAttribute("aria-busy","true");});
+          result=await direct();assert.equal(result.target,null,label+" busy group refused");checked++;
+          await page.evaluate(()=>{priorVisual.removeAttribute("aria-busy");priorVisual.setAttribute("role","status");priorVisual.insertAdjacentHTML("afterend",'<div id="secondBlock"><svg width="24" height="24" role="progressbar"><path d="M1 1L12 12"/></svg></div>');});
+          result=await direct();assert.equal(result.target,null,label+" multiple blockers refused");
+          const multiDiag=await page.evaluate(()=>PMProResponseWatcher.diagnose(true));
+          assert.match(multiDiag,/визуальная-роль=status; узел-роли=html/,label);
+          assert.match(multiDiag,/Дополнительные внешние блоки: .*visual-role\/progressbar\/svg/,label);checked++;
+          await page.evaluate(()=>{secondBlock.remove();priorVisual.removeAttribute("role");});
           await page.evaluate(()=>{priorVisual.innerHTML='<svg width="24" height="24"><defs>'+'<path d="M1 1L12 12"/>'.repeat(8200)+'</defs></svg>';});
           result=await direct();
           assert.equal(result.target,null,label+" bounded sprite budget");

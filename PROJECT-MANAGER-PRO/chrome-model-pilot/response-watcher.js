@@ -865,7 +865,7 @@
     const legacy=snapshot(duringSelection);
     if(legacy.state==="completed"||legacy.user||!active()||
       discovery.source!=="none"||["ambiguous-main","ambiguous-transcript","grouped-transcript-ambiguous","structure-budget"].includes(discovery.reason))return legacy;
-    const eligible=visible,stats={bars:0,reason:"assistant-panel-missing",external:null,externalAccepted:0,visualPrefixAccepted:0,headerAccepted:0};
+    const eligible=visible,stats={bars:0,reason:"assistant-panel-missing",external:null,externalBlocks:[],externalAccepted:0,visualPrefixAccepted:0,headerAccepted:0};
     discovery.direct=stats;
     const fail=reason=>{stats.reason=reason;return {...legacy,reason,source:"assistant-only",target:null};};
     const mains=[...document.querySelectorAll(mainSelector)].filter(e=>eligible(e)&&!e.parentElement?.closest(mainSelector));
@@ -995,7 +995,7 @@
       // must precede and lie above the final independently verified row.
       // Permit ordinary complex SVG sprites, not just simple icon paths.
       // All reasons are fixed enums; never expose text or raw DOM attributes.
-      const reject=(reason,nodes=0)=>({ok:false,reason,nodes});
+      const reject=(reason,nodes=0,roleKind="none",roleNode="none")=>({ok:false,reason,nodes,roleKind,roleNode});
       if(position!=="before")return reject("visual-after");
       if(!aboveLast(n))return reject("visual-overlap");
       if(contains(n,externalInteractive)||contains(n,externalTurn))return reject("visual-control-or-turn");
@@ -1014,7 +1014,11 @@
       ]);
       const svgNS="http://www.w3.org/2000/svg",htmlNS="http://www.w3.org/1999/xhtml";
       const nonRenderingSvgText=new Set(["title","desc","metadata","style"]);
-      const visualRoles=new Set(["none","presentation","img","graphics-document","graphics-object","graphics-symbol"]);
+      // Neutral grouping/document structure on otherwise static media is safe
+      // to ignore. Do not equate live/status/progress roles with graphics.
+      const visualRoles=new Set(["none","presentation","img","graphics-document","graphics-object","graphics-symbol","group","generic","figure","region","separator"]);
+      const diagnosticRoles=new Set([...visualRoles,"status","alert","progressbar","log","timer","marquee","meter","button","link","list","listitem","heading","dialog","menu","navigation","banner","contentinfo","tooltip","application","document","graphics"]);
+      const roleCategory=token=>diagnosticRoles.has(token)?token:"other";
       // SVG may contain harmless title/desc, metadata, stylesheet or filters.
       // Text in a visible SVG text node or in ANY HTML wrapper is still
       // refused (including hidden spans). No external directive is accepted,
@@ -1026,7 +1030,15 @@
         const role=el.getAttribute("role");
         if(el.shadowRoot)return reject("visual-shadow",nodes);
         if(el.getAttribute("focusable")==="true"||el.getAttributeNames().some(a=>/^on/i.test(a)))return reject("visual-handler",nodes);
-        if(role&&!visualRoles.has(role))return reject("visual-role",nodes);
+        const roleTokens=(role||"").trim().toLowerCase().split(/\s+/).filter(Boolean);
+        const badRole=roleTokens.find(token=>!visualRoles.has(token));
+        const roleNode=el.namespaceURI===svgNS?"svg":"html";
+        if(badRole)return reject("visual-role",nodes,roleCategory(badRole),roleNode);
+        // Even a neutral role can carry an active live region or busy signal.
+        if(el.hasAttribute("aria-live")&&el.getAttribute("aria-live")!=="off"||
+          el.hasAttribute("aria-busy")&&el.getAttribute("aria-busy")!=="false"||
+          el.hasAttribute("aria-valuenow")||el.hasAttribute("aria-valuetext"))
+          return reject("visual-live",nodes,roleTokens.length?roleCategory(roleTokens[0]):"none",roleNode);
         if(el.namespaceURI===svgNS){
           if(!svgTags.has(el.localName))return reject("visual-svg-element",nodes);
         }else if(el.namespaceURI!==htmlNS||!htmlTags.has(el.localName))return reject("visual-wrapper",nodes);
@@ -1043,10 +1055,10 @@
       // URL, raw attributes, selectors, IDs or DOM coordinates.
       const tag=["div","section","aside","header","footer","nav","main","article","span","p","iframe","button","form"].includes(t)?t:"other";
       const landmark=["banner","contentinfo","navigation","complementary","region","status","alert","dialog","main"].includes(r)?r:"none-or-other";
-      return {level,position,tag,landmark,text:contentPresent(n)?1:0,controls:Math.min(99,n.querySelectorAll(controlSelector).length+(n.matches(controlSelector)?1:0)),media:contains(n,externalMedia)?1:0,mediaKinds:mediaKinds(n).join("+")||"none",aboveLast:aboveLast(n)?1:0,visualReason:visual.reason,visualNodes:visual.nodes,headerReason:header.reason,headerKnown:header.known,headerTotal:header.total,turn:contains(n,externalTurn)?1:0,interactive:contains(n,externalInteractive)?1:0};
+      return {level,position,tag,landmark,text:contentPresent(n)?1:0,controls:Math.min(99,n.querySelectorAll(controlSelector).length+(n.matches(controlSelector)?1:0)),media:contains(n,externalMedia)?1:0,mediaKinds:mediaKinds(n).join("+")||"none",aboveLast:aboveLast(n)?1:0,visualReason:visual.reason,visualNodes:visual.nodes,visualRole:visual.roleKind||"none",visualRoleNode:visual.roleNode||"none",headerReason:header.reason,headerKnown:header.known,headerTotal:header.total,turn:contains(n,externalTurn)?1:0,interactive:contains(n,externalInteractive)?1:0};
     }
     for(let e=parent,i=0;e!==scope;e=e.parentElement){
-      if(++i>36||!e.parentElement||bare(e.parentElement))return fail("assistant-transcript-boundary");
+      if(++i>36||!e.parentElement||bare(e.parentElement))return fail(stats.external?"assistant-external-content":"assistant-transcript-boundary");
       const siblings=[...e.parentElement.children],index=siblings.indexOf(e);
       for(let j=0;j<siblings.length;j++){
         const n=siblings[j];
@@ -1057,10 +1069,13 @@
         if(header.ok){stats.headerAccepted++;continue;}
         const visual=staticVisualPrefix(n,position);
         if(visual.ok){stats.visualPrefixAccepted++;continue;}
-        stats.external=externalShape(n,position,i,visual,header);
-        return fail("assistant-external-content");
+        const shape=externalShape(n,position,i,visual,header);
+        if(!stats.external)stats.external=shape;
+        stats.externalBlocks.push(shape);
+        if(stats.externalBlocks.length>=6)return fail("assistant-external-content");
       }
     }
+    if(stats.external)return fail("assistant-external-content");
     const relPath=(root,node)=>{
       const result=[];for(let e=node,i=0;e&&e!==root&&i<36;e=e.parentElement,i++){
         if(!e.parentElement)return null;
@@ -1324,7 +1339,8 @@
       "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0)+
       "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет")+"; внутренние пары="+info.anchor.innerPairs+"; внутренние части="+info.anchor.innerParts+"; восстановленные якоря="+(info.anchor.reused||0)+"; пересечение: пробелы="+info.anchor.overlapWhitespace+", текст="+info.anchor.overlapText+", не подтверждено="+info.anchor.overlapUnconfirmed+"; старые A без чтения="+info.anchor.latestPrefix+"; отдельные U="+info.anchor.isolatedUsers+"; визуально справа="+info.anchor.rightUsers+"; цветное облако="+info.anchor.bubbleUsers:"не требовался")+
       "\nПанели ассистента: "+(info.direct?"количество="+info.direct.bars+"; причина="+info.direct.reason+"; служебных="+info.direct.externalAccepted+"; визуальных до ответа="+info.direct.visualPrefixAccepted+"; шапок="+info.direct.headerAccepted:"не требовалось")+
-      (info.direct?.external?"\nвнешний блок: уровень="+info.direct.external.level+"; позиция="+info.direct.external.position+"; тип="+info.direct.external.tag+"; роль="+info.direct.external.landmark+"; текст="+info.direct.external.text+"; кнопки="+info.direct.external.controls+"; медиа="+info.direct.external.media+"; медиа-типы="+info.direct.external.mediaKinds+"; выше последнего="+info.direct.external.aboveLast+"; визуальный-отказ="+info.direct.external.visualReason+"; узлов="+info.direct.external.visualNodes+"; шапка-отказ="+info.direct.external.headerReason+"; известных-кнопок="+info.direct.external.headerKnown+"/"+info.direct.external.headerTotal+"; сообщения="+info.direct.external.turn+"; интерактив="+info.direct.external.interactive:"")+
+      (info.direct?.external?"\nвнешний блок: уровень="+info.direct.external.level+"; позиция="+info.direct.external.position+"; тип="+info.direct.external.tag+"; роль="+info.direct.external.landmark+"; текст="+info.direct.external.text+"; кнопки="+info.direct.external.controls+"; медиа="+info.direct.external.media+"; медиа-типы="+info.direct.external.mediaKinds+"; выше последнего="+info.direct.external.aboveLast+"; визуальный-отказ="+info.direct.external.visualReason+"; узлов="+info.direct.external.visualNodes+"; визуальная-роль="+info.direct.external.visualRole+"; узел-роли="+info.direct.external.visualRoleNode+"; шапка-отказ="+info.direct.external.headerReason+"; известных-кнопок="+info.direct.external.headerKnown+"/"+info.direct.external.headerTotal+"; сообщения="+info.direct.external.turn+"; интерактив="+info.direct.external.interactive:"")+
+      (info.direct?.externalBlocks?.length>1?"\nДополнительные внешние блоки: "+info.direct.externalBlocks.slice(1).map(x=>x.level+"/"+x.position+"/"+x.tag+"/"+x.visualReason+"/"+x.visualRole+"/"+x.visualRoleNode+"/"+x.headerReason+"/"+x.headerKnown+"/"+x.headerTotal).join(" | "):"")+
       "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);
   }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,latestSnapshot,read,watch,diagnose,same,beginCalibration});
