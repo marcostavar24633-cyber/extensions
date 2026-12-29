@@ -319,6 +319,49 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       await q.close();
     }
     console.log("PASS: trusted quick commands, exact Cyrillic in both editors, draft/busy/ambiguous send refusal, no retry");
+    // Independent auto-continue is explicitly armed by a trusted click,
+    // with no model opener, reply reader or MODEL_NEXT. Only fixed literal.
+    {
+      const q=await browser.newPage();
+      await q.route("https://chatgpt.com/**",r=>r.fulfill({contentType:"text/html; charset=utf-8",body:fixture({})}));
+      await q.goto(url);await q.bringToFront();
+      await q.addScriptTag({path:source});
+      await q.evaluate(()=>{
+        document.querySelector("#model").remove();
+        window.delivered=[];window.continueStatus="";
+        const send=document.querySelector("#send");send.setAttribute("aria-label","Отправить сообщение");
+        send.onclick=()=>{const e=document.querySelector("#prompt-textarea");delivered.push(e.value);e.value="";};
+        document.body.insertAdjacentHTML("afterbegin",'<button id="activateContinue">Enable</button>');
+        activateContinue.addEventListener("click",event=>window.continueMode=PMProModelPicker.beginAutoContinue(event,(m,on)=>{continueStatus=m;window.continueOn=on;}));
+        window.startStop=()=>document.querySelector("#composer").insertAdjacentHTML("beforeend",'<button data-testid="stop-button">Stop</button>');
+        window.finishStop=()=>document.querySelector("[data-testid=stop-button]").remove();
+      });
+      await q.evaluate(()=>activateContinue.click());
+      assert.equal(await q.evaluate(()=>continueMode),null,"untrusted activation refused");
+      await q.locator("#activateContinue").click();
+      await q.waitForTimeout(2300);
+      assert.deepEqual(await q.evaluate(()=>delivered),[],"no cold-start send");
+      await q.evaluate(()=>startStop());await q.waitForTimeout(600);
+      await q.evaluate(()=>finishStop());await q.waitForTimeout(1200);
+      assert.deepEqual(await q.evaluate(()=>delivered),[],"2s settle guard");
+      await q.waitForFunction(()=>delivered.length===1,{},{timeout:6500});
+      assert.deepEqual(await q.evaluate(()=>delivered),["продолжай"]);
+      await q.waitForTimeout(2400);assert.equal(await q.evaluate(()=>delivered.length),1,"no retry while no new generation");
+      await q.evaluate(()=>startStop());await q.waitForTimeout(600);
+      await q.evaluate(()=>finishStop());
+      await q.waitForFunction(()=>delivered.length===2,{},{timeout:6500});
+      await q.evaluate(()=>startStop());await q.waitForTimeout(600);
+      await q.locator("[data-testid=stop-button]").click();await q.evaluate(()=>finishStop());await q.waitForTimeout(2400);
+      assert.equal(await q.evaluate(()=>delivered.length),2,"manual stop cancels session");
+      assert.equal(await q.evaluate(()=>continueMode.active()),false);
+      await q.locator("#activateContinue").click();
+      await q.evaluate(()=>startStop());await q.waitForTimeout(600);
+      await q.evaluate(()=>{document.querySelector("#prompt-textarea").value="draft";finishStop();});await q.waitForTimeout(2400);
+      assert.deepEqual(await q.evaluate(()=>[delivered.length,document.querySelector("#prompt-textarea").value,continueMode.active()]),[2,"draft",false],"draft preserved");
+      await q.close();
+    }
+    console.log("PASS: scoped auto-continue trusted opt-in, no model binding, settle, exact fixed word, fresh generation, manual stop and draft");
+
     // Physical 0.3.3 report: one nameless editor, one known model opener.
     // A valid shared composer passes; a lone editable or transcript edit never does.
     for(const scenario of ["valid","orphan","duplicate","transcript","modal","separate-empty","separate-draft","separate-focused"]){
