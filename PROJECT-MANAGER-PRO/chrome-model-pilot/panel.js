@@ -9,7 +9,7 @@
   style.textContent=`:host{font:12px/1.35 system-ui;color:#e8edf5;display:block;width:280px;max-width:calc(100vw - 24px)}*{box-sizing:border-box}button{pointer-events:auto;touch-action:manipulation}[hidden]{display:none!important}button,textarea,input[type=number]{font:inherit;color:inherit;background:#26334c;border:1px solid #526078;border-radius:7px;padding:6px;min-width:0}button{cursor:pointer;min-height:30px}button:disabled{opacity:.48;cursor:default}button[aria-pressed=true]{background:#144e4c;border-color:#4ac0a5;color:#d6fff2}button:focus-visible,textarea:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #8bb7ff}header{display:flex;gap:5px;align-items:center;background:#152036;border:1px solid #65738a;border-radius:10px;padding:5px;box-shadow:0 5px 18px #0004}header button:first-child{flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:transparent;border:0;font-weight:600}header .handle{touch-action:none;cursor:grab;min-width:28px}section{display:grid;gap:5px;background:#152036;border:1px solid #65738a;border-radius:10px;padding:7px;margin-top:3px;width:100%;box-shadow:0 7px 24px #0005;max-height:calc(100vh - 116px);overflow:auto}.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.tools{display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px}.quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.quick button{font-size:11px;line-height:1.2;padding:5px 3px}.sub{display:grid;gap:5px;border-top:1px solid #44516a;padding-top:6px}textarea{width:100%;resize:vertical;min-height:64px;display:block;margin-top:4px}output{display:block;white-space:pre-wrap;overflow-wrap:anywhere;max-height:44px;overflow:auto;color:#d9e5f4}small{color:#bdc8da}.diagnostic{white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}.timing summary{cursor:pointer;padding:7px 0;font-weight:600}.timing-grid{display:grid;gap:8px}.timing-row{display:grid;grid-template-columns:minmax(0,1fr) 78px 20px;align-items:center;gap:5px}.timing-row input{width:100%;text-align:right;font-variant-numeric:tabular-nums}.mode{font-variant-numeric:tabular-nums;color:#a5efda;font-weight:600;font-size:11px;white-space:nowrap}`;
   root.append(style);
   const toggle=document.createElement("button");
-  toggle.textContent="AutoClick Pro 0.4.10";toggle.setAttribute("aria-expanded","false");
+  toggle.textContent="AutoClick Pro 0.4.13";toggle.setAttribute("aria-expanded","false");
   const header=document.createElement("header"),mode=document.createElement("span"),handle=document.createElement("button");mode.className="mode";mode.textContent="—";handle.className="handle";handle.textContent="↕";handle.title="Переместить панель";handle.setAttribute("aria-label","Переместить панель");header.append(toggle,mode,handle);
   const section=document.createElement("section");section.hidden=true;
   const direct=document.createElement("div");
@@ -36,7 +36,7 @@
     const room=Math.max(0,input.maxLength-(input.value.length-(to-from)));
     input.setRangeText(text.slice(0,room),from,to,"end");
   });
-  const note=document.createElement("small");note.textContent="Автовыбор не отправляет сообщения. Быстрая команда отправляется только по вашему клику; черновик не заменяется.";
+  const note=document.createElement("small");note.textContent="Автовыбор не отправляет сообщения. Автопродолжение — отдельный сеанс до 10 отправок; черновик не заменяется.";
   const status=document.createElement("output");status.setAttribute("aria-live","polite");
   const apply=document.createElement("button");apply.textContent="Применить MODEL_NEXT";
   const inspect=document.createElement("button");inspect.textContent="Диагностика";
@@ -47,6 +47,7 @@
   const bindMessages=document.createElement("button");bindMessages.textContent="Привязать сообщения";
   const read=document.createElement("button");read.textContent="Прочитать последний ответ";
   const auto=document.createElement("button");auto.textContent="Автовыбор: вкл";auto.setAttribute("aria-pressed","true");
+  const autoContinue=document.createElement("button");autoContinue.textContent="Автопродолжение: выкл";autoContinue.setAttribute("aria-pressed","false");
   const scrollToggle=document.createElement("button");scrollToggle.textContent="Автопрокрутка: вкл";scrollToggle.setAttribute("aria-pressed","true");
   const jump=document.createElement("button");jump.textContent="В конец чата";
   const scrollStatus=document.createElement("small");scrollStatus.setAttribute("aria-live","polite");
@@ -87,14 +88,15 @@
   diagnostic.append(copyDiagnostic,diagnosticText,diagnosticFallback);
   inspect.setAttribute("aria-expanded","false");
   const switches=document.createElement("div");switches.className="row";switches.append(auto,scrollToggle);
+  options.prepend(autoContinue);
   const tools=document.createElement("div");tools.className="tools";tools.append(jump,settings,inspect);
   scrollStatus.hidden=false;
   const quick=document.createElement("div");quick.className="quick";quick.setAttribute("role","group");quick.setAttribute("aria-label","Быстрые команды");
   const extraQuick=document.createElement("div");extraQuick.className="quick";options.append(extraQuick);
   const stopAutomation=document.createElement("button");stopAutomation.textContent="СТОП · Автоматика";
-  stopAutomation.title="Выключить автовыбор и автопрокрутку; не отправляет сообщение";
+  stopAutomation.title="Выключить автовыбор, автопродолжение и автопрокрутку";
   options.append(stopAutomation);
-  stopAutomation.addEventListener("click",e=>{if(!e.isTrusted)return;setPreference("auto",false);setPreference("scroll",false);status.textContent="Автоматика отключена. Повторных отправок нет.";});
+  stopAutomation.addEventListener("click",e=>{if(!e.isTrusted)return;continueMode?.stop();setPreference("auto",false);setPreference("scroll",false);status.textContent="Автоматика отключена. Повторных отправок нет.";});
   const quickButtons=PMProModelPicker.quickCommands.map((command,index)=>{
     const b=document.createElement("button");b.textContent=command.label;b.title=command.text;
     b.addEventListener("click",async e=>{
@@ -115,6 +117,7 @@
     setPreference("scroll",!prefs.scroll);
   });
   jump.addEventListener("click",e=>{if(!e.isTrusted)return;if(!scroll.jump())status.textContent="Область прокрутки не распознана или открыто меню.";});
+  let continueMode=null,continueActive=false,lastContinue="—";
   let running=false,manualBusy=false,watcher=null,lastChoice="—",lastRead="—",lastQuick="—",lastAuto="—";
   // Persistent intent is independent from a page-bound, safety-checked runtime.
   // New chat/focus gap/reload rebases the watcher, never replays an old reply.
@@ -136,7 +139,7 @@
     if(storage)void storage.set(changed).catch(()=>{status.textContent="Не удалось сохранить интервалы. Они действуют в этой вкладке.";});
   }
   const activeChat=()=>boundChat()&&document.visibilityState==="visible"&&document.hasFocus()&&host.isConnected;
-  const syncAuto=()=>{auto.textContent=prefs.auto?"Автовыбор: вкл":"Автовыбор: выкл";auto.setAttribute("aria-pressed",String(prefs.auto));};
+  const syncAuto=()=>{auto.textContent=prefs.auto?(continueActive?"Автовыбор: пауза":"Автовыбор: вкл"):"Автовыбор: выкл";auto.setAttribute("aria-pressed",String(prefs.auto));};
   function syncScroll(){scrollToggle.textContent=prefs.scroll?(scroll.paused()?"Автопрокрутка: пауза":"Автопрокрутка: вкл"):"Автопрокрутка: выкл";scrollToggle.setAttribute("aria-pressed",String(prefs.scroll));}
   function stopAuto(){watcher?.stop();watcher=null;syncAuto();}
   function ensureRuntime(){
@@ -148,7 +151,8 @@
     }
     if(!activeChat()||engineHref!==location.href){stopAuto();scroll.stop();engineHref=location.href;}
     if(!activeChat()||manualBusy||running||PMProModelPicker.isBusy())return;
-    if(prefs.auto&&!watcher?.active())watcher=PMProResponseWatcher.watch(message=>{lastAuto=message;syncAuto();auto.title=message;},(target,guard)=>choose(target,()=>prefs.auto&&guard()),()=>manualBusy||running||PMProModelPicker.isBusy(),true,()=>timings.model);
+    if(continueActive&&watcher)stopAuto();
+    if(prefs.auto&&!continueActive&&!watcher?.active())watcher=PMProResponseWatcher.watch(message=>{lastAuto=message;syncAuto();auto.title=message;},(target,guard)=>choose(target,()=>prefs.auto&&guard()),()=>manualBusy||running||PMProModelPicker.isBusy(),true,()=>timings.model);
     if(!prefs.auto&&watcher)stopAuto();
     if(prefs.scroll&&!scroll.enabled())scroll.start();
     if(!prefs.scroll&&scroll.enabled())scroll.stop();
@@ -160,6 +164,18 @@
     if(storage)void storage.set({[keys[key]]:on}).catch(()=>{status.textContent="Не удалось сохранить настройку. Она действует в этой вкладке.";});
     syncAuto();syncScroll();ensureRuntime();
   }
+  autoContinue.addEventListener("click",event=>{
+    if(!event.isTrusted||running||manualBusy)return;
+    if(continueMode?.active()){continueMode.stop();return;}
+    const href=location.href;
+    const session=PMProModelPicker.beginAutoContinue(event,(message,on,count)=>{
+      continueActive=on;lastContinue=message+" ("+count+"/10)";
+      autoContinue.textContent=on?"Автопродолжение: вкл":"Автопродолжение: выкл";
+      autoContinue.setAttribute("aria-pressed",String(on));status.textContent=lastContinue;syncAuto();
+    },()=>host.isConnected&&location.href===href&&!leaving,()=>running||manualBusy);
+    if(session){continueMode=session;stopAuto();}
+    else status.textContent="Автопродолжение недоступно: проверьте активный чат и редактор.";
+  });
   const show=open=>{section.hidden=!open;toggle.setAttribute("aria-expanded",String(open));if(open&&host.style.left){const r=host.getBoundingClientRect();place(r.left,r.top);}if(!open){options.hidden=true;diagnostic.hidden=true;cancelDiagnostic();settings.setAttribute("aria-expanded","false");inspect.setAttribute("aria-expanded","false");}};
   function refreshMode(){if(!host.isConnected||document.visibilityState!=="visible"||running)return;const match=PMProModelPicker.inspect().match(/^Модель: (instant|medium|high)$/);const value=match?.[1]||"";mode.textContent=({instant:"Instant",medium:"Medium",high:"High"})[value]||"—";for(const [button,key] of [[instant,"instant"],[medium,"medium"],[high,"high"]])button.setAttribute("aria-pressed",String(key===value));}
   const placeKey="compactPanelPositionV1",storage=globalThis.chrome?.storage?.local;let drag=null,moved=false;
@@ -200,7 +216,7 @@
     if(!section.hidden)status.textContent=boundChat()?PMProModelPicker.inspect():"Откройте существующий чат.";
   });
   const composerDiagnostic=()=>{const r=PMProModelPicker.modelReadiness();return r.generating?"stop-square":r.idleControl==="send"?"send-arrow":r.idleControl==="voice"?"voice-icon":"unknown";};
-  const reportDiagnostic=()=>"Версия: 0.4.10\nПоследняя команда: "+lastQuick+"\nАвтовыбор: "+lastAuto+"\nПоследний выбор: "+lastChoice+"\nПоследнее чтение: "+lastRead+"\n"+PMProModelPicker.inspect()+"\n"+PMProModelPicker.diagnose()+"\n"+PMProResponseWatcher.diagnose(true)+"\n"+scroll.diagnose()+"\nКомпозер: "+composerDiagnostic()+"\nИнтервалы (сек.): простой="+timings.idle+"; прокрутка="+timings.scroll+"; автовыбор="+timings.model+"; диагностика="+timings.diagnostic;
+  const reportDiagnostic=()=>"Версия: 0.4.13\nПоследняя команда: "+lastQuick+"\nАвтопродолжение: "+lastContinue+"\nАвтовыбор: "+(continueActive&&prefs.auto?"пауза на время автопродолжения":lastAuto)+"\nПоследний выбор: "+lastChoice+"\nПоследнее чтение: "+lastRead+"\n"+PMProModelPicker.inspect()+"\n"+PMProModelPicker.diagnose()+"\n"+PMProResponseWatcher.diagnose(true)+"\n"+scroll.diagnose()+"\nКомпозер: "+composerDiagnostic()+"\nИнтервалы (сек.): простой="+timings.idle+"; прокрутка="+timings.scroll+"; автовыбор="+timings.model+"; диагностика="+timings.diagnostic;
   copyDiagnostic.addEventListener("click",async e=>{
     if(!e.isTrusted||running||manualBusy)return;
     const value=reportDiagnostic();diagnosticText.textContent=value;
@@ -303,7 +319,7 @@
     setPreference("auto",!prefs.auto);
     if(!prefs.auto)status.textContent="Автовыбор выключен.";
   });
-  window.addEventListener("pagehide",()=>{leaving=true;cancelDiagnostic();stopAuto();scroll.stop();clearInterval(modeTimer);clearInterval(runtimeTimer);globalThis.chrome?.storage?.onChanged?.removeListener(onStorage);input.value="";});
+  window.addEventListener("pagehide",()=>{leaving=true;continueMode?.stop();cancelDiagnostic();stopAuto();scroll.stop();clearInterval(modeTimer);clearInterval(runtimeTimer);globalThis.chrome?.storage?.onChanged?.removeListener(onStorage);input.value="";});
   root.append(header,section);
   document.documentElement.append(host);
   void loadPrefs();
