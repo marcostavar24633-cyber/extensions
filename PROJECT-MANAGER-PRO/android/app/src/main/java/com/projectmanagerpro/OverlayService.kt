@@ -392,6 +392,21 @@ class OverlayService : Service() {
     Toast.makeText(this@OverlayService,result,Toast.LENGTH_LONG).show()
    }
   })
+  logs.addView(Button(this).apply{
+   text="Читать последний ответ (Chrome)"
+   setOnClickListener{
+    val service=AutomationAccessibility.instance
+    if(running||service==null||!service.bindingActive()){
+     diagnostic.text="Остановите сеанс и привяжите окно Chrome"
+    }else{
+     diagnostic.text="Проверяем ответ без отправки…"
+     service.readLatestChromeReply{result->
+      diagnostic.text=result
+      Toast.makeText(this@OverlayService,result,Toast.LENGTH_LONG).show()
+     }
+    }
+   }
+  })
   logs.addView(preview)
   logs.addView(Switch(this).apply{
    text="Записывать текст проблемных узлов (до выключения)"

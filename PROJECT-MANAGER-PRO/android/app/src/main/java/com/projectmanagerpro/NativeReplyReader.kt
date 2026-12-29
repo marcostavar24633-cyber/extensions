@@ -1,0 +1,117 @@
+package com.projectmanagerpro
+
+/** Local accessibility projection. Reference identity is intentional, never persisted. */
+internal class AxReplyNode(
+ val text:String="", val control:String?=null, val editor:Boolean=false, val forbidden:Boolean=false,
+ val left:Int=0,val top:Int=0,val right:Int=0,val bottom:Int=0,
+ val children:List<AxReplyNode> = emptyList()
+)
+internal data class AxReplyResult(val state:String,val target:String?=null,val panels:Int=0,val stamp:String?=null)
+internal object NativeReplyReader {
+ private val rating=setOf("оценить ответ","оценить положительно","оценить отрицательно","хороший ответ","плохой ответ","good response","bad response","rate response","like response","dislike response","ответ понравился","ответ не понравился")
+ private val copy=setOf("copy","copy response","copy answer","копировать","копировать ответ","скопировать ответ","скопировать")
+ private val voice=setOf("read aloud","read response aloud","прочитать вслух","читать вслух","озвучить","озвучить ответ","чтение вслух")
+ private val edit=setOf("edit message","edit prompt","copy message","редактировать сообщение","изменить сообщение","копировать сообщение","скопировать сообщение")
+ private val stop=setOf("stop generating","stop generating response","остановить генерацию","остановить генерацию ответа","остановить ответ")
+ fun control(labels:List<String>,id:String?):String {
+  val kinds=labels.map{it.trim().lowercase(java.util.Locale.ROOT).removeSuffix(", кнопка").removeSuffix(", button")}.mapNotNull{when(it){
+   in rating->"rating";in copy->"copy";in voice->"voice";in edit->"edit";in stop->"stop";else->null
+  }}.toMutableSet()
+  if(id=="stop-button")kinds.add("stop")
+  if(id in setOf("edit-message-button","edit-turn-action-button"))kinds.add("edit")
+  if(id=="copy-turn-action-button")kinds.add("copy")
+  return kinds.singleOrNull() ?: "other"
+ }
+ fun inspect(root:AxReplyNode):AxReplyResult {
+  val parent=java.util.IdentityHashMap<AxReplyNode,AxReplyNode>()
+  val all=mutableListOf<AxReplyNode>()
+  fun visit(n:AxReplyNode,depth:Int):Boolean {
+   if(depth>40 || all.size>=2500 || n in all)return false
+   all.add(n)
+   return n.children.all{c->parent[c]=n;visit(c,depth+1)}
+  }
+  if(!visit(root,0))return AxReplyResult("tree-budget")
+  if(all.any{it.control=="stop"})return AxReplyResult("generating")
+  data class Shape(val controls:List<String>,val content:Boolean,val forbidden:Boolean,val editorCount:Int)
+  val shapes=java.util.IdentityHashMap<AxReplyNode,Shape>()
+  fun shape(n:AxReplyNode):Shape=shapes[n] ?: run {
+   val kids=n.children.map(::shape)
+   Shape(listOfNotNull(n.control)+kids.flatMap{it.controls},n.text.isNotBlank()&&n.control==null||kids.any{it.content},
+    n.forbidden||kids.any{it.forbidden},(if(n.editor)1 else 0)+kids.sumOf{it.editorCount}).also{shapes[n]=it}
+  }
+  fun meaningful(n:AxReplyNode)=shape(n).let{it.content||it.controls.isNotEmpty()||it.forbidden||it.editorCount>0}
+  fun toolbar(n:AxReplyNode):Boolean {
+   val s=shape(n);val c=s.controls
+   return !s.content&&!s.forbidden&&s.editorCount==0&&c.size in 1..12&&"edit" !in c&&"stop" !in c&&
+    c.count{it=="copy"}<=1&&c.count{it=="voice"}<=1&&c.count{it=="rating"}<=2&&
+    ("rating" in c||"copy" in c&&"voice" in c)
+  }
+  val bars=linkedSetOf<AxReplyNode>()
+  for(n in all.filter{it.control in setOf("rating","copy","voice")}){
+   var p:AxReplyNode?=n;var best:AxReplyNode?=null
+   repeat(8){
+    val v=p ?: return@repeat
+    if(v!==root&&toolbar(v)&&v.control==null)best=v
+    p=parent[v]
+   }
+   if(best!=null)bars.add(best!!)
+  }
+  val ordered=all.filter{it in bars}
+  fun fail(reason:String)=AxReplyResult(reason,panels=ordered.size)
+  if(ordered.size !in 2..120)return fail("panel-count")
+  fun ancestors(n:AxReplyNode):List<AxReplyNode>{
+   val result=mutableListOf<AxReplyNode>();var p:AxReplyNode?=n
+   while(p!=null){val current=p;result.add(current);p=parent[current]}
+   return result
+  }
+  if(ordered.any{a->ancestors(a).drop(1).any{it in bars}})return fail("nested-panels")
+  val common=ancestors(ordered.first()).firstOrNull{p->ordered.all{p in ancestors(it)}} ?: return fail("boundary")
+  fun branch(p:AxReplyNode,n:AxReplyNode)=ancestors(n).firstOrNull{parent[it]===p}
+  val rows=ordered.map{branch(common,it) ?: return fail("boundary")}
+  if(rows.toSet().size!=rows.size)return fail("competing-panels")
+  fun composer(n:AxReplyNode):Boolean=shape(n).let{it.editorCount==1&&!it.forbidden&&!it.content&&it.controls.none{v->v in setOf("rating","voice","copy","edit")}}
+  fun footer(n:AxReplyNode):Boolean=shape(n).let{it.controls.isEmpty()&&!it.forbidden&&it.editorCount==0}&&
+   n.children.isEmpty()&&n.text.trim().lowercase(java.util.Locale.ROOT) in setOf("chatgpt can make mistakes. check important info.","chatgpt может допускать ошибки. проверяйте важную информацию.")
+  val lastRow=rows.last()
+  if(common.text.isNotBlank()||common.children.drop(common.children.indexOf(lastRow)+1).any{meaningful(it)&&!composer(it)&&!footer(it)})return fail("unconfirmed-tail")
+  // Only a known composer/footer after the transcript can be accepted.
+  for(n in ancestors(common).dropLast(1)){
+   val p=parent[n] ?: return fail("boundary")
+   if(p.text.isNotBlank()||p.children.any{it!==n&&meaningful(it)&&!composer(it)&&!footer(it)})return fail("external-content")
+  }
+  fun path(row:AxReplyNode,n:AxReplyNode):List<Int> = ancestors(n).takeWhile{it!==row}.asReversed().map{parent[it]?.children?.indexOf(it) ?: -1}
+  fun body(row:AxReplyNode,bar:AxReplyNode):AxReplyNode? {
+   var candidate:AxReplyNode?=null
+   for(n in ancestors(bar).takeWhile{it!==row}){
+    val p=parent[n] ?: return null
+    if(p.text.isNotBlank())return null
+    val before=p.children.take(p.children.indexOf(n)).filter(::meaningful)
+    if(p.children.drop(p.children.indexOf(n)+1).any(::meaningful))return null
+    // A previous prompt branch is allowed only with an explicit Edit action.
+    val textBranches=before.filter{shape(it).content&&shape(it).controls.isEmpty()&&!shape(it).forbidden&&shape(it).editorCount==0}
+    if(candidate==null&&textBranches.isNotEmpty()){
+     candidate=textBranches.last()
+     if(before.last()!==candidate||before.dropLast(1).any{"edit" !in shape(it).controls})return null
+    }else if(before.any{"edit" !in shape(it).controls})return null
+   }
+   val b=candidate ?: return null
+   if(b.bottom>bar.top+2||b.left>bar.left+maxOf(24,(row.right-row.left)/8)||b.right<=b.left||b.bottom<=b.top)return null
+   return b
+  }
+  val bar=ordered.last();val previous=ordered[ordered.lastIndex-1]
+  val b=body(lastRow,bar) ?: return fail("local-body")
+  val earlier=body(rows[rows.lastIndex-1],previous) ?: return fail("local-body")
+  if(path(lastRow,bar)!=path(rows[rows.lastIndex-1],previous)||path(lastRow,b)!=path(rows[rows.lastIndex-1],earlier))return fail("different-layout")
+  val text=all.filter{b in ancestors(it)&&it.control==null&&it.children.isEmpty()}.map{it.text}.filter{it.isNotBlank()}
+  if(text.isEmpty()||text.sumOf{it.length}>100000)return fail("empty-body")
+  // Accessibility may flatten Markdown semantics: recommendation is advisory
+  // only. Never invoke model selection or send a command from this reader.
+  val lines=text.flatMap{it.lines()}.filter{it.isNotBlank()}
+  val command=Regex("^MODEL_NEXT: (INSTANT|MEDIUM|HIGH|LOW|EXTRA_HIGH|STOP)$")
+  val last=lines.last().trim()
+  val target=command.matchEntire(last)?.groupValues?.get(1)
+   ?.takeIf{lines.count{line->line.contains("MODEL_NEXT:")}==1}
+  val stamp=java.security.MessageDigest.getInstance("SHA-256").digest(text.joinToString("\n").toByteArray(Charsets.UTF_8)).joinToString(""){ "%02x".format(it) }
+  return AxReplyResult("completed",target,ordered.size,stamp)
+ }
+}

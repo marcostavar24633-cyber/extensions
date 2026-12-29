@@ -291,6 +291,64 @@ class AutomationAccessibility : AccessibilityService() {
   }
   handler.postDelayed({awaitMenu()},ModelMenuSafety.POLL_MS)
  }
+ /** Explicit read-only native Chrome diagnostic; never supplies the sending gate. */
+ internal fun readLatestChromeReply(onResult:(String)->Unit){
+  fun sample():AxReplyResult{
+   if(OverlayService.automationRunning||preparingSend||awaitingDelivery||modelSwitchPending||modelGestureInFlight)
+    return AxReplyResult("busy")
+   val live=targetRoot() ?: return AxReplyResult("origin")
+   if(live.packageName?.toString()!="com.android.chrome")return AxReplyResult("origin")
+   val state=inspectChat()
+   if(state.generating)return AxReplyResult("generating")
+   if(!state.ready||!state.inputClear)return AxReplyResult("composer")
+   val web=nodes(live).filter{it.isVisibleToUser&&it.className?.toString()=="android.webkit.WebView"}.singleOrNull()
+    ?: return AxReplyResult("webview")
+   val seen=hashSetOf<Node>()
+   fun project(n:Node,depth:Int):AxReplyNode?{
+    if(depth>40||seen.size>=2500||!seen.add(n)||n.windowId!=live.windowId)return null
+    if(!n.isVisibleToUser)return AxReplyNode()
+    val rect=android.graphics.Rect().also{n.getBoundsInScreen(it)}
+    val editable=n.editor()||n.isEditable
+    val kind=n.className?.toString().orEmpty()
+    val id=n.viewIdResourceName?.substringAfterLast('/')
+    val names=listOfNotNull(n.contentDescription?.toString(),n.text?.toString(),
+     if(android.os.Build.VERSION.SDK_INT>=28)n.tooltipText?.toString() else null)
+    val icon=if(n.canClick()&&n.childCount==1)n.getChild(0)?.takeIf{it.childCount==0&&it.isVisibleToUser} else null
+    val label=NativeReplyReader.control(names+listOfNotNull(icon?.contentDescription?.toString(),icon?.text?.toString()),id)
+    val control=if(!editable&&(kind in setOf("android.widget.Button","android.widget.ImageButton")||
+      n.canClick()&&(label!="other"||n.childCount==0)))if(n.isEnabled)label else "other" else null
+    val unsafe=n.isPassword||kind.contains("code",true)||kind.contains("blockquote",true)
+    if(unsafe||editable||control!=null)return AxReplyNode(control=control,editor=editable,forbidden=unsafe,
+     left=rect.left,top=rect.top,right=rect.right,bottom=rect.bottom)
+    val kids=mutableListOf<AxReplyNode>()
+    for(i in 0 until n.childCount){
+     val child=n.getChild(i) ?: return null
+     kids.add(project(child,depth+1) ?: return null)
+    }
+    val text=if(kids.isEmpty())n.text?.toString().orEmpty() else ""
+    return AxReplyNode(text=text,left=rect.left,top=rect.top,right=rect.right,bottom=rect.bottom,children=kids)
+   }
+   val projected=project(web,0) ?: return AxReplyResult("tree-budget")
+   return NativeReplyReader.inspect(projected)
+  }
+  val expected=bound
+  val address=targetRoot()?.let{modelOrigin(it)}
+  val first=sample()
+  fun report(result:AxReplyResult)= "Chrome: "+when(result.state){
+   "completed"->"ответ распознан · панелей: "+result.panels+" · рекомендация: "+(result.target ?: "нет")
+   "generating"->"генерация продолжается"
+   "origin"->"откройте привязанный chatgpt.com в Chrome с видимой строкой адреса"
+   "composer","busy"->"редактор занят или сессия активна"
+   else->"границы ответа не подтверждены · "+result.state+" · панелей: "+result.panels
+  }
+  if(first.state!="completed"){onResult(report(first));return}
+  android.os.Handler(mainLooper).postDelayed({
+   if(instance!==this||bound!=expected||targetRoot()?.let{modelOrigin(it)}!=address){onResult("Chrome: контекст изменился");return@postDelayed}
+   val second=sample()
+   if(first!=second)onResult("Chrome: ответ изменился · повторите проверку")
+   else onResult(report(second))
+  },1100)
+ }
  fun inspectReplyOnly():String {
   if(preparingSend || awaitingDelivery)return "Проверка недоступна во время отправки"
   val state=inspectChat()
