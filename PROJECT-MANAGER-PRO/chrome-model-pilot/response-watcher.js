@@ -865,7 +865,7 @@
     const legacy=snapshot(duringSelection);
     if(legacy.state==="completed"||legacy.user||!active()||
       discovery.source!=="none"||["ambiguous-main","ambiguous-transcript","grouped-transcript-ambiguous","structure-budget"].includes(discovery.reason))return legacy;
-    const eligible=visible,stats={bars:0,reason:"assistant-panel-missing",external:null,externalAccepted:0};
+    const eligible=visible,stats={bars:0,reason:"assistant-panel-missing",external:null,externalAccepted:0,visualPrefixAccepted:0};
     discovery.direct=stats;
     const fail=reason=>{stats.reason=reason;return {...legacy,reason,source:"assistant-only",target:null};};
     const mains=[...document.querySelectorAll(mainSelector)].filter(e=>eligible(e)&&!e.parentElement?.closest(mainSelector));
@@ -899,14 +899,15 @@
     const rows=ordered.map(a=>branch(parent,a));
     if(rows.some(r=>!r)||new Set(rows).size!==rows.length)return fail("assistant-competing-panels");
     const bodyText=e=>eligible(e)&&contentPresent(e);
-    const meaningful=e=>eligible(e)&&(contentPresent(e)||e.matches(controlSelector+",img,svg,canvas,video,iframe")||e.querySelector(controlSelector+",img,svg,canvas,video,iframe"));
+    const meaningful=e=>eligible(e)&&(contentPresent(e)||e.matches(controlSelector+",img,svg,canvas,video,iframe,audio,object,embed")||e.querySelector(controlSelector+",img,svg,canvas,video,iframe,audio,object,embed"));
     const bare=e=>[...e.childNodes].some(n=>n.nodeType===Node.TEXT_NODE&&n.textContent.trim());
     const lastRow=rows.at(-1);
     if(bare(parent)||[...parent.children].slice([...parent.children].indexOf(lastRow)+1).some(meaningful))
       return fail("assistant-unconfirmed-tail");
     // No competing chat-like content outside the transcript. A separate
-    // visible composer and strictly identified static UI landmarks are
-    // allowed, never unknown text, interactive controls, or media.
+    // visible composer, strictly identified static UI landmarks, and a
+    // proven earlier noninteractive visual-only prefix are allowed.
+    // Never use external nodes as message bodies or accept visual tails.
     const externalMedia="iframe,img,svg,canvas,video,audio,object,embed";
     const externalInteractive=controlSelector+",a,input,select,textarea,form,[contenteditable],[tabindex],[role=link],[role=menu],[role=dialog]";
     const externalTurn=roles+",article,[data-turn-id],[data-testid^='conversation-turn-'],.markdown,.prose";
@@ -932,13 +933,35 @@
         "chatgpt может ошибаться. проверяйте важную информацию."
       ]).has(phrase);
     }
+    const mediaKinds=n=>["svg","img","canvas","iframe","video","audio","object","embed"].filter(tag=>contains(n,tag));
+    const aboveLast=n=>{const r=n.getBoundingClientRect(),last=lastRow.getBoundingClientRect();return r.width>0&&r.height>0&&r.bottom<=last.top+1;};
+    function staticVisualPrefix(n,position){
+      // A prior visual-only sibling cannot be today's last reply. Prove
+      // DOM order AND spatial separation from the final independently
+      // identified row. Never accept images inside the candidate body,
+      // interactive/embedded media, or any unknown trailing sibling.
+      if(position!=="before"||!aboveLast(n)||contains(n,externalInteractive)||contains(n,externalTurn)||
+         (n.textContent||"").trim()||!contains(n,"svg,img")||contains(n,"canvas,iframe,video,audio,object,embed"))return false;
+      const all=[n,...n.querySelectorAll("*")];
+      if(all.length>120)return false;
+      const htmlTags=new Set(["div","span","img"]);
+      const svgTags=new Set(["svg","g","path","rect","circle","ellipse","line","polyline","polygon","defs","symbol","use","clipPath","mask","linearGradient","radialGradient","stop","title","desc","pattern"]);
+      return all.every(el=>{
+        const role=el.getAttribute("role");
+        if(el.shadowRoot||el.getAttribute("focusable")==="true"||
+           role&&!["none","presentation","img"].includes(role)||
+           el.getAttributeNames().some(a=>/^on/i.test(a)))return false;
+        return el.namespaceURI==="http://www.w3.org/2000/svg"?svgTags.has(el.localName):
+          el.namespaceURI==="http://www.w3.org/1999/xhtml"&&htmlTags.has(el.localName);
+      });
+    }
     function externalShape(n,position,level){
       const t=n.tagName.toLowerCase(),r=n.getAttribute("role");
       // Only fixed names and bounded counts: never return page text,
       // URL, raw attributes, selectors, IDs or DOM coordinates.
       const tag=["div","section","aside","header","footer","nav","main","article","span","p","iframe","button","form"].includes(t)?t:"other";
       const landmark=["banner","contentinfo","navigation","complementary","region","status","alert","dialog","main"].includes(r)?r:"none-or-other";
-      return {level,position,tag,landmark,text:contentPresent(n)?1:0,controls:Math.min(99,n.querySelectorAll(controlSelector).length+(n.matches(controlSelector)?1:0)),media:contains(n,externalMedia)?1:0,turn:contains(n,externalTurn)?1:0,interactive:contains(n,externalInteractive)?1:0};
+      return {level,position,tag,landmark,text:contentPresent(n)?1:0,controls:Math.min(99,n.querySelectorAll(controlSelector).length+(n.matches(controlSelector)?1:0)),media:contains(n,externalMedia)?1:0,mediaKinds:mediaKinds(n).join("+")||"none",aboveLast:aboveLast(n)?1:0,turn:contains(n,externalTurn)?1:0,interactive:contains(n,externalInteractive)?1:0};
     }
     for(let e=parent,i=0;e!==scope;e=e.parentElement){
       if(++i>36||!e.parentElement||bare(e.parentElement))return fail("assistant-transcript-boundary");
@@ -948,6 +971,7 @@
         if(n===e||!meaningful(n)||n.matches("textarea,[contenteditable=true],[contenteditable=plaintext-only]")||n.querySelector("textarea,[contenteditable=true],[contenteditable=plaintext-only]"))continue;
         const position=j<index?"before":"after";
         if(staticChrome(n,position)){stats.externalAccepted++;continue;}
+        if(staticVisualPrefix(n,position)){stats.visualPrefixAccepted++;continue;}
         stats.external=externalShape(n,position,i);
         return fail("assistant-external-content");
       }
@@ -1214,8 +1238,8 @@
       "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+
       "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0)+
       "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет")+"; внутренние пары="+info.anchor.innerPairs+"; внутренние части="+info.anchor.innerParts+"; восстановленные якоря="+(info.anchor.reused||0)+"; пересечение: пробелы="+info.anchor.overlapWhitespace+", текст="+info.anchor.overlapText+", не подтверждено="+info.anchor.overlapUnconfirmed+"; старые A без чтения="+info.anchor.latestPrefix+"; отдельные U="+info.anchor.isolatedUsers+"; визуально справа="+info.anchor.rightUsers+"; цветное облако="+info.anchor.bubbleUsers:"не требовался")+
-      "\nПанели ассистента: "+(info.direct?"количество="+info.direct.bars+"; причина="+info.direct.reason+"; служебных="+info.direct.externalAccepted:"не требовалось")+
-      (info.direct?.external?"\nвнешний блок: уровень="+info.direct.external.level+"; позиция="+info.direct.external.position+"; тип="+info.direct.external.tag+"; роль="+info.direct.external.landmark+"; текст="+info.direct.external.text+"; кнопки="+info.direct.external.controls+"; медиа="+info.direct.external.media+"; сообщения="+info.direct.external.turn+"; интерактив="+info.direct.external.interactive:"")+
+      "\nПанели ассистента: "+(info.direct?"количество="+info.direct.bars+"; причина="+info.direct.reason+"; служебных="+info.direct.externalAccepted+"; визуальных до ответа="+info.direct.visualPrefixAccepted:"не требовалось")+
+      (info.direct?.external?"\nвнешний блок: уровень="+info.direct.external.level+"; позиция="+info.direct.external.position+"; тип="+info.direct.external.tag+"; роль="+info.direct.external.landmark+"; текст="+info.direct.external.text+"; кнопки="+info.direct.external.controls+"; медиа="+info.direct.external.media+"; медиа-типы="+info.direct.external.mediaKinds+"; выше последнего="+info.direct.external.aboveLast+"; сообщения="+info.direct.external.turn+"; интерактив="+info.direct.external.interactive:"")+
       "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);
   }
   globalThis.PMProResponseWatcher=Object.freeze({snapshot,latestSnapshot,read,watch,diagnose,same,beginCalibration});
