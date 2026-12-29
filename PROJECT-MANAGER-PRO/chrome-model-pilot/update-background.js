@@ -5,4 +5,4 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
   chrome.runtime.openOptionsPage().then(()=>respond({ok:true}),()=>respond({ok:false}));
   return true;
 });
-chrome.action.onClicked.addListener(()=>{void chrome.runtime.openOptionsPage();});
+importScripts("visual-background.js");

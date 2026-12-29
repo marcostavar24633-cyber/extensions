@@ -9,7 +9,7 @@
   style.textContent=`:host{font:12px/1.35 system-ui;color:#e8edf5;display:block;width:280px;max-width:calc(100vw - 24px)}*{box-sizing:border-box}button{pointer-events:auto;touch-action:manipulation}[hidden]{display:none!important}button,textarea,input[type=number]{font:inherit;color:inherit;background:#26334c;border:1px solid #526078;border-radius:7px;padding:6px;min-width:0}button{cursor:pointer;min-height:30px}button:disabled{opacity:.48;cursor:default}button[aria-pressed=true]{background:#144e4c;border-color:#4ac0a5;color:#d6fff2}button:focus-visible,textarea:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid #8bb7ff}header{display:flex;gap:5px;align-items:center;background:#152036;border:1px solid #65738a;border-radius:10px;padding:5px;box-shadow:0 5px 18px #0004}header button:first-child{flex:1;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;background:transparent;border:0;font-weight:600}header .handle{touch-action:none;cursor:grab;min-width:28px}section{display:grid;gap:5px;background:#152036;border:1px solid #65738a;border-radius:10px;padding:7px;margin-top:3px;width:100%;box-shadow:0 7px 24px #0005;max-height:calc(100vh - 116px);overflow:auto}.row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}.tools{display:grid;grid-template-columns:1fr 1fr 1fr;gap:5px}.quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}.quick button{font-size:11px;line-height:1.2;padding:5px 3px}.sub{display:grid;gap:5px;border-top:1px solid #44516a;padding-top:6px}textarea{width:100%;resize:vertical;min-height:64px;display:block;margin-top:4px}output{display:block;white-space:pre-wrap;overflow-wrap:anywhere;max-height:44px;overflow:auto;color:#d9e5f4}small{color:#bdc8da}.diagnostic{white-space:pre-wrap;overflow-wrap:anywhere;max-height:150px;overflow:auto}.timing summary{cursor:pointer;padding:7px 0;font-weight:600}.timing-grid{display:grid;gap:8px}.timing-row{display:grid;grid-template-columns:minmax(0,1fr) 78px 20px;align-items:center;gap:5px}.timing-row input{width:100%;text-align:right;font-variant-numeric:tabular-nums}.mode{font-variant-numeric:tabular-nums;color:#a5efda;font-weight:600;font-size:11px;white-space:nowrap}`;
   root.append(style);
   const toggle=document.createElement("button");
-  toggle.textContent="AutoClick Pro 0.4.14";toggle.setAttribute("aria-expanded","false");
+  toggle.textContent="AutoClick Pro 0.4.15";toggle.setAttribute("aria-expanded","false");
   const header=document.createElement("header"),mode=document.createElement("span"),handle=document.createElement("button");mode.className="mode";mode.textContent="—";handle.className="handle";handle.textContent="↕";handle.title="Переместить панель";handle.setAttribute("aria-label","Переместить панель");header.append(toggle,mode,handle);
   const section=document.createElement("section");section.hidden=true;
   const direct=document.createElement("div");
@@ -88,7 +88,8 @@
   diagnostic.append(copyDiagnostic,diagnosticText,diagnosticFallback);
   inspect.setAttribute("aria-expanded","false");
   const switches=document.createElement("div");switches.className="row";switches.append(auto,scrollToggle);
-  options.prepend(autoContinue);
+  const visualStatus=document.createElement("small");visualStatus.textContent="OCR: выкл · для доступа нажмите значок расширения в Chrome.";options.prepend(autoContinue,visualStatus);
+  const visual=globalThis.PMProVisual?.create((message,on)=>{visualStatus.textContent="OCR: "+message+(on?"":" · нажмите значок расширения");});
   const tools=document.createElement("div");tools.className="tools";tools.append(jump,settings,inspect);
   scrollStatus.hidden=false;
   const quick=document.createElement("div");quick.className="quick";quick.setAttribute("role","group");quick.setAttribute("aria-label","Быстрые команды");
@@ -160,7 +161,7 @@
   }
   function setPreference(key,on){
     prefs[key]=on;manualKeys.add(key);
-    if(!on){if(key==="auto")stopAuto();else scroll.stop();}
+    if(!on){if(key==="auto"){stopAuto();visual?.stop();}else scroll.stop();}
     if(storage)void storage.set({[keys[key]]:on}).catch(()=>{status.textContent="Не удалось сохранить настройку. Она действует в этой вкладке.";});
     syncAuto();syncScroll();ensureRuntime();
   }
@@ -169,7 +170,7 @@
     if(continueMode?.active()){continueMode.stop();return;}
     const href=location.href;
     let cycleBase=prefs.auto?PMProResponseWatcher.continuationBase():null;
-    const prepare=async guard=>{
+    const prepare=async (guard,generationAt)=>{
       if(!prefs.auto){cycleBase=null;lastAuto="Автовыбор выключен; только автопродолжение.";return {ok:true,preference:()=>!prefs.auto};}
       if(!cycleBase)return {ok:false,message:"Автовыбор включён посреди цикла. Включите автопродолжение заново."};
       const r=PMProResponseWatcher,active=()=>guard()&&prefs.auto&&location.href===href;
@@ -177,25 +178,32 @@
       manualBusy=true;
       try{
         lastAuto="Автовыбор: проверяю новый завершённый ответ.";status.textContent=lastAuto;
-        const first=r.continuationSnapshot(cycleBase);
-        if(!first)return fail("Автовыбор: новый ответ не подтверждён; отправки нет.");
+        let first=r.continuationSnapshot(cycleBase),ocr=null;
+        if(!first&&visual?.active()){
+          ocr=await visual.read(cycleBase,active,generationAt);
+          // Prefer the normal reader if it independently becomes confirmed.
+          first=r.continuationSnapshot(cycleBase);
+          if(first)ocr=null;
+          else if(ocr)first={target:ocr.target,reason:null};
+        }
+        if(!first)return fail("Автовыбор: новый ответ не подтверждён; отправки нет."+(visual?.active()?" OCR: "+visual.status():""));
         const until=performance.now()+1100+PMProTiming.ms("model",timings.model);
         while(performance.now()<until){if(!active())return fail("Автовыбор: контекст изменился; отправки нет.");await new Promise(resolve=>setTimeout(resolve,100));}
-        const stable=()=>active()&&r.sameContinuation(first,r.continuationSnapshot(cycleBase,true));
+        const stable=()=>active()&&(ocr?visual.valid(ocr,cycleBase):r.sameContinuation(first,r.continuationSnapshot(cycleBase,true)));
         if(!stable())return fail("Автовыбор: ответ изменился; отправки нет.");
         if(first.reason||first.target==="STOP"||first.target&&!PMProRecommendation.supported(first.target))return fail("Автовыбор: STOP или неподтверждённая директива; отправки нет.");
         if(first.target){
           const result=await choose(first.target,stable);
           if(!result||!(/^(Подтверждено:|Уже выбрана:)/.test(result))||/Меню не закрылось|Меню оставлено открытым/.test(result)||!stable())return fail("Автовыбор: модель не подтверждена; отправки нет.");
-          lastAuto="Автовыбор: "+result;
+          lastAuto="Автовыбор: "+result+(ocr?" · локальное OCR":"");
         }else lastAuto="Автовыбор: в подтверждённом ответе нет MODEL_NEXT; модель не изменена.";
         const previous=cycleBase;cycleBase=r.continuationBase();
-        return {ok:true,target:first.target,preference:()=>prefs.auto,guard:()=>active()&&r.sameContinuation(first,r.continuationSnapshot(previous,true))};
+        return {ok:true,target:first.target,preference:()=>prefs.auto&&(!ocr||visual.authorized(ocr)),guard:()=>active()&&(ocr?visual.valid(ocr,previous):r.sameContinuation(first,r.continuationSnapshot(previous,true)))};
       }catch{return fail("Автовыбор: ошибка чтения или выбора; отправки нет.");}
       finally{manualBusy=false;}
     };
     const session=PMProModelPicker.beginAutoContinue(event,(message,on,count)=>{
-      continueActive=on;lastContinue=message+" ("+count+"/10)";
+      continueActive=on;if(!on)visual?.stop();lastContinue=message+" ("+count+"/10)";
       autoContinue.textContent=on?(message.includes("пауза ручного ввода")?"Автопродолжение: пауза":"Автопродолжение: вкл"):"Автопродолжение: выкл";
       autoContinue.setAttribute("aria-pressed",String(on));status.textContent=lastContinue;syncAuto();
     },()=>host.isConnected&&location.href===href&&!leaving,()=>running||manualBusy,prepare,()=>PMProTiming.ms("manualContinue",timings.manualContinue));
@@ -216,7 +224,7 @@
     if(area!=="local")return;
     for(const key of Object.keys(keys))if(typeof changes[keys[key]]?.newValue==="boolean"){
       prefs[key]=changes[keys[key]].newValue;manualKeys.add(key);
-      if(!prefs[key]){if(key==="auto")stopAuto();else scroll.stop();}
+      if(!prefs[key]){if(key==="auto"){stopAuto();visual?.stop();}else scroll.stop();}
     }
     let timingChanged=false;
     for(const [name,f] of Object.entries(PMProTiming.fields))if(Object.hasOwn(changes,f.key)){
@@ -242,7 +250,7 @@
     if(!section.hidden)status.textContent=boundChat()?PMProModelPicker.inspect():"Откройте существующий чат.";
   });
   const composerDiagnostic=()=>{const r=PMProModelPicker.modelReadiness();return r.generating?"stop-square":r.idleControl==="send"?"send-arrow":r.idleControl==="voice"?"voice-icon":"unknown";};
-  const reportDiagnostic=()=>"Версия: 0.4.14\nПоследняя команда: "+lastQuick+"\nАвтопродолжение: "+lastContinue+"\nАвтовыбор: "+(continueActive&&prefs.auto?"в цикле: "+lastAuto:lastAuto)+"\nПоследний выбор: "+lastChoice+"\nПоследнее чтение: "+lastRead+"\n"+PMProModelPicker.inspect()+"\n"+PMProModelPicker.diagnose()+"\n"+PMProResponseWatcher.diagnose(true)+"\n"+scroll.diagnose()+"\nКомпозер: "+composerDiagnostic()+"\nИнтервалы (сек.): простой="+timings.idle+"; прокрутка="+timings.scroll+"; автовыбор="+timings.model+"; ручной ввод="+timings.manualContinue+"; диагностика="+timings.diagnostic;
+  const reportDiagnostic=()=>"Версия: 0.4.15\nПоследняя команда: "+lastQuick+"\nАвтопродолжение: "+lastContinue+"\nАвтовыбор: "+(continueActive&&prefs.auto?"в цикле: "+lastAuto:lastAuto)+"\nOCR: "+(visual?.status()||"выкл")+"\nПоследний выбор: "+lastChoice+"\nПоследнее чтение: "+lastRead+"\n"+PMProModelPicker.inspect()+"\n"+PMProModelPicker.diagnose()+"\n"+PMProResponseWatcher.diagnose(true)+"\n"+scroll.diagnose()+"\nКомпозер: "+composerDiagnostic()+"\nИнтервалы (сек.): простой="+timings.idle+"; прокрутка="+timings.scroll+"; автовыбор="+timings.model+"; ручной ввод="+timings.manualContinue+"; диагностика="+timings.diagnostic;
   copyDiagnostic.addEventListener("click",async e=>{
     if(!e.isTrusted||running||manualBusy)return;
     const value=reportDiagnostic();diagnosticText.textContent=value;
