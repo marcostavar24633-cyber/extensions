@@ -345,12 +345,13 @@ class AutomationAccessibility : AccessibilityService() {
    "completed"->"ответ распознан · панелей: "+result.panels+" · рекомендация: "+(result.target ?: "нет")
    "single-candidate"->"одна локальная панель · кандидат (только чтение) · рекомендация: "+(result.target ?: "нет")
    "semantic-candidate"->"ответ найден по ролям · кандидат (только чтение) · рекомендация: "+(result.target ?: "нет")
+   "semantic-fragment"->"текст до панели найден · граница не подтверждена · MODEL_NEXT во фрагменте: "+(result.fragment ?: "нет")
    "generating"->"генерация продолжается"
    "origin"->"откройте привязанный chatgpt.com в Chrome с видимой строкой адреса"
    "composer","busy"->"редактор занят или сессия активна"
    else->"границы ответа не подтверждены · "+result.state+" · панелей: "+result.panels
   }+result.controls.takeIf{it.isNotBlank()}?.let{" · "+it}.orEmpty()
-  if(first.state !in setOf("completed","single-candidate","semantic-candidate")){deliver(report(first));return}
+  if(first.state !in setOf("completed","single-candidate","semantic-candidate","semantic-fragment")){deliver(report(first));return}
   android.os.Handler(mainLooper).postDelayed({
    if(instance!==this||bound!=expected||targetRoot()?.let{modelOrigin(it)}!=address){deliver("Chrome: контекст изменился");return@postDelayed}
    val second=sample()
@@ -891,7 +892,11 @@ class AutomationAccessibility : AccessibilityService() {
    val n=q.removeFirst()
    if(!seen.add(n))continue
    if(seen.size>TREE_LIMIT||n.windowId!=root.windowId)return null
-   if(n.isEditable||n.isPassword)continue
+   if(n.isPassword)continue
+   if(n.editor()||n.isEditable){
+    if(n.isVisibleToUser&&n.editor()&&n.composerHint())parts.add(WebPart("",structuralRole="semantic-composer"))
+    continue
+   }
    val id=n.viewIdResourceName?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
    val classified=classifyReplyNode(n,root,id)
    classified.part?.let{parts.add(it)}

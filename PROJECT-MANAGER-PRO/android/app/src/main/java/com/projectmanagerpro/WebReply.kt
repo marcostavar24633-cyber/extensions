@@ -201,8 +201,8 @@ private fun standardCompletionIndex(body:List<WebPart>):Int {
 }
 
 internal fun semanticReplyCandidate(parts:List<WebPart>,native:AxReplyResult):AxReplyResult {
- fun result(state:String, target:String?=null,stamp:String?=null,extra:String="")=
-  AxReplyResult(state,target,native.panels,stamp,listOf(native.controls,extra).filter{it.isNotBlank()}.joinToString(" · "))
+ fun result(state:String, target:String?=null,stamp:String?=null,extra:String="",fragment:String?=null)=
+  AxReplyResult(state,target,native.panels,stamp,listOf(native.controls,extra).filter{it.isNotBlank()}.joinToString(" · "),fragment)
  val roles=compactRoles(parts)
  val lastUser=roles.indexOfLast{it.role() in userHeadings}
  if(lastUser<0)return result("semantic-user")
@@ -215,18 +215,43 @@ internal fun semanticReplyCandidate(parts:List<WebPart>,native:AxReplyResult):Ax
  val parsed=parseWebReply(parts,"",baselineOnly=true)
  val answer=parsed.answer ?: return result("semantic-boundary",extra=summary)
  if(end<1||answer.length>100000)return result("semantic-boundary",extra=summary)
- // The old baseline may identify a reply even with an unknown tail. Never
- // promote such a read to a recommendation. No automatic action in either case.
- if(body.drop(end).any{p->p.heading||(!p.button&&normalized(p.text).isNotBlank()&&
-   actionLabel(p.text) !in footer&&!(p.actionable&&actionLabel(p.text) in chromeMenu))})
-  return result("semantic-tail",extra=summary)
+ // A unique visible known editor is projected as a content-free sentinel.
+ // Require two distinct known composer actions near it, and reject unexplained
+ // text before the composer zone. Everything here is manual advisory only.
+ val tail=body.drop(end)
+ fun unknown(p:WebPart)=p.heading||(!p.button&&normalized(p.text).isNotBlank()&&
+   actionLabel(p.text) !in footer&&!(p.actionable&&actionLabel(p.text) in chromeMenu))
+ val editors=tail.indices.filter{tail[it].structuralRole=="semantic-composer"}
+ val files=tail.indices.filter{tail[it].button&&tail[it].actionable&&actionLabel(tail[it].text) in addFiles}
+ val dictation=tail.indices.filter{tail[it].button&&tail[it].actionable&&actionLabel(tail[it].text) in dictateLabels}
+ val anchors=editors+files+dictation
+ val start=if(editors.size==1&&files.size==1&&dictation.size==1&&
+   files.single()<dictation.single()&&(anchors.maxOrNull()!! - anchors.minOrNull()!!) <= 16)anchors.minOrNull()!! else -1
+ val composerBound=start>=1&&tail.take(start).none(::unknown)
+ val firstUnknown=tail.indexOfFirst(::unknown)
+ val tailInfo=summary+" · редактор: "+editors.size+" · файлы: "+files.size+
+  " · диктовка: "+dictation.size+" · граница: "+start+" · неизвестный узел: "+firstUnknown
+ val tailConfirmed=firstUnknown<0||composerBound
  val lines=answer.lines().map{it.trim()}.filter{it.isNotBlank()}
  val cmd=Regex("^MODEL_NEXT: (INSTANT|MEDIUM|HIGH|LOW|EXTRA_HIGH|STOP)$")
- val commands=lines.mapNotNull{cmd.matchEntire(it)?.groupValues?.get(1)}
+ val directives=mutableListOf<Pair<Int,String>>()
+ for(i in lines.indices){
+  cmd.matchEntire(lines[i])?.let{directives.add(i to it.groupValues[1])}
+  if(lines[i]=="MODEL_NEXT:"&&i+1<lines.size){
+   cmd.matchEntire(lines[i]+" "+lines[i+1])?.let{directives.add(i+1 to it.groupValues[1])}
+  }
+ }
  val openFence=lines.count{it.startsWith("```")||it.startsWith("~~~")}%2!=0
- val target=commands.singleOrNull()?.takeIf{!openFence&&cmd.matchEntire(lines.lastOrNull().orEmpty())!=null}
+ val target=directives.singleOrNull()?.takeIf{!openFence&&it.first==lines.lastIndex}?.second
+ val diagnostic=tailInfo+" · команд: "+directives.size+" · конечная: "+(target!=null)
  val stamp=java.security.MessageDigest.getInstance("SHA-256").digest(answer.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
- return result("semantic-candidate",target,stamp,summary)
+ if(!tailConfirmed){
+  // The text before the response toolbar was extracted, but the transcript
+  // tail is not proven. Expose a fixed fragment marker separately, never
+  // as a recommendation or a completion signal for the automation gate.
+  return result("semantic-fragment",stamp=stamp,extra=diagnostic,fragment=target)
+ }
+ return result("semantic-candidate",target,stamp,diagnostic)
 }
 
 fun userTurns(parts:List<WebPart>)=compactRoles(parts).count{

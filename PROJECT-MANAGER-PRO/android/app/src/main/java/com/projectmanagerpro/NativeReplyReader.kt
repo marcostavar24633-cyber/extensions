@@ -6,7 +6,7 @@ internal class AxReplyNode(
  val left:Int=0,val top:Int=0,val right:Int=0,val bottom:Int=0,
  val children:List<AxReplyNode> = emptyList()
 )
-internal data class AxReplyResult(val state:String,val target:String?=null,val panels:Int=0,val stamp:String?=null,val controls:String="")
+internal data class AxReplyResult(val state:String,val target:String?=null,val panels:Int=0,val stamp:String?=null,val controls:String="",val fragment:String?=null)
 internal object NativeReplyReader {
  private val rating=setOf("оценить ответ","оценить положительно","оценить отрицательно","хороший ответ","плохой ответ","good response","bad response","rate response","like response","dislike response","ответ понравился","ответ не понравился","хороший ответ chatgpt","плохой ответ chatgpt","good response button","bad response button","like","dislike","понравился ответ","не понравился ответ","good answer","bad answer","thumbs up","thumbs down","нравится","не нравится")
  private val copy=setOf("copy","copy response","copy answer","копировать","копировать ответ","скопировать ответ","скопировать")

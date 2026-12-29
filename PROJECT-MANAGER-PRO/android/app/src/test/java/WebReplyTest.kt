@@ -69,9 +69,21 @@ class WebReplyTest {
   val found=semanticReplyCandidate(response,native)
   check(found.state=="semantic-candidate"&&found.target=="MEDIUM"&&found.stamp!=null)
   check(semanticReplyCandidate(response,native).stamp==found.stamp)
-  check(semanticReplyCandidate(response+WebPart("Неизвестный текст"),native).target==null)
+  val fragment=semanticReplyCandidate(response+WebPart("Неизвестный текст"),native)
+  check(fragment.state=="semantic-fragment"&&fragment.target==null&&fragment.fragment=="MEDIUM"&&fragment.stamp!=null)
+  val composer=listOf(WebPart("Добавить файлы и другое",button=true,actionable=true),
+   WebPart("",structuralRole="semantic-composer"),WebPart("Диктовать",button=true,actionable=true),
+   WebPart("Служебное название модели"))
+  val withComposer=semanticReplyCandidate(response+composer,native)
+  check(withComposer.state=="semantic-candidate"&&withComposer.target=="MEDIUM")
+  check(semanticReplyCandidate(response+WebPart("Неизвестный текст перед редактором")+composer,native).target==null)
+  check(semanticReplyCandidate(response+composer.filter{it.structuralRole!="semantic-composer"},native).target==null)
+  check(semanticReplyCandidate(response+composer+WebPart("",structuralRole="semantic-composer"),native).target==null)
+  check(semanticReplyCandidate(response+composer+turn.take(2),native).target==null)
   check(semanticReplyCandidate(response+turn.take(2),native).target==null)
   check(semanticReplyCandidate(response.dropLast(1),native).target==null)
+  val split=response.toMutableList().apply{set(4,WebPart("MODEL_NEXT:"));add(5,WebPart("MEDIUM"))}
+  check(semanticReplyCandidate(split,native).target=="MEDIUM")
   val duplicate=response.toMutableList().apply{add(4,WebPart("MODEL_NEXT: HIGH"))}
   check(semanticReplyCandidate(duplicate,native).target==null)
   val fenced=response.toMutableList().apply{add(4,WebPart("```"))}
