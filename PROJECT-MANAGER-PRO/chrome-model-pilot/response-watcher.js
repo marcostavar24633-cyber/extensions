@@ -1151,9 +1151,85 @@
       if(r.width<=0||r.height<=0||r.bottom>barRect.top+1||r.left>barRect.left+Math.max(24,row.getBoundingClientRect().width*.12))return null;
       return candidate;
     };
-    const a=ordered.at(-1),b=ordered.at(-2),row=lastRow,previous=rows.at(-2),part=localBody(row,a),other=localBody(previous,b);
-    if(!part||!other||relPath(row,a)!==relPath(previous,b)||relPath(row,part)!==relPath(previous,other))
-      return fail("assistant-local-body-unconfirmed");
+    // Range geometry for the latest row only. The prompt's smallest
+    // text-bearing Edit wrapper is excluded in full, even if its toolbar
+    // overlaps prompt glyphs. Every remaining part must be strictly after
+    // that wrapper and before the single Read Aloud bar, in DOM AND Y order.
+    // No pixel coordinates are stored, exported or used for clicks.
+    const exactEdit=r=>{const x=actions(r,eligible).filter(x=>x.kind==="edit-message"&&x.proof==="label");return x.length===1?x[0].b:null;};
+    const textBounds=e=>{
+      const w=document.createTreeWalker(e,NodeFilter.SHOW_TEXT),range=document.createRange();
+      let t,count=0,top=Infinity,bottom=-Infinity,left=Infinity,right=-Infinity;
+      while((t=w.nextNode())){
+        if(++count>4000)return null;
+        if(!t.textContent.trim()||blocked(t.parentElement,controlSelector+",script,style,[hidden],[aria-hidden=true],.sr-only,.visually-hidden")||
+          getComputedStyle(t.parentElement).visibility!=="visible")continue;
+        range.selectNodeContents(t);
+        for(const r of range.getClientRects()){
+          if(![r.left,r.right,r.top,r.bottom].every(Number.isFinite))return null;
+          if(r.width<=0||r.height<=0)continue;
+          top=Math.min(top,r.top);bottom=Math.max(bottom,r.bottom);left=Math.min(left,r.left);right=Math.max(right,r.right);
+        }
+      }
+      return Number.isFinite(top)&&bottom>top?{top,bottom,left,right}:null;
+    };
+    const geometricBody=(r,bar)=>{
+      const edit=exactEdit(r);
+      if(!edit||!(edit.compareDocumentPosition(bar)&Node.DOCUMENT_POSITION_FOLLOWING))return {reason:"geo-edit"};
+      let prompt=null;
+      for(let e=edit.parentElement,i=0;e&&e!==r&&i<36;e=e.parentElement,i++){
+        if(e.contains(bar))break;
+        if(bodyText(e)){prompt=e;break;}
+      }
+      if(!prompt||actions(prompt,eligible).some(x=>["voice","rate","up","down","regenerate","stop"].includes(x.kind)))return {reason:"geo-prompt"};
+      // Require actual prompt text before Edit; do not infer a user bubble
+      // from alignment alone or absorb a following assistant branch.
+      const walker=document.createTreeWalker(prompt,NodeFilter.SHOW_TEXT);
+      let t,preceding=false,n=0;
+      while((t=walker.nextNode())){
+        if(++n>4000)return {reason:"geo-budget"};
+        if(t.textContent.trim()&&!blocked(t.parentElement,controlSelector+",script,style,[hidden],[aria-hidden=true],.sr-only,.visually-hidden")&&
+          t.compareDocumentPosition(edit)&Node.DOCUMENT_POSITION_FOLLOWING)preceding=true;
+      }
+      const u=textBounds(prompt),br=bar.getBoundingClientRect(),er=edit.getBoundingClientRect();
+      if(!preceding||!u||br.width<=0||br.height<=0)return {reason:"geo-prompt-bounds"};
+      const lo=Math.max(u.bottom,er.bottom),hi=br.top;
+      if(lo>hi+1)return {reason:"geo-endpoints"};
+      const parts=[],pending=[r];let count=0;
+      while(pending.length){
+        const e=pending.pop();
+        if(++count>256)return {reason:"geo-budget"};
+        if(e===prompt||e===bar)continue;
+        if(e.contains(prompt)||e.contains(bar)){
+          if(bare(e))return {reason:"geo-unbounded-text"};
+          pending.push(...[...e.children].reverse());continue;
+        }
+        if(!meaningful(e))continue;
+        if(!(prompt.compareDocumentPosition(e)&Node.DOCUMENT_POSITION_FOLLOWING)||
+          !(e.compareDocumentPosition(bar)&Node.DOCUMENT_POSITION_FOLLOWING))return {reason:"geo-outside"};
+        if(!bodyText(e)||hasControl(e)||contains(e,"iframe,canvas,video,img,textarea,[contenteditable],form,dialog,script")||
+          wrapperRole(e)==="user")return {reason:"geo-foreign"};
+        const box=textBounds(e);
+        if(!box||box.top<lo-1||box.bottom>hi+1||
+          box.left>br.left+Math.max(24,r.getBoundingClientRect().width*.12)||
+          parts.length&&box.top<parts.at(-1).box.bottom-1)return {reason:"geo-overlap"};
+        parts.push({node:e,box});
+        if(parts.length>64)return {reason:"geo-budget"};
+      }
+      return parts.length?{parts:parts.map(x=>x.node),reason:"ok"}:{reason:"geo-empty"};
+    };
+    const a=ordered.at(-1),b=ordered.at(-2),row=lastRow,previous=rows.at(-2),oldPart=localBody(row,a),other=localBody(previous,b);
+    const matching=!!oldPart&&!!other&&relPath(row,a)===relPath(previous,b)&&relPath(row,oldPart)===relPath(previous,other);
+    // Previous row needs a separate exact Edit/Voice witness, not matching
+    // body markup or an identical arrangement of sibling branches.
+    const previousEdit=exactEdit(previous);
+    let visual=null;
+    if(voiceOnly&&previousEdit&&(previousEdit.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING))
+      visual=geometricBody(row,a);
+    stats.geometry=visual?.reason||"not-applicable";
+    const geometric=!!visual?.parts;
+    if(!geometric&&!matching)return fail("assistant-local-body-unconfirmed");
+    const parts=geometric?visual.parts:[oldPart],part=parts[0];
     const readiness=globalThis.PMProModelPicker?.modelReadiness?.(),composerNode=readiness?.composerNode;
     // Independent local ownership: a single exact Edit on each of the two
     // last rows precedes its separate text body and exact Read Aloud toolbar.
@@ -1164,7 +1240,7 @@
         !!(edits[0].b.compareDocumentPosition(p)&Node.DOCUMENT_POSITION_FOLLOWING)&&
         !actions(p,eligible).length;
     };
-    const localVoice=voiceOnly&&localEdit(row,part,a)&&localEdit(previous,other,b);
+    const localVoice=voiceOnly&&(geometric||matching&&localEdit(row,part,a)&&localEdit(previous,other,b));
     // Unknown earlier chrome may be isolated, never treated as response.
     // Require a content-free branch, no competing turns, no foreign media,
     // no reply controls, no later sibling. Explicit busy still blocks.
@@ -1201,17 +1277,17 @@
       !(a.compareDocumentPosition(composerNode)&Node.DOCUMENT_POSITION_FOLLOWING)||
       !(row.compareDocumentPosition(composerNode)&Node.DOCUMENT_POSITION_FOLLOWING)))
       return fail("assistant-voice-not-before-composer");
-    if(busy(part,eligible)||busy(a,eligible)||readiness?.generating)return fail("assistant-generating");
-    const text=part.innerText;
+    if(parts.some(p=>busy(p,eligible))||busy(a,eligible)||readiness?.generating)return fail("assistant-generating");
+    const text=parts.map(p=>p.innerText).join("\n");
     if(typeof text!=="string"||!text.trim()||text.length>100000)return fail("assistant-empty-body");
     const parsed=PMProRecommendation.parse(text);
-    const unsafe=parsed&&[part,...part.querySelectorAll(excluded+",button,[role=button]")].some(e=>
-      e.matches(excluded+",button,[role=button]")&&/MODEL_NEXT:/.test(e.textContent||""));
+    const unsafe=parsed&&parts.some(p=>[p,...p.querySelectorAll(excluded+",button,[role=button]")].some(e=>
+      e.matches(excluded+",button,[role=button]")&&/MODEL_NEXT:/.test(e.textContent||"")));
     let hash=2166136261;for(let i=0;i<text.length;i++)hash=Math.imul(hash^text.charCodeAt(i),16777619);
     detected.set(part,"assistant");
-    stats.reason="ok";discovery.source="assistant-only";discovery.layout=localized?"assistant-voice-local":"assistant-local-panel";
+    stats.reason="ok";discovery.source="assistant-only";discovery.layout=geometric?"assistant-voice-geometry":localized?"assistant-voice-local":"assistant-local-panel";
     return {state:"completed",source:"assistant-only",user:null,container:parent,row,reply:nodeKey(part),node:part,
-      completionRoot:a,composerNode:voiceOnly?composerNode:null,localized,parts:[part],stamp:text.length+":"+String(hash>>>0),target:unsafe?null:parsed,signal:"toolbar-"+bars.get(a),reason:unsafe?"directive-in-quote-code-or-control":null};
+      completionRoot:a,composerNode:voiceOnly?composerNode:null,localized,parts,stamp:text.length+":"+String(hash>>>0),target:unsafe?null:parsed,signal:"toolbar-"+bars.get(a),reason:unsafe?"directive-in-quote-code-or-control":null};
   }
   const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.reply===b.reply&&(a.reply!==null||a.node===b.node)&&a.user===b.user&&a.stamp===b.stamp&&a.target===b.target&&(!["structure","assistant-only"].includes(a.source)||b.source===a.source&&a.row===b.row&&a.node===b.node&&a.container===b.container&&a.userNode===b.userNode&&a.completionRoot===b.completionRoot&&a.composerNode===b.composerNode&&a.localized===b.localized&&a.parts.length===b.parts.length&&a.parts.every((p,i)=>p===b.parts[i]));
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
@@ -1426,7 +1502,7 @@
       "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+
       "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0)+
       "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет")+"; внутренние пары="+info.anchor.innerPairs+"; внутренние части="+info.anchor.innerParts+"; восстановленные якоря="+(info.anchor.reused||0)+"; пересечение: пробелы="+info.anchor.overlapWhitespace+", текст="+info.anchor.overlapText+", не подтверждено="+info.anchor.overlapUnconfirmed+"; старые A без чтения="+info.anchor.latestPrefix+"; отдельные U="+info.anchor.isolatedUsers+"; визуально справа="+info.anchor.rightUsers+"; цветное облако="+info.anchor.bubbleUsers:"не требовался")+
-      "\nПанели ассистента: "+(info.direct?"количество="+info.direct.bars+"; причина="+info.direct.reason+"; служебных="+info.direct.externalAccepted+"; визуальных до ответа="+info.direct.visualPrefixAccepted+"; шапок="+info.direct.headerAccepted+"; пустых статусов="+info.direct.statusAccepted+"; якорь="+(info.direct.voiceOnly?"voice":"legacy"):"не требовалось")+
+      "\nПанели ассистента: "+(info.direct?"количество="+info.direct.bars+"; причина="+info.direct.reason+"; служебных="+info.direct.externalAccepted+"; визуальных до ответа="+info.direct.visualPrefixAccepted+"; шапок="+info.direct.headerAccepted+"; пустых статусов="+info.direct.statusAccepted+"; геометрия="+(info.direct.geometry||"—")+"; якорь="+(info.direct.voiceOnly?"voice":"legacy"):"не требовалось")+
       (info.direct?.external?"\nвнешний блок: уровень="+info.direct.external.level+"; позиция="+info.direct.external.position+"; тип="+info.direct.external.tag+"; роль="+info.direct.external.landmark+"; текст="+info.direct.external.text+"; кнопки="+info.direct.external.controls+"; медиа="+info.direct.external.media+"; медиа-типы="+info.direct.external.mediaKinds+"; выше последнего="+info.direct.external.aboveLast+"; визуальный-отказ="+info.direct.external.visualReason+"; узлов="+info.direct.external.visualNodes+"; визуальная-роль="+info.direct.external.visualRole+"; узел-роли="+info.direct.external.visualRoleNode+"; шапка-отказ="+info.direct.external.headerReason+"; известных-кнопок="+info.direct.external.headerKnown+"/"+info.direct.external.headerTotal+"; сообщения="+info.direct.external.turn+"; интерактив="+info.direct.external.interactive:"")+
       (info.direct?.externalBlocks?.length>1?"\nДополнительные внешние блоки: "+info.direct.externalBlocks.slice(1).map(x=>x.level+"/"+x.position+"/"+x.tag+"/"+x.visualReason+"/"+x.visualRole+"/"+x.visualRoleNode+"/"+x.headerReason+"/"+x.headerKnown+"/"+x.headerTotal).join(" | "):"")+
       "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);
