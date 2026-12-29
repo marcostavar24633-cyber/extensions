@@ -1213,6 +1213,78 @@
     return {state:"completed",source:"assistant-only",user:null,container:parent,row,reply:nodeKey(part),node:part,
       completionRoot:a,composerNode:voiceOnly?composerNode:null,localized,parts:[part],stamp:text.length+":"+String(hash>>>0),target:unsafe?null:parsed,signal:"toolbar-"+bars.get(a),reason:unsafe?"directive-in-quote-code-or-control":null};
   }
+  // For the sequential cycle, remember the previous reply and compact labelled
+  // toolbars even when the complete conversation cannot be reconstructed.
+  // Only transient DOM references; no text is saved.
+  function continuationBars(){
+    const mains=[...document.querySelectorAll(mainSelector)].filter(e=>visible(e)&&!e.parentElement?.closest(mainSelector));
+    if(mains.length!==1)return null;
+    const main=mains[0],items=actions(main,visible,true);
+    if(items.length>1200)return null;
+    const bars=new Set();
+    for(const x of items.filter(x=>x.shown&&x.proof==="label"&&x.kind==="voice")){
+      let best=null;
+      for(let p=x.b.parentElement,i=0;p&&p!==main&&i<8;p=p.parentElement,i++){
+        if(p.querySelectorAll(controlSelector).length>12||contentPresent(p))break;
+        const a=actions(p,visible),n=k=>a.filter(v=>v.kind===k&&v.proof==="label").length;
+        if(a.some(v=>["edit","edit-message","stop"].includes(v.kind))||n("voice")!==1)break;
+        if(n("copy")===1&&(n("rate")===1||n("up")===1||n("down")===1||n("share")===1))best=p;
+      }
+      if(best)bars.add(best);
+    }
+    const ordered=[...bars].sort((a,b)=>a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
+    if(!ordered.length||ordered.length>120||ordered.some((a,i)=>ordered.some((b,j)=>i!==j&&a.contains(b))))return null;
+    return {main,bar:ordered.at(-1),edits:items.filter(x=>x.proof==="label"&&x.kind==="edit-message").map(x=>x.b)};
+  }
+  const follows=(a,b)=>!!(a&&b&&a!==b&&a.isConnected&&b.isConnected&&!a.contains(b)&&!b.contains(a)&&(a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING));
+  function continuationBase(){return {href:location.href,snapshot:latestSnapshot(),marks:continuationBars()};}
+  function continuationSnapshot(base,during=false){
+    if(!base||base.href!==location.href||!active())return null;
+    const s=latestSnapshot(during),old=base.snapshot,marks=continuationBars();
+    // Normal DOM route: the prior confirmed message must still precede a
+    // different newly completed message; never reuse a changed old node.
+    if(s.state==="completed"&&old?.state==="completed"&&old.node&&s.node&&
+      follows(old.node,s.node)&&old.container===s.container&&
+      (!old.user||s.user&&s.user!==old.user))return {...s,continuationSource:"dom"};
+    const prev=base.marks;
+    if(!prev||!marks||prev.main!==marks.main||!follows(prev.bar,marks.bar))return null;
+    const editor=globalThis.PMProModelPicker?.modelReadiness?.().composerNode;
+    const edit=marks.edits.at(-1);
+    if(!follows(marks.bar,editor)||!follows(prev.bar,edit)||!follows(edit,marks.bar)||marks.edits.filter(e=>follows(prev.bar,e)&&follows(e,marks.bar)).length!==1)return null;
+    // New reply toolbar and last user Edit must belong to distinct branches.
+    let common=edit.parentElement;
+    while(common&&!common.contains(marks.bar))common=common.parentElement;
+    if(!common||!marks.main.contains(common))return null;
+    let row=marks.bar;
+    while(row.parentElement!==common){row=row.parentElement;if(!row)return null;}
+    if(row.contains(edit)||row.contains(prev.bar)||blocked(row,outside)||semanticRole(row)==="user"||[...row.querySelectorAll(roles)].some(e=>semanticRole(e)==="user")||row.querySelector("[contenteditable],textarea,form,iframe,dialog")||
+      actions(row,visible,true).some(a=>["edit","edit-message","stop"].includes(a.kind)))return null;
+    if(s.state==="completed"&&row.contains(s.node))return {...s,continuationSource:"dom"};
+    // Independent final-line route. No arbitrary search across history. Only
+    // a new, labelled completed toolbar with a local, standalone text block.
+    if(!["assistant-local-body-unconfirmed","assistant-unconfirmed-tail","assistant-external-content","assistant-empty-body","turn-role-not-recognized"].includes(s.reason))return null;
+    const walker=document.createTreeWalker(row,NodeFilter.SHOW_TEXT);
+    let n,last=null,occurrences=0,visited=0;
+    while((n=walker.nextNode())){
+      if(++visited>1200)return null;
+      const p=n.parentElement;
+      if(!n.nodeValue.trim()||!p||!visible(p)||p.closest(controlSelector+",script,style,[hidden],[aria-hidden=true],.sr-only,.visually-hidden"))continue;
+      if(marks.bar.contains(p))continue;
+      if(!follows(n,marks.bar))return null;
+      occurrences+=(n.nodeValue.match(/MODEL_NEXT:/g)||[]).length;
+      last=n;
+    }
+    if(!last||occurrences!==1||last.parentElement.closest(excluded+",[role=link],li,table,svg,button,[role=button]"))return null;
+    const block=last.parentElement.closest("p,div");
+    if(!block||block===row||!row.contains(block)||block.contains(marks.bar)||block.querySelector(excluded+",button,[role=button],img,svg,video,iframe"))return null;
+    const text=block.innerText.trim(),target=PMProRecommendation.parse(text);
+    if(!/^MODEL_NEXT: (INSTANT|MEDIUM|HIGH|STOP)$/.test(text)||!target)return null;
+    return {state:"completed",continuationSource:"local-tail",target,reason:null,row,node:block,bar:marks.bar,edit,stamp:text};
+  }
+  function sameContinuation(a,b){
+    if(!a||!b||a.continuationSource!==b.continuationSource)return false;
+    return a.continuationSource==="dom"?same(a,b):a.row===b.row&&a.node===b.node&&a.bar===b.bar&&a.edit===b.edit&&a.target===b.target&&a.stamp===b.stamp;
+  }
   const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.reply===b.reply&&(a.reply!==null||a.node===b.node)&&a.user===b.user&&a.stamp===b.stamp&&a.target===b.target&&(!["structure","assistant-only"].includes(a.source)||b.source===a.source&&a.row===b.row&&a.node===b.node&&a.container===b.container&&a.userNode===b.userNode&&a.completionRoot===b.completionRoot&&a.composerNode===b.composerNode&&a.localized===b.localized&&a.parts.length===b.parts.length&&a.parts.every((p,i)=>p===b.parts[i]));
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   async function read(assistantMode=false){
@@ -1431,5 +1503,5 @@
       (info.direct?.externalBlocks?.length>1?"\nДополнительные внешние блоки: "+info.direct.externalBlocks.slice(1).map(x=>x.level+"/"+x.position+"/"+x.tag+"/"+x.visualReason+"/"+x.visualRole+"/"+x.visualRoleNode+"/"+x.headerReason+"/"+x.headerKnown+"/"+x.headerTotal).join(" | "):"")+
       "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);
   }
-  globalThis.PMProResponseWatcher=Object.freeze({snapshot,latestSnapshot,read,watch,diagnose,same,beginCalibration});
+  globalThis.PMProResponseWatcher=Object.freeze({snapshot,latestSnapshot,read,watch,diagnose,same,beginCalibration,continuationBase,continuationSnapshot,sameContinuation});
 })();
