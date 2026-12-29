@@ -38,6 +38,9 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           await page.evaluate(z => {
             document.body.style.zoom = String(z);
             window.clickCount = 0;
+            // Synthetic verified composer; actual picker contract tested separately.
+            window.fixtureComposer=document.querySelector("textarea");
+            globalThis.PMProModelPicker={modelReadiness:()=>({ready:true,generating:false,idleControl:"send",composerNode:window.fixtureComposer})};
             document.addEventListener("click", () => window.clickCount++, true);
             for (const e of innerPairs.querySelectorAll('button[aria-label="Редактировать сообщение"]')) {
               const bar = e.parentElement, prompt = bar.parentElement.parentElement;
@@ -275,6 +278,14 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           checked++;
           await page.evaluate(markup=>setDirectFixture(markup),directMarkup(button("Озвучить текст")));
           result=await direct();assert.equal(result.state,"completed",label+" one voice anchor per response "+JSON.stringify(result));assert.equal(result.target,"HIGH",label);assert.equal(result.clicks,0,label);assert.match(await page.evaluate(()=>PMProResponseWatcher.diagnose(true)),/якорь=voice/,label);checked++;
+          // Voice anchor must be the final confirmed row before the editor.
+          await page.evaluate(()=>innerPairs.before(fixtureComposer));
+          result=await direct();assert.equal(result.reason,"assistant-voice-not-before-composer",label);assert.equal(result.target,null,label);checked++;
+          await page.evaluate(()=>innerPairs.after(fixtureComposer));
+          result=await direct();assert.equal(result.target,"HIGH",label+" last voice above editor");checked++;
+          await page.evaluate(()=>{window.savedComposer=fixtureComposer;fixtureComposer=null;});
+          result=await direct();assert.equal(result.reason,"assistant-voice-not-before-composer",label);assert.equal(result.target,null,label);checked++;
+          await page.evaluate(()=>{fixtureComposer=savedComposer;});
           await page.evaluate(markup=>setDirectFixture(markup),directMarkup(directBar2));
           // Exact non-conversation chrome outside the assistant-panel
           // container must not mask a locally verified current answer.

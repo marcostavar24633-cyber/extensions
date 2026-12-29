@@ -1151,7 +1151,16 @@
     const a=ordered.at(-1),b=ordered.at(-2),row=lastRow,previous=rows.at(-2),part=localBody(row,a),other=localBody(previous,b);
     if(!part||!other||relPath(row,a)!==relPath(previous,b)||relPath(row,part)!==relPath(previous,other))
       return fail("assistant-local-body-unconfirmed");
-    if(busy(part,eligible)||busy(a,eligible)||globalThis.PMProModelPicker?.modelReadiness?.()?.generating)return fail("assistant-generating");
+    const readiness=globalThis.PMProModelPicker?.modelReadiness?.(),composerNode=readiness?.composerNode;
+    // The last read-aloud anchor must belong to the last confirmed row
+    // BEFORE the unique editor, not a panel below it. DOM order remains
+    // stable when the chat scrolls or zoom changes; no screen coordinates.
+    if(voiceOnly&&(!composerNode?.isConnected||!visible(composerNode)||row.contains(composerNode)||
+      composerNode.contains(row)||a.ownerDocument!==composerNode.ownerDocument||
+      !(a.compareDocumentPosition(composerNode)&Node.DOCUMENT_POSITION_FOLLOWING)||
+      !(row.compareDocumentPosition(composerNode)&Node.DOCUMENT_POSITION_FOLLOWING)))
+      return fail("assistant-voice-not-before-composer");
+    if(busy(part,eligible)||busy(a,eligible)||readiness?.generating)return fail("assistant-generating");
     const text=part.innerText;
     if(typeof text!=="string"||!text.trim()||text.length>100000)return fail("assistant-empty-body");
     const parsed=PMProRecommendation.parse(text);
@@ -1161,9 +1170,9 @@
     detected.set(part,"assistant");
     stats.reason="ok";discovery.source="assistant-only";discovery.layout="assistant-local-panel";
     return {state:"completed",source:"assistant-only",user:null,container:parent,row,reply:nodeKey(part),node:part,
-      completionRoot:a,parts:[part],stamp:text.length+":"+String(hash>>>0),target:unsafe?null:parsed,signal:"toolbar-"+bars.get(a),reason:unsafe?"directive-in-quote-code-or-control":null};
+      completionRoot:a,composerNode:voiceOnly?composerNode:null,parts:[part],stamp:text.length+":"+String(hash>>>0),target:unsafe?null:parsed,signal:"toolbar-"+bars.get(a),reason:unsafe?"directive-in-quote-code-or-control":null};
   }
-  const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.reply===b.reply&&(a.reply!==null||a.node===b.node)&&a.user===b.user&&a.stamp===b.stamp&&a.target===b.target&&(!["structure","assistant-only"].includes(a.source)||b.source===a.source&&a.row===b.row&&a.node===b.node&&a.container===b.container&&a.userNode===b.userNode&&a.completionRoot===b.completionRoot&&a.parts.length===b.parts.length&&a.parts.every((p,i)=>p===b.parts[i]));
+  const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.reply===b.reply&&(a.reply!==null||a.node===b.node)&&a.user===b.user&&a.stamp===b.stamp&&a.target===b.target&&(!["structure","assistant-only"].includes(a.source)||b.source===a.source&&a.row===b.row&&a.node===b.node&&a.container===b.container&&a.userNode===b.userNode&&a.completionRoot===b.completionRoot&&a.composerNode===b.composerNode&&a.parts.length===b.parts.length&&a.parts.every((p,i)=>p===b.parts[i]));
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   async function read(assistantMode=false){
     const capture=assistantMode?latestSnapshot:snapshot,href=location.href,a=capture();
