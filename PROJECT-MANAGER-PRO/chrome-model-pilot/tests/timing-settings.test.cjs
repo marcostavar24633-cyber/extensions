@@ -4,7 +4,7 @@ const path=require("node:path");
 const { chromium }=require("playwright");
 require("../recommendation.js");
 const t=globalThis.PMProTiming;
-assert.deepEqual(t.defaults(),{idle:10,scroll:0.35,model:0,diagnostic:5});
+assert.deepEqual(t.defaults(),{idle:10,scroll:0.35,model:0,manualContinue:5,diagnostic:5});
 for(const [name,f] of Object.entries(t.fields)){
   assert.equal(t.normalize(name,f.min),f.min);
   assert.equal(t.normalize(name,f.max),f.max);
@@ -104,7 +104,7 @@ async function add(page,files){for(const f of files)await page.addScriptTag({pat
     const read=()=>p.evaluate(()=>Object.fromEntries([...fixturePilot.querySelectorAll("[data-timing]")].map(x=>[x.dataset.timing,x.valueAsNumber])));
     assert.deepEqual(await read(),t.defaults());
     await field("idle",4);await field("scroll",0.5);await field("model",7);await field("diagnostic",0);
-    assert.deepEqual(await read(),{idle:4,scroll:0.5,model:7,diagnostic:0});
+    assert.deepEqual(await read(),{idle:4,scroll:0.5,model:7,manualContinue:5,diagnostic:0});
     assert.deepEqual(await p.evaluate(()=>JSON.parse(localStorage.prefs)),{
       chromeScrollIdleSecondsV1:4,chromeScrollIntervalSecondsV1:0.5,chromeModelDelaySecondsV1:7,chromeDiagnosticDelaySecondsV1:0
     });
@@ -113,10 +113,10 @@ async function add(page,files){for(const f of files)await page.addScriptTag({pat
     await p.evaluate(()=>externalTiming("chromeScrollIdleSecondsV1","unsafe"));
     assert.equal((await read()).idle,10,"invalid external storage falls back");
     await p.reload();await p.bringToFront();await runPanel();await openTiming();
-    assert.deepEqual(await read(),{idle:4,scroll:0.5,model:7,diagnostic:0},"persisted after reload");
+    assert.deepEqual(await read(),{idle:4,scroll:0.5,model:7,manualContinue:5,diagnostic:0},"persisted after reload");
     await click("Диагностика");
     let diag=await p.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent);
-    assert.match(diag,/простой=4; прокрутка=0.5; автовыбор=7; диагностика=0/);
+    assert.match(diag,/простой=4; прокрутка=0.5; автовыбор=7; ручной ввод=5; диагностика=0/);
     assert.doesNotMatch(diag,/повторная диагностика/);
     await p.evaluate(()=>externalTiming("chromeDiagnosticDelaySecondsV1",1));
     assert.match(await p.evaluate(()=>fixturePilot.querySelector(".diagnostic").textContent),/Через 1 сек/);

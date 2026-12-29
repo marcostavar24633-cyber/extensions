@@ -572,17 +572,18 @@
   // Session authorization lives only in this closure. No synthetic event,
   // persisted opt-in, model recommendation, transcript text or background worker.
   let continueSession=null;
-  function beginAutoContinue(evt,report,allowed=()=>true,paused=()=>false){
+  function beginAutoContinue(evt,report,allowed=()=>true,paused=()=>false,prepare=async()=>({ok:true}),manualDelay=()=>5000){
     if(!evt?.isTrusted||continueSession?.active()||!allowed()||quickBusy||pending||teaching||!context())return null;
     const e=editor(),href=location.href;
     if(!e||!safeEditor(e)||editorAudit().reason==="unique-scoped-editor-among-empty-fields")return null;
-    let stopped=false,armed=false,idleAt=0,idleKind=null,inFlight=false,attemptAt=0,count=0,timer=null;
+    let stopped=false,armed=false,idleAt=0,idleKind=null,inFlight=false,attemptAt=0,count=0,timer=null,manualUntil=0,editEpoch=0;
     const bound=()=>!stopped&&allowed()&&location.href===href&&context()&&e.isConnected;
     const valid=()=>bound()&&!paused()&&editor()===e&&
       editorAudit().reason!=="unique-scoped-editor-among-empty-fields"&&!pending&&!teaching&&!all(document,menus).length&&!hasAttachments(e);
     const stop=(message="Автопродолжение выключено.")=>{
       if(stopped)return;stopped=true;clearInterval(timer);
       document.removeEventListener("click",cancelClick,true);
+      document.removeEventListener("input",manualInput,true);
       document.removeEventListener("visibilitychange",lost);
       window.removeEventListener("blur",lost);window.removeEventListener("pagehide",lost);
       report(message,false,count);
@@ -590,6 +591,12 @@
     const lost=()=>stop("Автопродолжение остановлено: чат потерял фокус или изменился.");
     const cancelClick=event=>{
       if(event.isTrusted&&event.target instanceof Element&&event.target.closest(stopControls))stop("Автопродолжение остановлено пользователем.");
+    };
+    const manualInput=event=>{
+      if(!event.isTrusted||!(event.target===e||e.contains(event.target))||quickBusy)return;
+      editEpoch++;manualUntil=performance.now()+Math.max(1000,Math.min(300000,Number(manualDelay())||5000));
+      armed=false;idleAt=0;idleKind=null;
+      report("Автопродолжение: пауза ручного ввода.",true,count);
     };
     async function step(){
       if(stopped||inFlight)return;
@@ -606,6 +613,12 @@
         if(performance.now()-attemptAt>15000)stop("Новая генерация не подтверждена. Повторной отправки нет.");
         return;
       }
+      if(manualUntil){
+        if(performance.now()<manualUntil||clean(e.value??e.innerText)){
+          idleAt=0;idleKind=null;report("Автопродолжение: пауза ручного ввода; черновик не изменяется.",true,count);return;
+        }
+        manualUntil=0;report(armed?"Автопродолжение: проверяю новый ответ.":"Автопродолжение: ожидаю новую генерацию.",true,count);
+      }
       if(!armed)return;
       if(!state.idleControl||!quickContext(e,href)){idleAt=0;idleKind=null;report("Автопродолжение: ожидаю подтверждённую стрелку или голосовую кнопку.",true,count);return;}
       if(all(document,"[role=alert]").some(x=>clean(x.innerText))){stop("Автопродолжение остановлено: видимое предупреждение в чате.");return;}
@@ -614,7 +627,15 @@
       if(performance.now()-idleAt<2000)return;
       armed=false;idleAt=0;inFlight=true;
       try{
-        const result=await sendConfirmed("продолжай",valid,4,(retry,reason)=>report("Автопродолжение: проверка кнопки через 3 с ("+retry+"/4; "+reason+").",true,count));
+        const epoch=editEpoch;
+        const prepareGuard=()=>bound()&&editor()===e&&editEpoch===epoch&&!teaching&&!quickBusy&&!hasAttachments(e)&&!all(document,stopControls).length&&!clean(e.value??e.innerText);
+        const plan=await prepare(prepareGuard);
+        if(stopped)return;
+        if(editEpoch!==epoch){report("Автопродолжение: ручной ввод, жду новую генерацию.",true,count);return;}
+        if(!plan?.ok){stop(plan?.message||"Автопродолжение: модель не подтверждена; отправки нет.");return;}
+        if(!prepareGuard()||!valid()||(plan.guard&&!plan.guard())){stop("Автопродолжение: контекст изменился до отправки.");return;}
+        const sendGuard=()=>valid()&&editEpoch===epoch&&(!plan.preference||plan.preference())&&(!plan.target||(()=>{const b=opener();return !!b&&level(b)===plan.target.toLowerCase();})());
+        const result=await sendConfirmed("продолжай",sendGuard,4,(retry,reason)=>report("Автопродолжение: проверка кнопки через 3 с ("+retry+"/4; "+reason+").",true,count));
         if(stopped)return;
         if(lastQuickReason!=="click-attempted"||!result.startsWith("Команда передана кнопке отправки.")){stop(result);return;}
         count++;attemptAt=performance.now();
@@ -625,6 +646,7 @@
     }
     continueSession={active:()=>!stopped,stop};
     document.addEventListener("click",cancelClick,true);
+    document.addEventListener("input",manualInput,true);
     document.addEventListener("visibilitychange",lost);
     window.addEventListener("blur",lost);window.addEventListener("pagehide",lost);
     timer=setInterval(()=>void step(),250);

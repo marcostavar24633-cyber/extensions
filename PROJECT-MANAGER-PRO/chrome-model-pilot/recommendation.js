@@ -32,6 +32,7 @@
     idle:Object.freeze({key:"chromeScrollIdleSecondsV1",label:"Простой до прокрутки",min:1,max:300,step:1,default:10}),
     scroll:Object.freeze({key:"chromeScrollIntervalSecondsV1",label:"Интервал прокрутки",min:0.1,max:5,step:0.05,default:0.35}),
     model:Object.freeze({key:"chromeModelDelaySecondsV1",label:"Пауза перед автовыбором",min:0,max:60,step:1,default:0}),
+    manualContinue:Object.freeze({key:"chromeContinueManualIdleSecondsV1",label:"Пауза после ручного ввода",min:1,max:300,step:1,default:5}),
     diagnostic:Object.freeze({key:"chromeDiagnosticDelaySecondsV1",label:"Повтор диагностики (0 — выкл)",min:0,max:60,step:1,default:5})
   });
   const valid=(name,value)=>{
