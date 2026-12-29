@@ -6,15 +6,15 @@ internal class AxReplyNode(
  val left:Int=0,val top:Int=0,val right:Int=0,val bottom:Int=0,
  val children:List<AxReplyNode> = emptyList()
 )
-internal data class AxReplyResult(val state:String,val target:String?=null,val panels:Int=0,val stamp:String?=null)
+internal data class AxReplyResult(val state:String,val target:String?=null,val panels:Int=0,val stamp:String?=null,val controls:String="")
 internal object NativeReplyReader {
- private val rating=setOf("оценить ответ","оценить положительно","оценить отрицательно","хороший ответ","плохой ответ","good response","bad response","rate response","like response","dislike response","ответ понравился","ответ не понравился")
+ private val rating=setOf("оценить ответ","оценить положительно","оценить отрицательно","хороший ответ","плохой ответ","good response","bad response","rate response","like response","dislike response","ответ понравился","ответ не понравился","хороший ответ chatgpt","плохой ответ chatgpt","good response button","bad response button","like","dislike","понравился ответ","не понравился ответ","good answer","bad answer","thumbs up","thumbs down","нравится","не нравится")
  private val copy=setOf("copy","copy response","copy answer","копировать","копировать ответ","скопировать ответ","скопировать")
- private val voice=setOf("read aloud","read response aloud","прочитать вслух","читать вслух","озвучить","озвучить ответ","чтение вслух")
- private val edit=setOf("edit message","edit prompt","copy message","редактировать сообщение","изменить сообщение","копировать сообщение","скопировать сообщение")
+ private val voice=setOf("read aloud","read response aloud","прочитать вслух","читать вслух","озвучить","озвучить ответ","чтение вслух","прочесть вслух")
+ private val edit=setOf("edit message","edit prompt","copy message","редактировать сообщение","изменить сообщение","копировать сообщение","скопировать сообщение","редактировать запрос","изменить запрос","copy prompt","копировать промпт","скопировать промпт","изменить текст","edit text","copy text")
  private val stop=setOf("stop generating","stop generating response","остановить генерацию","остановить генерацию ответа","остановить ответ")
  fun control(labels:List<String>,id:String?):String {
-  val kinds=labels.map{it.trim().lowercase(java.util.Locale.ROOT).removeSuffix(", кнопка").removeSuffix(", button")}.mapNotNull{when(it){
+  val kinds=labels.map{java.text.Normalizer.normalize(it,java.text.Normalizer.Form.NFC).replace(Regex("[\\p{Cf}]"),"").replace(Regex("[\\s\\p{Z}]+")," ").trim().lowercase(java.util.Locale.ROOT).trimEnd('.', ':', ' ').removeSuffix(", кнопка").removeSuffix(", button").trimEnd('.', ':', ' ')}.mapNotNull{when(it){
    in rating->"rating";in copy->"copy";in voice->"voice";in edit->"edit";in stop->"stop";else->null
   }}.toMutableSet()
   if(id=="stop-button")kinds.add("stop")
@@ -22,7 +22,31 @@ internal object NativeReplyReader {
   if(id=="copy-turn-action-button")kinds.add("copy")
   return kinds.singleOrNull() ?: "other"
  }
- fun inspect(root:AxReplyNode):AxReplyResult {
+ // Group only a bounded horizontal flat run with independent witnesses.
+ private fun groupFlat(n:AxReplyNode,seen:MutableSet<AxReplyNode>,depth:Int=0):AxReplyNode? {
+  if(depth>40||seen.size>=2500||!seen.add(n))return null
+  val children=n.children.map{groupFlat(it,seen,depth+1) ?: return null}
+  val out=mutableListOf<AxReplyNode>();var i=0
+  while(i<children.size){
+   val first=children[i]
+   if(first.control==null||first.control in setOf("edit","stop")||first.bottom<=first.top||first.right<=first.left){out.add(first);i++;continue}
+   var j=i+1
+   while(j<children.size&&j-i<12){
+    val next=children[j];val prev=children[j-1]
+    if(next.control==null||next.control in setOf("edit","stop")||next.right<=next.left||next.bottom<=next.top||
+     minOf(first.bottom,next.bottom)<=maxOf(first.top,next.top)||next.left<prev.right-2)break
+    j++
+   }
+   val run=children.subList(i,j);val kinds=run.map{it.control}
+   if(kinds.count{it=="copy"}==1&&kinds.count{it=="voice"}==1&&"rating" in kinds){
+    out.add(AxReplyNode(left=run.minOf{it.left},top=run.minOf{it.top},right=run.maxOf{it.right},bottom=run.maxOf{it.bottom},children=run.toList()))
+   }else out.addAll(run)
+   i=j
+  }
+  return AxReplyNode(n.text,n.control,n.editor,n.forbidden,n.left,n.top,n.right,n.bottom,out)
+ }
+ fun inspect(raw:AxReplyNode):AxReplyResult {
+  val root=groupFlat(raw,hashSetOf()) ?: return AxReplyResult("tree-budget")
   val parent=java.util.IdentityHashMap<AxReplyNode,AxReplyNode>()
   val all=mutableListOf<AxReplyNode>()
   fun visit(n:AxReplyNode,depth:Int):Boolean {
@@ -57,15 +81,20 @@ internal object NativeReplyReader {
    if(best!=null)bars.add(best!!)
   }
   val ordered=all.filter{it in bars}
-  fun fail(reason:String)=AxReplyResult(reason,panels=ordered.size)
-  if(ordered.size !in 2..120)return fail("panel-count")
+  val counts=listOf("copy","rating","voice","edit","other").joinToString(", "){kind->"$kind="+all.count{it.control==kind}}
+  fun fail(reason:String)=AxReplyResult(reason,panels=ordered.size,controls=counts)
+  if(ordered.size !in 1..120)return fail("panel-count")
   fun ancestors(n:AxReplyNode):List<AxReplyNode>{
    val result=mutableListOf<AxReplyNode>();var p:AxReplyNode?=n
    while(p!=null){val current=p;result.add(current);p=parent[current]}
    return result
   }
   if(ordered.any{a->ancestors(a).drop(1).any{it in bars}})return fail("nested-panels")
-  val common=ancestors(ordered.first()).firstOrNull{p->ordered.all{p in ancestors(it)}} ?: return fail("boundary")
+  val single=ordered.size==1
+  // A single visible toolbar remains a manual candidate, never completion.
+  if(single&&!shape(ordered.first()).controls.containsAll(listOf("copy","voice","rating")))return fail("single-panel-weak")
+  val common=(if(single)parent[ordered.first()]?.let{parent[it]}
+   else ancestors(ordered.first()).firstOrNull{p->ordered.all{p in ancestors(it)}}) ?: return fail("boundary")
   fun branch(p:AxReplyNode,n:AxReplyNode)=ancestors(n).firstOrNull{parent[it]===p}
   val rows=ordered.map{branch(common,it) ?: return fail("boundary")}
   if(rows.toSet().size!=rows.size)return fail("competing-panels")
@@ -98,10 +127,13 @@ internal object NativeReplyReader {
    if(b.bottom>bar.top+2||b.left>bar.left+maxOf(24,(row.right-row.left)/8)||b.right<=b.left||b.bottom<=b.top)return null
    return b
   }
-  val bar=ordered.last();val previous=ordered[ordered.lastIndex-1]
+  val bar=ordered.last()
   val b=body(lastRow,bar) ?: return fail("local-body")
-  val earlier=body(rows[rows.lastIndex-1],previous) ?: return fail("local-body")
-  if(path(lastRow,bar)!=path(rows[rows.lastIndex-1],previous)||path(lastRow,b)!=path(rows[rows.lastIndex-1],earlier))return fail("different-layout")
+  if(!single){
+   val previous=ordered[ordered.lastIndex-1]
+   val earlier=body(rows[rows.lastIndex-1],previous) ?: return fail("local-body")
+   if(path(lastRow,bar)!=path(rows[rows.lastIndex-1],previous)||path(lastRow,b)!=path(rows[rows.lastIndex-1],earlier))return fail("different-layout")
+  }
   val text=all.filter{b in ancestors(it)&&it.control==null&&it.children.isEmpty()}.map{it.text}.filter{it.isNotBlank()}
   if(text.isEmpty()||text.sumOf{it.length}>100000)return fail("empty-body")
   // Accessibility may flatten Markdown semantics: recommendation is advisory
@@ -112,6 +144,6 @@ internal object NativeReplyReader {
   val target=command.matchEntire(last)?.groupValues?.get(1)
    ?.takeIf{lines.count{line->line.contains("MODEL_NEXT:")}==1}
   val stamp=java.security.MessageDigest.getInstance("SHA-256").digest(text.joinToString("\n").toByteArray(Charsets.UTF_8)).joinToString(""){ "%02x".format(it) }
-  return AxReplyResult("completed",target,ordered.size,stamp)
+  return AxReplyResult(if(single)"single-candidate" else "completed",target,ordered.size,stamp,counts)
  }
 }

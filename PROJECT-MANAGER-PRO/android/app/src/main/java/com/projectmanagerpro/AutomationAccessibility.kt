@@ -306,16 +306,17 @@ class AutomationAccessibility : AccessibilityService() {
    val seen=hashSetOf<Node>()
    fun project(n:Node,depth:Int):AxReplyNode?{
     if(depth>40||seen.size>=2500||!seen.add(n)||n.windowId!=live.windowId)return null
-    if(!n.isVisibleToUser)return AxReplyNode()
+    val visible=n.isVisibleToUser
     val rect=android.graphics.Rect().also{n.getBoundsInScreen(it)}
     val editable=n.editor()||n.isEditable
     val kind=n.className?.toString().orEmpty()
     val id=n.viewIdResourceName?.substringAfterLast('/')
     val names=listOfNotNull(n.contentDescription?.toString(),n.text?.toString(),
-     if(android.os.Build.VERSION.SDK_INT>=28)n.tooltipText?.toString() else null)
+     if(android.os.Build.VERSION.SDK_INT>=28)n.tooltipText?.toString() else null,
+     n.actionList.firstOrNull{it.id==Node.ACTION_CLICK}?.label?.toString())
     val icon=if(n.canClick()&&n.childCount==1)n.getChild(0)?.takeIf{it.childCount==0&&it.isVisibleToUser} else null
     val label=NativeReplyReader.control(names+listOfNotNull(icon?.contentDescription?.toString(),icon?.text?.toString()),id)
-    val control=if(!editable&&(kind in setOf("android.widget.Button","android.widget.ImageButton")||
+    val control=if(visible&&!editable&&(kind in setOf("android.widget.Button","android.widget.ImageButton")||
       n.canClick()&&(label!="other"||n.childCount==0)))if(n.isEnabled)label else "other" else null
     val unsafe=n.isPassword||kind.contains("code",true)||kind.contains("blockquote",true)
     if(unsafe||editable||control!=null)return AxReplyNode(control=control,editor=editable,forbidden=unsafe,
@@ -325,7 +326,7 @@ class AutomationAccessibility : AccessibilityService() {
      val child=n.getChild(i) ?: return null
      kids.add(project(child,depth+1) ?: return null)
     }
-    val text=if(kids.isEmpty())n.text?.toString().orEmpty() else ""
+    val text=if(visible&&kids.isEmpty())n.text?.toString().orEmpty() else ""
     return AxReplyNode(text=text,left=rect.left,top=rect.top,right=rect.right,bottom=rect.bottom,children=kids)
    }
    val projected=project(web,0) ?: return AxReplyResult("tree-budget")
@@ -334,19 +335,21 @@ class AutomationAccessibility : AccessibilityService() {
   val expected=bound
   val address=targetRoot()?.let{modelOrigin(it)}
   val first=sample()
+  fun deliver(value:String){nativeReplyDiagnostic=value;onResult(value)}
   fun report(result:AxReplyResult)= "Chrome: "+when(result.state){
    "completed"->"ответ распознан · панелей: "+result.panels+" · рекомендация: "+(result.target ?: "нет")
+   "single-candidate"->"одна локальная панель · кандидат (только чтение) · рекомендация: "+(result.target ?: "нет")
    "generating"->"генерация продолжается"
    "origin"->"откройте привязанный chatgpt.com в Chrome с видимой строкой адреса"
    "composer","busy"->"редактор занят или сессия активна"
    else->"границы ответа не подтверждены · "+result.state+" · панелей: "+result.panels
-  }
-  if(first.state!="completed"){onResult(report(first));return}
+  }+result.controls.takeIf{it.isNotBlank()}?.let{" · "+it}.orEmpty()
+  if(first.state !in setOf("completed","single-candidate")){deliver(report(first));return}
   android.os.Handler(mainLooper).postDelayed({
-   if(instance!==this||bound!=expected||targetRoot()?.let{modelOrigin(it)}!=address){onResult("Chrome: контекст изменился");return@postDelayed}
+   if(instance!==this||bound!=expected||targetRoot()?.let{modelOrigin(it)}!=address){deliver("Chrome: контекст изменился");return@postDelayed}
    val second=sample()
-   if(first!=second)onResult("Chrome: ответ изменился · повторите проверку")
-   else onResult(report(second))
+   if(first!=second)deliver("Chrome: ответ изменился · повторите проверку")
+   else deliver(report(second))
   },1100)
  }
  fun inspectReplyOnly():String {
@@ -359,7 +362,7 @@ class AutomationAccessibility : AccessibilityService() {
  fun report():String {
   val current=foreground()
   val list=windows.take(8).joinToString{"#${it.id}/${it.type}"+(if(it.isActive)" A" else "")+(if(it.isFocused)" F" else "")}
-  return "Выбрано: ${bound ?: "—"}\nПривязка: ${bindingStatus()}\nСостояние привязки: $bindingEvent\nПанель: ${OverlayService.panelTrace.report()}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+modelDiagnostic+"\n"+scrollDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.joinToString("\n---\n")
+  return "Выбрано: ${bound ?: "—"}\nПривязка: ${bindingStatus()}\nСостояние привязки: $bindingEvent\nПанель: ${OverlayService.panelTrace.report()}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+modelDiagnostic+"\n"+scrollDiagnostic+"\n"+nativeReplyDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.joinToString("\n---\n")
  }
  override fun onInterrupt() {cancelModelSelection()}
  override fun onDestroy(){OverlayService.panelTrace.record("accessibility destroyed");unbind();if(instance===this)instance=null;super.onDestroy()}
@@ -820,6 +823,7 @@ class AutomationAccessibility : AccessibilityService() {
   progress="Одно касание · ждём подтверждение"
   return SessionEngine.Result.WAIT
  }
+ private var nativeReplyDiagnostic="Chrome: ещё не проверено"
  private var replyDiagnostic="Ответ ещё не проверен"
  private var replyStructure=""
  private val replyHistory=ArrayDeque<String>()
@@ -827,6 +831,7 @@ class AutomationAccessibility : AccessibilityService() {
  fun clearDiagnosticHistory(){
   replyHistory.clear();firstReplyBlock="";lastReplyBlock="";lastReplySnapshot="";replyStructure="";promptEvidence="";completionEvidence=""
   replyDiagnostic="Ответ ещё не проверен"
+  nativeReplyDiagnostic="Chrome: ещё не проверено"
   scrollDiagnostic="Прокрутка ещё не проверена"
  }
  private fun recordReplySnapshot(value:String){

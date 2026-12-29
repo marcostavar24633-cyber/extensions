@@ -32,6 +32,16 @@ class NativeReplyReaderTest {
   assertEquals("generating",inspect(row("Old",0),row("MODEL_NEXT: HIGH",130),btn("stop",270)).state)
   assertNull(inspect(row("Old",0),row("MODEL_NEXT: HIGH",130,listOf("rating","edit"))).target)
  }
+ @Test fun flattenedHorizontalToolbarAndSingleCandidate(){
+  val body=AxReplyNode(text="MODEL_NEXT: MEDIUM",left=0,top=10,right=280,bottom=50)
+  fun action(k:String,x:Int)=AxReplyNode(control=k,left=x,top=60,right=x+25,bottom=85)
+  val row=AxReplyNode(left=0,top=0,right=320,bottom=90,children=listOf(body,action("copy",0),action("rating",35),action("voice",70)))
+  val result=inspect(row)
+  assertEquals("single-candidate",result.state);assertEquals("MEDIUM",result.target)
+  assertTrue(result.controls.contains("voice=1"))
+  assertNull(inspect(row,text("New prompt",100)).target)
+  assertNull(inspect(AxReplyNode(children=listOf(body,action("copy",0),action("voice",70)))).target)
+ }
  @Test fun controlLabelsAreExact(){
   assertEquals("rating",NativeReplyReader.control(listOf("Оценить ответ"),null))
   assertEquals("voice",NativeReplyReader.control(listOf("Озвучить ответ"),null))
