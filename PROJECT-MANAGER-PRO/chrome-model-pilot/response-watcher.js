@@ -863,11 +863,13 @@
   // borrow a prior directive, click page actions, or persist conversation text.
   function latestSnapshot(duringSelection=false){
     const legacy=snapshot(duringSelection);
-    if(legacy.state==="completed"||legacy.user||!active()||
-      discovery.source!=="none"||["ambiguous-main","ambiguous-transcript","grouped-transcript-ambiguous","structure-budget"].includes(discovery.reason))return legacy;
+    const structural=discovery.source==="structure";
+    const legacyConfirmed=legacy.state==="completed"||!!legacy.user;
+    if(!active()||(!structural&&legacyConfirmed)||
+      !["none","structure"].includes(discovery.source)||["ambiguous-main","ambiguous-transcript","grouped-transcript-ambiguous","structure-budget"].includes(discovery.reason))return legacy;
     const eligible=visible,stats={bars:0,reason:"assistant-panel-missing",external:null,externalBlocks:[],externalAccepted:0,visualPrefixAccepted:0,headerAccepted:0,statusAccepted:0};
     discovery.direct=stats;
-    const fail=reason=>{stats.reason=reason;return {...legacy,reason,source:"assistant-only",target:null};};
+    const fail=reason=>{stats.reason=reason;return legacyConfirmed?legacy:{...legacy,reason,source:"assistant-only",target:null};};
     const mains=[...document.querySelectorAll(mainSelector)].filter(e=>eligible(e)&&!e.parentElement?.closest(mainSelector));
     if(mains.length!==1)return legacy;
     const scope=mains[0],controls=actions(scope,eligible),bars=new Map();
@@ -1093,6 +1095,7 @@
       const landmark=["banner","contentinfo","navigation","complementary","region","status","alert","dialog","main"].includes(r)?r:"none-or-other";
       return {level,position,tag,landmark,text:contentPresent(n)?1:0,controls:Math.min(99,n.querySelectorAll(controlSelector).length+(n.matches(controlSelector)?1:0)),media:contains(n,externalMedia)?1:0,mediaKinds:mediaKinds(n).join("+")||"none",aboveLast:aboveLast(n)?1:0,visualReason:visual.reason,visualNodes:visual.nodes,visualRole:visual.roleKind||"none",visualRoleNode:visual.roleNode||"none",headerReason:header.reason,headerKnown:header.known,headerTotal:header.total,turn:contains(n,externalTurn)?1:0,interactive:contains(n,externalInteractive)?1:0};
     }
+    const rejectedPrefixes=[];
     for(let e=parent,i=0;e!==scope;e=e.parentElement){
       if(++i>36||!e.parentElement||bare(e.parentElement))return fail(stats.external?"assistant-external-content":"assistant-transcript-boundary");
       const siblings=[...e.parentElement.children],index=siblings.indexOf(e);
@@ -1108,10 +1111,10 @@
         const shape=externalShape(n,position,i,visual,header);
         if(!stats.external)stats.external=shape;
         stats.externalBlocks.push(shape);
+        rejectedPrefixes.push({n,position});
         if(stats.externalBlocks.length>=6)return fail("assistant-external-content");
       }
     }
-    if(stats.external)return fail("assistant-external-content");
     const relPath=(root,node)=>{
       const result=[];for(let e=node,i=0;e&&e!==root&&i<36;e=e.parentElement,i++){
         if(!e.parentElement)return null;
@@ -1152,6 +1155,44 @@
     if(!part||!other||relPath(row,a)!==relPath(previous,b)||relPath(row,part)!==relPath(previous,other))
       return fail("assistant-local-body-unconfirmed");
     const readiness=globalThis.PMProModelPicker?.modelReadiness?.(),composerNode=readiness?.composerNode;
+    // Independent local ownership: a single exact Edit on each of the two
+    // last rows precedes its separate text body and exact Read Aloud toolbar.
+    // Historical alignment is not evidence. No external prefix is read.
+    const localEdit=(r,p,bar)=>{
+      const edits=actions(r,eligible).filter(x=>x.kind==="edit-message"&&x.proof==="label");
+      return edits.length===1&&!p.contains(edits[0].b)&&!bar.contains(edits[0].b)&&
+        !!(edits[0].b.compareDocumentPosition(p)&Node.DOCUMENT_POSITION_FOLLOWING)&&
+        !actions(p,eligible).length;
+    };
+    const localVoice=voiceOnly&&localEdit(row,part,a)&&localEdit(previous,other,b);
+    // Unknown earlier chrome may be isolated, never treated as response.
+    // Require a content-free branch, no competing turns, no foreign media,
+    // no reply controls, no later sibling. Explicit busy still blocks.
+    const isolatedPrefix=({n,position})=>{
+      if(position!=="before"||!aboveLast(n)||contains(n,externalTurn)||
+        contains(n,"iframe,img,canvas,video,audio,object,embed,form,input,textarea,select,[contenteditable],dialog,[role=dialog],[role=menu]"))return false;
+      if(contentPresent(n)||/MODEL_NEXT\s*:/i.test(n.textContent||""))return false;
+      const all=[n,...n.querySelectorAll("*")];
+      if(all.length>1024||all.some(e=>e.shadowRoot||e.getAttribute("aria-busy")==="true"||
+        ["alert","progressbar","log","timer"].includes(e.getAttribute("role"))||
+        e.getAttributeNames().some(k=>/^on/i.test(k))))return false;
+      if(n.matches("header,[role=banner]")){
+        const buttons=[...n.querySelectorAll(controlSelector)];
+        if(!buttons.length||buttons.length>6||actions(n,eligible).some(x=>!["share","more"].includes(x.kind)))return false;
+        // Hidden/unknown navigation controls are never selected, and text
+        // outside the controls is not allowed in this local exception.
+        return all.every(e=>[...e.childNodes].every(c=>c.nodeType!==Node.TEXT_NODE||!c.textContent.trim()||!!e.closest(controlSelector)));
+      }
+      // An empty prior status icon is outside both confirmed rows.
+      return !contains(n,externalInteractive)&&!(n.textContent||"").trim()&&
+        all.length<=16&&n.querySelectorAll("svg").length===1&&
+        all.filter(e=>e.getAttribute("role")==="status").length===1&&
+        !contains(n,"foreignObject,animate,animateMotion,animateTransform,script");
+    };
+    const localized=localVoice&&rejectedPrefixes.every(isolatedPrefix);
+    if(stats.external&&!localized)return fail("assistant-external-content");
+    if(legacyConfirmed&&!localized)return legacy;
+    if(localized&&!duringSelection&&(!readiness?.ready||!["send","voice"].includes(readiness.idleControl)))return fail("assistant-local-composer-not-idle");
     // The last read-aloud anchor must belong to the last confirmed row
     // BEFORE the unique editor, not a panel below it. DOM order remains
     // stable when the chat scrolls or zoom changes; no screen coordinates.
@@ -1168,11 +1209,11 @@
       e.matches(excluded+",button,[role=button]")&&/MODEL_NEXT:/.test(e.textContent||""));
     let hash=2166136261;for(let i=0;i<text.length;i++)hash=Math.imul(hash^text.charCodeAt(i),16777619);
     detected.set(part,"assistant");
-    stats.reason="ok";discovery.source="assistant-only";discovery.layout="assistant-local-panel";
+    stats.reason="ok";discovery.source="assistant-only";discovery.layout=localized?"assistant-voice-local":"assistant-local-panel";
     return {state:"completed",source:"assistant-only",user:null,container:parent,row,reply:nodeKey(part),node:part,
-      completionRoot:a,composerNode:voiceOnly?composerNode:null,parts:[part],stamp:text.length+":"+String(hash>>>0),target:unsafe?null:parsed,signal:"toolbar-"+bars.get(a),reason:unsafe?"directive-in-quote-code-or-control":null};
+      completionRoot:a,composerNode:voiceOnly?composerNode:null,localized,parts:[part],stamp:text.length+":"+String(hash>>>0),target:unsafe?null:parsed,signal:"toolbar-"+bars.get(a),reason:unsafe?"directive-in-quote-code-or-control":null};
   }
-  const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.reply===b.reply&&(a.reply!==null||a.node===b.node)&&a.user===b.user&&a.stamp===b.stamp&&a.target===b.target&&(!["structure","assistant-only"].includes(a.source)||b.source===a.source&&a.row===b.row&&a.node===b.node&&a.container===b.container&&a.userNode===b.userNode&&a.completionRoot===b.completionRoot&&a.composerNode===b.composerNode&&a.parts.length===b.parts.length&&a.parts.every((p,i)=>p===b.parts[i]));
+  const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.reply===b.reply&&(a.reply!==null||a.node===b.node)&&a.user===b.user&&a.stamp===b.stamp&&a.target===b.target&&(!["structure","assistant-only"].includes(a.source)||b.source===a.source&&a.row===b.row&&a.node===b.node&&a.container===b.container&&a.userNode===b.userNode&&a.completionRoot===b.completionRoot&&a.composerNode===b.composerNode&&a.localized===b.localized&&a.parts.length===b.parts.length&&a.parts.every((p,i)=>p===b.parts[i]));
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   async function read(assistantMode=false){
     const capture=assistantMode?latestSnapshot:snapshot,href=location.href,a=capture();
@@ -1191,8 +1232,9 @@
     const stableEnough=(s,at)=>{
       const extra=PMProRecommendation.supported(s.target)?PMProTiming.ms("model",modelDelay()):0;
       const elapsed=performance.now()-at;
-      if(elapsed<1100)return false;
-      if(elapsed<1100+extra){announce("Автовыбор: подтверждённый ответ; пауза "+Math.ceil((1100+extra-elapsed)/1000)+" сек.");return false;}
+      const settle=s.localized?2000:1100;
+      if(elapsed<settle)return false;
+      if(elapsed<settle+extra){announce("Автовыбор: подтверждённый ответ; пауза "+Math.ceil((settle+extra-elapsed)/1000)+" сек.");return false;}
       return true;
     };
     const stop=()=>{if(stopped)return;stopped=true;clearInterval(timer);window.removeEventListener("pagehide",stop);document.removeEventListener("visibilitychange",hidden);};
@@ -1202,7 +1244,7 @@
       if(location.href!==href||!active()){stop();announce("Автовыбор остановлен: чат не активен.");return;}
       if(isPaused()){stable=null;generationGap=null;assistantGap=null;assistantStable=null;return;}
       const s=capture(),readiness=globalThis.PMProModelPicker?.modelReadiness?.();
-      if(assistantMode&&(s.source==="assistant-only"||(!s.user&&assistantBase))){
+      if(assistantMode&&(s.source==="assistant-only"||(!s.user&&assistantBase)||(readiness?.generating&&assistantBase))){
         // Only a positively observed generation in the verified composer
         // followed by a distinct appended assistant row authorizes auto.
         // Cold start, DOM replacement or a stale reply simply establishes a baseline.

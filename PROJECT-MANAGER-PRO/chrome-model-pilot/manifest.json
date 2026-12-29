@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "AutoClick Pro — Chrome MODEL_NEXT (pilot)",
-  "version": "0.4.9",
+  "version": "0.4.10",
   "description": "Выбор модели, автопрокрутка и команды по явному клику в активном ChatGPT.",
   "minimum_chrome_version": "114",
   "content_scripts": [
