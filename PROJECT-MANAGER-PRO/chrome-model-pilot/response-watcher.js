@@ -155,7 +155,7 @@
   const editNames=["edit message","edit prompt","edit user message","редактировать сообщение","изменить сообщение","редактировать запрос","изменить запрос"];
   const genericEdit=["edit","редактировать","изменить","править"];
   const stopNames=["stop generating","stop response","stop generation","остановить ответ","остановить генерацию","stop","остановить","прекратить генерацию"];
-  const voiceNames=["read aloud","read response aloud","read answer aloud","read the response aloud","listen to response","listen to answer","прочитать вслух","прочесть вслух","читать вслух","прочитать ответ вслух","прочесть ответ вслух","озвучить","озвучить ответ","прослушать ответ","воспроизвести ответ","чтение вслух","прослушать"];
+  const voiceNames=["read aloud","read response aloud","read answer aloud","read the response aloud","listen to response","listen to answer","прочитать вслух","прочесть вслух","читать вслух","прочитать ответ вслух","прочесть ответ вслух","озвучить","озвучить ответ","озвучить текст","read text aloud","прослушать ответ","воспроизвести ответ","чтение вслух","прослушать"];
   const shareNames=["share","share response","share answer","поделиться","поделиться ответом","поделиться сообщением"];
   const regenerateNames=["regenerate","regenerate response","regenerate answer","retry","retry response","try again","повторить","повторить ответ","перегенерировать ответ","сгенерировать заново","попробовать снова"];
   const moreNames=["more","more actions","more options","other actions","другие действия","дополнительные действия","больше действий","ещё","еще"];
@@ -865,22 +865,24 @@
     const legacy=snapshot(duringSelection);
     if(legacy.state==="completed"||legacy.user||!active()||
       discovery.source!=="none"||["ambiguous-main","ambiguous-transcript","grouped-transcript-ambiguous","structure-budget"].includes(discovery.reason))return legacy;
-    const eligible=visible,stats={bars:0,reason:"assistant-panel-missing",external:null,externalBlocks:[],externalAccepted:0,visualPrefixAccepted:0,headerAccepted:0};
+    const eligible=visible,stats={bars:0,reason:"assistant-panel-missing",external:null,externalBlocks:[],externalAccepted:0,visualPrefixAccepted:0,headerAccepted:0,statusAccepted:0};
     discovery.direct=stats;
     const fail=reason=>{stats.reason=reason;return {...legacy,reason,source:"assistant-only",target:null};};
     const mains=[...document.querySelectorAll(mainSelector)].filter(e=>eligible(e)&&!e.parentElement?.closest(mainSelector));
     if(mains.length!==1)return legacy;
     const scope=mains[0],controls=actions(scope,eligible),bars=new Map();
     if(controls.length>1200)return fail("assistant-panel-budget");
+    const voiceOnly=controls.filter(x=>x.proof==="label"&&x.kind==="voice").length>=2;
     const labelSignal=e=>{
       const a=actions(e,eligible),n=k=>a.filter(x=>x.kind===k&&x.proof==="label").length;
       if(a.some(x=>["edit","edit-message","stop"].includes(x.kind))||
         ["rate","up","down","copy","voice"].some(k=>a.filter(x=>x.kind===k).length>1))return null;
+      if(voiceOnly)return n("voice")===1?"voice":null;
       return n("rate")===1||n("up")===1||n("down")===1?"rating":
         n("copy")===1&&n("voice")===1?"copy+voice":null;
     };
     for(const x of controls){
-      if(x.proof!=="label"||!["rate","up","down","copy","voice"].includes(x.kind))continue;
+      if(x.proof!=="label"||!(voiceOnly?x.kind==="voice":["rate","up","down","copy","voice"].includes(x.kind)))continue;
       let best=null,signal=null;
       for(let e=x.b.parentElement,i=0;e&&e!==scope&&i<8;e=e.parentElement,i++){
         if(e.querySelectorAll(controlSelector).length>12||contentPresent(e))break;
@@ -888,6 +890,7 @@
       }
       if(best)bars.set(best,signal);
     }
+    stats.voiceOnly=voiceOnly;
     const ordered=[...bars.keys()].sort((a,b)=>a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
     stats.bars=ordered.length;
     if(ordered.length<2||ordered.length>120||ordered.some((a,i)=>ordered.some((b,j)=>i!==j&&a.contains(b))))return fail("assistant-panel-count");
@@ -959,15 +962,38 @@
       if(contentPresent(n))return reject("header-content");
       const buttons=[...n.querySelectorAll(controlSelector)],total=Math.min(99,buttons.length);
       if(buttons.length<2||buttons.length>6)return reject("header-count",0,total);
-      const accepted=new Set(),categories=new Set();
+      const accepted=new Set(),categories=new Set(),dormant=new Set();
+      const classify=b=>{
+        const labels=[b.getAttribute("aria-label"),b.getAttribute("title"),b.innerText].filter(v=>v?.trim());
+        const id=headerIds.get(b.getAttribute("data-testid")),kinds=labels.map(headerKind);
+        const values=new Set([...kinds,...(id?[id]:[])]);
+        return kinds.some(k=>!k)||values.size>1?null:values.size===1?[...values][0]:undefined;
+      };
+      const rendered=el=>{const r=el.getBoundingClientRect(),v=getComputedStyle(el);return r.width>0&&r.height>0&&v.display!=="none"&&v.visibility==="visible";};
       for(const b of buttons){
-        if(!visible(b)||buttons.some(other=>other!==b&&other.contains(b)))return reject("header-control-shape",accepted.size,total);
-        const names=[b.getAttribute("aria-label"),b.getAttribute("title"),b.innerText].filter(v=>v?.trim());
-        const fromId=headerIds.get(b.getAttribute("data-testid")),kinds=names.map(headerKind);
-        // Reject inconsistent or unknown explicit names, even with a known ID.
-        if(kinds.some(k=>!k)||!fromId&&!kinds.length||new Set([...kinds,...(fromId?[fromId]:[])]).size!==1)
-          return reject("header-unknown-control",accepted.size,total);
-        accepted.add(b);categories.add(fromId||kinds[0]);
+        const children=buttons.filter(other=>other!==b&&b.contains(other));
+        if(!visible(b)){
+          // A responsive hidden icon is not a navigation witness. It must
+          // genuinely have no painted descendants or raw text, not merely
+          // aria-hidden over a still-visible control.
+          if([b,...b.querySelectorAll("*")].some(rendered)||(b.textContent||"").trim()||children.length)
+            return reject("header-hidden-control",accepted.size,total);
+          const k=classify(b);
+          if(k===null)return reject("header-hidden-unknown",accepted.size,total);
+          dormant.add(b);accepted.add(b);continue;
+        }
+        if(children.length){
+          // Collapse only a redundant, non-focusable role wrapper around
+          // exactly one independently named native button.
+          const inner=children[0],k=classify(b),ik=classify(inner);
+          if(children.length!==1||b.tagName==="BUTTON"||b.getAttribute("role")!=="button"||
+            b.hasAttribute("tabindex")&&b.getAttribute("tabindex")!=="-1"||!visible(inner)||inner.tagName!=="BUTTON"||!ik||k===null||k&&k!==ik)
+            return reject("header-nested-control",accepted.size,total);
+          accepted.add(b);continue;
+        }
+        const k=classify(b);
+        if(!k)return reject("header-unknown-control",accepted.size,total);
+        accepted.add(b);categories.add(k);
       }
       if(categories.size<2||![...categories].some(k=>["sidebar","new","model"].includes(k)))return reject("header-menu-only",accepted.size,total);
       const all=[n,...n.querySelectorAll("*")];
@@ -977,7 +1003,7 @@
       const svgTags=new Set(["svg","g","path","rect","circle","ellipse","line","polyline","polygon","defs","symbol","use","clipPath","mask","linearGradient","radialGradient","stop","title","desc"]);
       for(const el of all){
         const role=el.getAttribute("role");
-        if(el.shadowRoot||el.hasAttribute("hidden")||el.hasAttribute("inert")||el.getAttribute("focusable")==="true"||el.getAttributeNames().some(a=>/^on/i.test(a)))return reject("header-active",accepted.size,total);
+        if(el.shadowRoot||((el.hasAttribute("hidden")||el.hasAttribute("inert"))&&![...dormant].some(b=>b===el||b.contains(el)))||el.getAttribute("focusable")==="true"||el.getAttributeNames().some(a=>/^on/i.test(a)))return reject("header-active",accepted.size,total);
         if(!accepted.has(el)&&(el.hasAttribute("tabindex")||role&&!["banner","none","presentation","img"].includes(role)))return reject("header-extra-control",accepted.size,total);
         if(el.namespaceURI===svgNS?!svgTags.has(el.localName):!htmlTags.has(el.localName))return reject("header-element",accepted.size,total);
         for(const child of el.childNodes){
@@ -1019,6 +1045,16 @@
       const visualRoles=new Set(["none","presentation","img","graphics-document","graphics-object","graphics-symbol","group","generic","figure","region","separator"]);
       const diagnosticRoles=new Set([...visualRoles,"status","alert","progressbar","log","timer","marquee","meter","button","link","list","listitem","heading","dialog","menu","navigation","banner","contentinfo","tooltip","application","document","graphics"]);
       const roleCategory=token=>diagnosticRoles.has(token)?token:"other";
+      // A tiny, empty status wrapper before all confirmed response rows
+      // is not a completion signal. It is ignorable ONLY if static and
+      // unlabeled, and the scoped composer still governs generation.
+      const statusNodes=all.filter(el=>(el.getAttribute("role")||"").trim().toLowerCase()==="status");
+      const staticStatus=statusNodes.length===1&&statusNodes[0]!==n&&statusNodes[0].namespaceURI===htmlNS&&
+        nodes<=16&&n.querySelectorAll("svg").length===1&&!contains(n,"img")&&!(n.textContent||"").trim()&&
+        !all.some(el=>el.hasAttribute("aria-label")||el.hasAttribute("aria-labelledby")||el.hasAttribute("aria-describedby")||
+          el.hasAttribute("aria-busy")&&el.getAttribute("aria-busy")!=="false"||
+          el.hasAttribute("aria-live")&&el.getAttribute("aria-live")!=="off")&&
+        typeof n.getAnimations==="function"&&!n.getAnimations({subtree:true}).some(a=>a.playState!=="finished"&&a.playState!=="idle");
       // SVG may contain harmless title/desc, metadata, stylesheet or filters.
       // Text in a visible SVG text node or in ANY HTML wrapper is still
       // refused (including hidden spans). No external directive is accepted,
@@ -1031,7 +1067,7 @@
         if(el.shadowRoot)return reject("visual-shadow",nodes);
         if(el.getAttribute("focusable")==="true"||el.getAttributeNames().some(a=>/^on/i.test(a)))return reject("visual-handler",nodes);
         const roleTokens=(role||"").trim().toLowerCase().split(/\s+/).filter(Boolean);
-        const badRole=roleTokens.find(token=>!visualRoles.has(token));
+        const badRole=roleTokens.find(token=>!visualRoles.has(token)&&!(token==="status"&&staticStatus&&el===statusNodes[0]&&roleTokens.length===1));
         const roleNode=el.namespaceURI===svgNS?"svg":"html";
         if(badRole)return reject("visual-role",nodes,roleCategory(badRole),roleNode);
         // Even a neutral role can carry an active live region or busy signal.
@@ -1047,7 +1083,7 @@
           if(el.namespaceURI!==svgNS||!nonRenderingSvgText.has(el.localName))return reject("visual-text",nodes);
         }
       }
-      return {ok:true,reason:"visual-static",nodes};
+      return {ok:true,reason:staticStatus?"visual-empty-status":"visual-static",nodes};
     }
     function externalShape(n,position,level,visual,header){
       const t=n.tagName.toLowerCase(),r=n.getAttribute("role");
@@ -1068,7 +1104,7 @@
         const header=interactiveHeader(n,position);
         if(header.ok){stats.headerAccepted++;continue;}
         const visual=staticVisualPrefix(n,position);
-        if(visual.ok){stats.visualPrefixAccepted++;continue;}
+        if(visual.ok){stats.visualPrefixAccepted++;if(visual.reason==="visual-empty-status")stats.statusAccepted++;continue;}
         const shape=externalShape(n,position,i,visual,header);
         if(!stats.external)stats.external=shape;
         stats.externalBlocks.push(shape);
@@ -1115,7 +1151,7 @@
     const a=ordered.at(-1),b=ordered.at(-2),row=lastRow,previous=rows.at(-2),part=localBody(row,a),other=localBody(previous,b);
     if(!part||!other||relPath(row,a)!==relPath(previous,b)||relPath(row,part)!==relPath(previous,other))
       return fail("assistant-local-body-unconfirmed");
-    if(busy(part,eligible)||busy(a,eligible))return fail("assistant-generating");
+    if(busy(part,eligible)||busy(a,eligible)||globalThis.PMProModelPicker?.modelReadiness?.()?.generating)return fail("assistant-generating");
     const text=part.innerText;
     if(typeof text!=="string"||!text.trim()||text.length>100000)return fail("assistant-empty-body");
     const parsed=PMProRecommendation.parse(text);
@@ -1162,7 +1198,7 @@
         // followed by a distinct appended assistant row authorizes auto.
         // Cold start, DOM replacement or a stale reply simply establishes a baseline.
         if(readiness?.generating&&assistantBase?.row?.isConnected&&assistantBase.container?.contains(assistantBase.row)){
-          if(!assistantGap)assistantGap={base:assistantBase,at:performance.now()};
+          if(!assistantGap)assistantGap={base:assistantBase,at:performance.now(),composerNode:readiness.composerNode};
           assistantStable=null;announce("Автовыбор: жду завершения нового ответа.");return;
         }
         if(s.state!=="completed"||s.source!=="assistant-only"){assistantStable=null;return;}
@@ -1174,6 +1210,7 @@
           assistantBase=s;assistantGap=null;assistantStable=null;announce("Автовыбор: новый ответ без наблюдаемой генерации; ожидаю следующий.");return;
         }
         if(!readiness?.ready){assistantStable=null;return;}
+        if(s.signal==="toolbar-voice"&&(!assistantGap.composerNode||assistantGap.composerNode!==readiness.composerNode||!["send","voice"].includes(readiness.idleControl))){assistantStable=null;announce("Автовыбор: жду стрелку отправки или голосовую кнопку в том же редакторе.");return;}
         if(!assistantStable||!same(assistantStable,s)){assistantStable=s;assistantStableAt=performance.now();return;}
         if(!stableEnough(s,assistantStableAt))return;
         assistantBase=s;assistantGap=null;assistantStable=null;
@@ -1338,7 +1375,7 @@
       "; с title="+scopes.reduce((n,r)=>n+r.querySelectorAll("button[title],[role=button][title]").length,0)+
       "; с SVG="+scopes.reduce((n,r)=>n+[...r.querySelectorAll(controlSelector)].filter(b=>b.querySelector("svg")).length,0)+
       "\nЯкорный поиск: "+(info.anchor?"user="+info.anchor.user+"; assistant="+info.anchor.assistant+"; порядок="+(info.anchor.sequence||"нет")+"; строки="+info.anchor.rows+"; части="+info.anchor.parts+"; причина="+info.anchor.reason+"; ветви="+(info.anchor.outline||"нет")+"; внешние пары="+info.anchor.liftedPairs+"; внешние части="+info.anchor.liftedParts+"; положение="+info.anchor.geometry+"; внешние ветви="+(info.anchor.outer||"нет")+"; внутренние пары="+info.anchor.innerPairs+"; внутренние части="+info.anchor.innerParts+"; восстановленные якоря="+(info.anchor.reused||0)+"; пересечение: пробелы="+info.anchor.overlapWhitespace+", текст="+info.anchor.overlapText+", не подтверждено="+info.anchor.overlapUnconfirmed+"; старые A без чтения="+info.anchor.latestPrefix+"; отдельные U="+info.anchor.isolatedUsers+"; визуально справа="+info.anchor.rightUsers+"; цветное облако="+info.anchor.bubbleUsers:"не требовался")+
-      "\nПанели ассистента: "+(info.direct?"количество="+info.direct.bars+"; причина="+info.direct.reason+"; служебных="+info.direct.externalAccepted+"; визуальных до ответа="+info.direct.visualPrefixAccepted+"; шапок="+info.direct.headerAccepted:"не требовалось")+
+      "\nПанели ассистента: "+(info.direct?"количество="+info.direct.bars+"; причина="+info.direct.reason+"; служебных="+info.direct.externalAccepted+"; визуальных до ответа="+info.direct.visualPrefixAccepted+"; шапок="+info.direct.headerAccepted+"; пустых статусов="+info.direct.statusAccepted+"; якорь="+(info.direct.voiceOnly?"voice":"legacy"):"не требовалось")+
       (info.direct?.external?"\nвнешний блок: уровень="+info.direct.external.level+"; позиция="+info.direct.external.position+"; тип="+info.direct.external.tag+"; роль="+info.direct.external.landmark+"; текст="+info.direct.external.text+"; кнопки="+info.direct.external.controls+"; медиа="+info.direct.external.media+"; медиа-типы="+info.direct.external.mediaKinds+"; выше последнего="+info.direct.external.aboveLast+"; визуальный-отказ="+info.direct.external.visualReason+"; узлов="+info.direct.external.visualNodes+"; визуальная-роль="+info.direct.external.visualRole+"; узел-роли="+info.direct.external.visualRoleNode+"; шапка-отказ="+info.direct.external.headerReason+"; известных-кнопок="+info.direct.external.headerKnown+"/"+info.direct.external.headerTotal+"; сообщения="+info.direct.external.turn+"; интерактив="+info.direct.external.interactive:"")+
       (info.direct?.externalBlocks?.length>1?"\nДополнительные внешние блоки: "+info.direct.externalBlocks.slice(1).map(x=>x.level+"/"+x.position+"/"+x.tag+"/"+x.visualReason+"/"+x.visualRole+"/"+x.visualRoleNode+"/"+x.headerReason+"/"+x.headerKnown+"/"+x.headerTotal).join(" | "):"")+
       "\nНеизвестные действия: "+unknownLabelHints(scopes)+"\nАнонимная структура якорей (тег:дети/кнопки/типы): "+anchorShapes(scopes);

@@ -525,7 +525,21 @@
     const stops=all(document,stopControls);
     const generating=context()&&proven.length===1&&stops.length===1&&
       composerScopes(proven[0]).some(p=>p.contains(stops[0]));
-    return {ready:!issue&&!pending&&!teaching&&!quickBusy,reason:issue||"—",generating};
+    // Observe the verified composer's actual Stop -> Send or Voice state.
+    // No clicks; disabled Send is still the idle arrow in an empty composer.
+    const composerNode=proven.length===1?proven[0]:null;
+    const voiceNames=new Set(["voice","voice mode","start voice mode","start voice conversation","start voice chat","dictate","dictation","dictate message","голосовой режим","голосовой чат","начать голосовой режим","начать голосовой чат","диктовка","диктовать","диктовать сообщение","голосовой ввод"]);
+    const voiceIds=new Set(["voice-mode-button","start-voice-button","composer-speech-button","dictation-button"]);
+    let idleControl=null;
+    if(context()&&composerNode&&!stops.length){
+      if(sendButton(composerNode))idleControl="send";
+      else{
+        const voices=[...new Set(composerScopes(composerNode).flatMap(p=>all(p,"button,[role='button']").filter(b=>!b.closest(menus)&&
+          (voiceIds.has(b.getAttribute("data-testid"))||names(b).some(n=>voiceNames.has(n))))))];
+        if(voices.length===1)idleControl="voice";
+      }
+    }
+    return {ready:!issue&&!pending&&!teaching&&!quickBusy,reason:issue||"—",generating,idleControl,composerNode};
   }
   globalThis.PMProModelPicker = Object.freeze({ inspect, diagnose, choose, beginCalibration, quickCommands, sendQuick, modelReadiness,
     isBusy:()=>pending||teaching||quickBusy,autoBind:(allowed=()=>true)=>choose("instant",allowed,true) });
