@@ -88,7 +88,7 @@
   diagnostic.append(copyDiagnostic,diagnosticText,diagnosticFallback);
   inspect.setAttribute("aria-expanded","false");
   const switches=document.createElement("div");switches.className="row";switches.append(auto,scrollToggle);
-  section.append(autoContinue);
+  options.prepend(autoContinue);
   const tools=document.createElement("div");tools.className="tools";tools.append(jump,settings,inspect);
   scrollStatus.hidden=false;
   const quick=document.createElement("div");quick.className="quick";quick.setAttribute("role","group");quick.setAttribute("aria-label","Быстрые команды");
