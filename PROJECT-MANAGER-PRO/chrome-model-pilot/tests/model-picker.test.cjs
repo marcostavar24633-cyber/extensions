@@ -934,7 +934,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       <aside id="side" style="width:240px;height:500px;overflow:auto"><div style="height:1800px">Side</div></aside>
       <main style="width:800px"><div id="scroller" style="height:400px;overflow-y:auto"><div id="turn" data-message-author-role="assistant" style="height:1300px">Answer</div></div></main>
       </body></html>`}));
-    await scrollPage.goto(url);await scrollPage.bringToFront();await scrollPage.addScriptTag({path:path.resolve(__dirname,"../chat-scroll.js")});
+    await scrollPage.goto(url);await scrollPage.bringToFront();await scrollPage.addScriptTag({path:path.resolve(__dirname,"../recommendation.js")});await scrollPage.addScriptTag({path:path.resolve(__dirname,"../chat-scroll.js")});
     await scrollPage.evaluate(()=>{window.sc=PMProChatScroll.create((m,on,p)=>{window.scrollNote=m;});if(!sc.start())throw Error("start failed");});
     assert.equal(await scrollPage.evaluate(()=>sc.paused()&&scroller.scrollTop===0),true);
     await scrollPage.waitForTimeout(900);
