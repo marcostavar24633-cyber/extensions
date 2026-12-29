@@ -273,6 +273,9 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           assert.equal(result.target,"HIGH",label);
           assert.equal(result.clicks,0,label);
           checked++;
+          await page.evaluate(markup=>setDirectFixture(markup),directMarkup(button("Озвучить текст")));
+          result=await direct();assert.equal(result.state,"completed",label+" one voice anchor per response "+JSON.stringify(result));assert.equal(result.target,"HIGH",label);assert.equal(result.clicks,0,label);assert.match(await page.evaluate(()=>PMProResponseWatcher.diagnose(true)),/якорь=voice/,label);checked++;
+          await page.evaluate(markup=>setDirectFixture(markup),directMarkup(directBar2));
           // Exact non-conversation chrome outside the assistant-panel
           // container must not mask a locally verified current answer.
           await page.evaluate(()=>{
@@ -331,6 +334,11 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           assert.equal(result.clicks,0,label);
           assert.match(await page.evaluate(()=>PMProResponseWatcher.diagnose(true)),/шапок=1/,label);
           checked++;
+          await page.evaluate(()=>{interactiveHeaderFixture.firstElementChild.hidden=true;});
+          result=await direct();assert.equal(result.target,"HIGH",label+" responsive hidden header icon");assert.equal(result.clicks,0,label);checked++;
+          await page.evaluate(()=>{const b=interactiveHeaderFixture.firstElementChild;b.hidden=false;const w=document.createElement("div");w.setAttribute("role","button");b.before(w);w.append(b);});
+          result=await direct();assert.equal(result.target,"HIGH",label+" redundant non-focusable role wrapper");checked++;
+          await page.evaluate(()=>{const w=interactiveHeaderFixture.firstElementChild,b=w.firstElementChild;w.before(b);w.remove();});
           await page.evaluate(()=>interactiveHeaderFixture.lastElementChild.setAttribute("aria-label","Private unrelated label 23456"));
           result=await direct();
           assert.equal(result.reason,"assistant-external-content",label);
@@ -466,6 +474,14 @@ const scripts = ["recommendation.js", "response-watcher.js"];
           assert.match(multiDiag,/визуальная-роль=status; узел-роли=html/,label);
           assert.match(multiDiag,/Дополнительные внешние блоки: .*visual-role\/progressbar\/svg/,label);checked++;
           await page.evaluate(()=>{secondBlock.remove();priorVisual.removeAttribute("role");});
+          await page.evaluate(()=>{priorVisual.innerHTML='<div role="status"><span><svg width="24" height="24"><g><path d="M1 1L12 12"/><path d="M2 2L8 8"/></g></svg></span></div>';});
+          result=await direct();assert.equal(result.target,"HIGH",label+" tiny empty prior status");assert.match(await page.evaluate(()=>PMProResponseWatcher.diagnose(true)),/пустых статусов=1/,label);checked++;
+          await page.evaluate(()=>priorVisual.querySelector('[role=status]').setAttribute("aria-label","Loading"));
+          result=await direct();assert.equal(result.target,null,label+" labeled status refused");checked++;
+          await page.evaluate(()=>{priorVisual.querySelector('[role=status]').removeAttribute("aria-label");priorVisual.querySelector("svg").animate([{opacity:1},{opacity:0}],{duration:1000,iterations:Infinity});});
+          result=await direct();assert.equal(result.target,null,label+" animated status refused");checked++;
+          await page.evaluate(()=>{priorVisual.getAnimations({subtree:true}).forEach(a=>a.cancel());priorVisual.querySelector('[role=status]').setAttribute("aria-busy","true");});
+          result=await direct();assert.equal(result.target,null,label+" busy status refused");checked++;
           await page.evaluate(()=>{priorVisual.innerHTML='<svg width="24" height="24"><defs>'+'<path d="M1 1L12 12"/>'.repeat(8200)+'</defs></svg>';});
           result=await direct();
           assert.equal(result.target,null,label+" bounded sprite budget");
@@ -555,6 +571,29 @@ const scripts = ["recommendation.js", "response-watcher.js"];
             assert.equal(await page.evaluate(()=>directChoices.length),1,label+" no replay absent generation");
             await page.evaluate(()=>directWatcher.stop());
             checked+=3;
+            await page.evaluate(markup=>{
+              setDirectFixture(markup);window.voiceGenerating=false;window.voiceIdle="send";window.voiceChoices=[];
+              const composer=document.querySelector("textarea");
+              globalThis.PMProModelPicker={modelReadiness:()=>({ready:!voiceGenerating,generating:voiceGenerating,idleControl:voiceIdle,composerNode:composer})};
+              window.voiceWatcher=PMProResponseWatcher.watch(()=>{},async(target,guard)=>{voiceChoices.push({target,guard:guard()});return "Подтверждено: "+target.toLowerCase();},()=>false,true);
+            },directMarkup(button("Озвучить текст")));
+            await page.waitForTimeout(700);
+            assert.deepEqual(await page.evaluate(()=>voiceChoices),[],label+" voice cold start");
+            await page.evaluate(()=>{voiceGenerating=true;voiceIdle=null;innerPairs.insertAdjacentHTML("beforeend",'<div id="pendingVoice"><p>Streaming</p></div>');});
+            await page.waitForTimeout(800);
+            await page.evaluate(markup=>{pendingVoice.remove();innerPairs.insertAdjacentHTML("beforeend",markup);voiceGenerating=false;},directPair("Prompt","MODEL_NEXT: MEDIUM",button("Озвучить текст")));
+            await page.waitForTimeout(1800);
+            assert.equal(await page.evaluate(()=>voiceChoices.length),0,label+" disappearance of Stop is insufficient");
+            await page.evaluate(()=>voiceIdle="send");
+            await page.waitForFunction(()=>voiceChoices.length===1,{},{timeout:6000});
+            assert.deepEqual(await page.evaluate(()=>voiceChoices),[{target:"MEDIUM",guard:true}],label+" square to send");
+            await page.evaluate(()=>{voiceGenerating=true;voiceIdle=null;innerPairs.insertAdjacentHTML("beforeend",'<div id="pendingVoice2"><p>Streaming 2</p></div>');});
+            await page.waitForTimeout(800);
+            await page.evaluate(markup=>{pendingVoice2.remove();innerPairs.insertAdjacentHTML("beforeend",markup);voiceGenerating=false;voiceIdle="voice";},directPair("Prompt","MODEL_NEXT: HIGH",button("Озвучить текст")));
+            await page.waitForFunction(()=>voiceChoices.length===2,{},{timeout:6000});
+            assert.deepEqual(await page.evaluate(()=>voiceChoices),[{target:"MEDIUM",guard:true},{target:"HIGH",guard:true}],label+" square to voice");
+            await page.evaluate(()=>voiceWatcher.stop());
+            checked+=4;
           }
           console.log("PASS", label, "geometry / historical U / latest tail / assistant-only rating or copy+voice / stale, quote, pending, busy, hidden guards");
         } finally {

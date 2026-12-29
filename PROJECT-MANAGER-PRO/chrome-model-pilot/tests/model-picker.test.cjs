@@ -72,6 +72,17 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
     await rejectedGuard.goto(url);await rejectedGuard.bringToFront();await rejectedGuard.addScriptTag({path:source});
     assert.match(await rejectedGuard.evaluate(()=>PMProModelPicker.choose("medium",()=>false)),/response-context-changed/);
     assert.deepEqual(await rejectedGuard.evaluate(()=>clicks),{menu:0,option:0,send:0});
+    // Observe square -> arrow or voice, without clicking any composer control.
+    const completion=()=>rejectedGuard.evaluate(()=>{const r=PMProModelPicker.modelReadiness();return {generating:r.generating,idleControl:r.idleControl,uniqueEditor:r.composerNode===document.querySelector("#prompt-textarea")};});
+    assert.deepEqual(await completion(),{generating:false,idleControl:"send",uniqueEditor:true});
+    await rejectedGuard.evaluate(()=>{document.querySelector("#send").hidden=true;document.querySelector("#composer").insertAdjacentHTML("beforeend",'<button id="completionStop" data-testid="stop-button" aria-label="Stop generating">Stop</button>');});
+    assert.deepEqual(await completion(),{generating:true,idleControl:null,uniqueEditor:true});
+    await rejectedGuard.evaluate(()=>{completionStop.remove();});
+    assert.deepEqual(await completion(),{generating:false,idleControl:null,uniqueEditor:true});
+    await rejectedGuard.evaluate(()=>{document.querySelector("#composer").insertAdjacentHTML("beforeend",'<button id="completionVoice" aria-label="Start voice mode">Voice</button>');});
+    assert.deepEqual(await completion(),{generating:false,idleControl:"voice",uniqueEditor:true});
+    assert.deepEqual(await rejectedGuard.evaluate(()=>clicks),{menu:0,option:0,send:0});
+    console.log("PASS: verified composer Stop to Send/Voice witness without clicks");
     await rejectedGuard.close();
     await run({draft:"do not touch"},/Редактор содержит текст/,0,0);
     await run({busy:true},/Ответ генерируется/,0,0);
