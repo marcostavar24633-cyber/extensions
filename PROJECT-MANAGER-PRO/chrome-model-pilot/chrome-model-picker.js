@@ -383,7 +383,7 @@
     const exactModels = all(document, "button,[role='button']").filter(e => level(e));
     const popup=b&&sliderPopup(b),autoReason=popup?presetAudit(popup):{points:null,reason:b?"model-popup-not-open-or-unrecognized":"model-opener-not-found"};
     const stored=!!(calibration&&validPoints(calibration.points));
-    return `DOM: редакторы=${n(visibleEdit)}; ID=${n(all(document,inputs))}; метка=${n(visibleEdit.filter(placeholderMatch))}; кандидаты=${n(editorCandidates())}; редактор-причина=${editorAudit().reason}; кнопки модели=${n(exactModels)}; меню=${n(containers)}; ползунки=${n(sliders)}; варианты=${n(candidates)}; автопривязка=${autoReason.points?'да':'нет'}; причина=${autoReason.reason}; ${autoReason.details||""} сохранённая калибровка=${stored?'да':'нет'}; последняя привязка=${lastBinding}; команда=${lastQuickReason}; модель=${(b && level(b)) || 'unknown'}`;
+    return `DOM: редакторы=${n(visibleEdit)}; ID=${n(all(document,inputs))}; метка=${n(visibleEdit.filter(placeholderMatch))}; кандидаты=${n(editorCandidates())}; редактор-причина=${editorAudit().reason}; кнопки модели=${n(exactModels)}; меню=${n(containers)}; ползунки=${n(sliders)}; варианты=${n(candidates)}; автопривязка=${autoReason.points?'да':'нет'}; причина=${autoReason.reason}; ${autoReason.details||""} сохранённая калибровка=${stored?'да':'нет'}; последняя привязка=${lastBinding}; команда=${lastQuickReason}; отправка=${lastSendDetail}; модель=${(b && level(b)) || 'unknown'}`;
   }
   async function choose(target, allowed = () => true, bindOnly=false) {
     await storageReady;
@@ -473,11 +473,13 @@
   const stopControls="[data-testid='stop-button'],button[aria-label='Stop generating'],button[aria-label='Остановить генерацию'],button[aria-label='Остановить'],button[aria-label='Stop']";
   const attachmentControls="[data-testid*='attachment'],[data-testid*='upload-preview'],[data-testid*='file-preview'],button[aria-label^='Remove attachment'],button[aria-label^='Удалить вложение']";
   function composerChain(e){return composerScopes(e);}
-  function sendButton(e){
+  function sendCandidates(e){
     const buttons=[...new Set(composerChain(e).flatMap(p=>all(p,"button,[role='button']").filter(b=>!b.closest(menus)&&
         (b.getAttribute("data-testid")==="send-button"||names(b).some(n=>sendLabels.has(n))))))];
-    return buttons.length===1?buttons[0]:null;
+    return buttons;
   }
+  function sendButton(e){const buttons=sendCandidates(e);return buttons.length===1?buttons[0]:null;}
+  function sendAudit(e){const b=sendCandidates(e);return b.length===0?"send-button-missing":b.length>1?"send-button-ambiguous":!enabled(b[0])?"send-button-disabled":!hit(b[0])?"send-button-covered":"send-button-ready";}
   function hasAttachments(e){
     return !!e.querySelector("img,video,audio,iframe,[contenteditable=false]")||
       composerChain(e).some(p=>all(p,attachmentControls).length);
@@ -487,7 +489,7 @@
       editorAudit().reason!=="unique-scoped-editor-among-empty-fields"&&
       editor()===e&&e.isConnected&&enabled(e)&&!e.readOnly&&!all(document,stopControls).length&&!hasAttachments(e);
   }
-  let quickBusy=false,lastQuickAt=-Infinity;
+  let quickBusy=false,lastQuickAt=-Infinity,lastSendDetail="not-checked";
   const editorFocused=e=>document.activeElement===e||e.contains(document.activeElement);
   const exactText=(e,command)=>e.value===command||e.value===undefined&&
     e.textContent===command&&typeof e.innerText==="string"&&e.innerText.replace(/\n$/,"")===command;
@@ -496,7 +498,7 @@
     if(!evt?.isTrusted||!quickCommands.some(c=>c.text===command)||!allowed())return quickResult("invalid-action","Команда не выполнена: действие не подтверждено.");
     return sendConfirmed(command,allowed);
   }
-  async function sendConfirmed(command,allowed){
+  async function sendConfirmed(command,allowed,rechecks=0,onWait=()=>{}){
     if(quickBusy||!allowed())return quickResult("invalid-action","Команда не выполнена: действие не подтверждено.");
     if(performance.now()-lastQuickAt<1200)return quickResult("duplicate","Повторное нажатие заблокировано. Дождитесь ответа.");
     const issue=preflight();if(issue)return quickResult("preflight",issue);
@@ -504,7 +506,10 @@
     if(!e||!quickContext(e,href))return quickResult("composer-guard","Команда отменена: редактор, вложение или меню требуют проверки.");
     // The empty composer may show a microphone instead of Send. The native
     // control must appear and be uniquely confirmed AFTER staging exact text.
-    quickBusy=true;
+    quickBusy=true;lastSendDetail="staging";
+    let edited=false,watchEdit=false;
+    const userEdit=ev=>{if(watchEdit&&(ev.target===e||e.contains(ev.target)))edited=true;};
+    document.addEventListener("input",userEdit,true);
     try{
       e.focus({preventScroll:true});
       if(!allowed()||!quickContext(e,href)||!editorFocused(e)||clean(e.value??e.innerText))return quickResult("focus-or-draft","Команда отменена: редактор изменился.");
@@ -512,16 +517,35 @@
       // app internals, submit a form, forge Enter or force a disabled control.
       const inserted=document.execCommand("insertText",false,command);
       if(!inserted||!exactText(e,command))return quickResult("insert-unconfirmed","Вставка не подтверждена. Проверьте редактор.");
-      const guard=()=>allowed()&&quickContext(e,href)&&editorFocused(e)&&exactText(e,command);
-      const b=await until(()=>{const b=sendButton(e);return b&&enabled(b)&&hit(b)?b:null;},guard,1600);
-      if(!b||!guard()||sendButton(e)!==b||!enabled(b)||!hit(b))
-        return quickResult("send-unconfirmed","Команда оставлена в редакторе. Отправка не подтверждена; проверьте вручную.");
+      watchEdit=true;
+      let invalid=false;
+      const guard=()=>{
+        if(invalid)return false;
+        if(!allowed()||!quickContext(e,href)){lastSendDetail="context-changed";invalid=true;}
+        else if(!editorFocused(e)){lastSendDetail="focus-changed";invalid=true;}
+        else if(edited||!exactText(e,command)){lastSendDetail="staged-text-changed";invalid=true;}
+        return !invalid;
+      };
+      const find=()=>{lastSendDetail=sendAudit(e);return lastSendDetail==="send-button-ready"?sendButton(e):null;};
+      let b=await until(find,guard,1600);
+      // Only recheck BEFORE any click. Same staged text, same editor, no
+      // reinsertion or retry after unknown delivery. Manual quick sends unchanged.
+      for(let retry=1;!b&&retry<=rechecks&&guard();retry++){
+        onWait(retry,lastSendDetail);
+        const untilAt=performance.now()+3000;
+        while(performance.now()<untilAt&&guard())await sleep(100);
+        if(guard())b=find();
+      }
+      if(!b||!guard()||sendButton(e)!==b||!enabled(b)||!hit(b)){
+        if(!invalid)lastSendDetail=sendAudit(e);
+        return quickResult("send-unconfirmed","Команда оставлена в редакторе. Отправка не подтверждена ("+lastSendDetail+"); проверьте вручную.");
+      }
       // One click only, no automatic retry or replay. A click is not proof
       // of receipt, even if the page clears the editor.
-      lastQuickAt=performance.now();b.click();
+      lastQuickAt=performance.now();lastSendDetail="click-attempted";b.click();
       return quickResult("click-attempted","Команда передана кнопке отправки. Проверьте ответ в чате.");
     }catch{return quickResult("exception","Команда не подтверждена. Проверьте редактор и чат; повторной отправки нет.");}
-    finally{quickBusy=false;}
+    finally{quickBusy=false;document.removeEventListener("input",userEdit,true);}
   }
   function completionState(e){
     const stops=all(document,stopControls);
@@ -548,12 +572,13 @@
   // Session authorization lives only in this closure. No synthetic event,
   // persisted opt-in, model recommendation, transcript text or background worker.
   let continueSession=null;
-  function beginAutoContinue(evt,report,allowed=()=>true){
+  function beginAutoContinue(evt,report,allowed=()=>true,paused=()=>false){
     if(!evt?.isTrusted||continueSession?.active()||!allowed()||quickBusy||pending||teaching||!context())return null;
     const e=editor(),href=location.href;
     if(!e||!safeEditor(e)||editorAudit().reason==="unique-scoped-editor-among-empty-fields")return null;
     let stopped=false,armed=false,idleAt=0,idleKind=null,inFlight=false,attemptAt=0,count=0,timer=null;
-    const valid=()=>!stopped&&allowed()&&location.href===href&&context()&&editor()===e&&e.isConnected&&
+    const bound=()=>!stopped&&allowed()&&location.href===href&&context()&&e.isConnected;
+    const valid=()=>bound()&&!paused()&&editor()===e&&
       editorAudit().reason!=="unique-scoped-editor-among-empty-fields"&&!pending&&!teaching&&!all(document,menus).length&&!hasAttachments(e);
     const stop=(message="Автопродолжение выключено.")=>{
       if(stopped)return;stopped=true;clearInterval(timer);
@@ -568,7 +593,13 @@
     };
     async function step(){
       if(stopped||inFlight)return;
-      if(!valid()){stop("Автопродолжение остановлено: контекст не подтверждён.");return;}
+      if(!bound()){stop("Автопродолжение остановлено: контекст не подтверждён.");return;}
+      if(!valid()){
+        // No replay of a completion that occurred during a transient ambiguity.
+        armed=false;idleAt=0;idleKind=null;
+        if(attemptAt&&performance.now()-attemptAt>15000){stop("Новая генерация не подтверждена. Повторной отправки нет.");return;}
+        report("Автопродолжение: пауза, жду подтверждённый редактор и новую генерацию.",true,count);return;
+      }
       const state=completionState(e);
       if(state.generating){armed=true;idleAt=0;idleKind=null;attemptAt=0;report("Автопродолжение: ожидаю завершения ответа.",true,count);return;}
       if(attemptAt){
@@ -576,14 +607,14 @@
         return;
       }
       if(!armed)return;
-      if(!state.idleControl||!quickContext(e,href)){idleAt=0;idleKind=null;return;}
+      if(!state.idleControl||!quickContext(e,href)){idleAt=0;idleKind=null;report("Автопродолжение: ожидаю подтверждённую стрелку или голосовую кнопку.",true,count);return;}
       if(all(document,"[role=alert]").some(x=>clean(x.innerText))){stop("Автопродолжение остановлено: видимое предупреждение в чате.");return;}
       if(clean(e.value??e.innerText)){stop("В редакторе черновик. Автопродолжение остановлено.");return;}
       if(!idleAt||idleKind!==state.idleControl){idleKind=state.idleControl;idleAt=performance.now();report("Автопродолжение: проверка завершения (2 с).",true,count);return;}
       if(performance.now()-idleAt<2000)return;
       armed=false;idleAt=0;inFlight=true;
       try{
-        const result=await sendConfirmed("продолжай",valid);
+        const result=await sendConfirmed("продолжай",valid,4,(retry,reason)=>report("Автопродолжение: проверка кнопки через 3 с ("+retry+"/4; "+reason+").",true,count));
         if(stopped)return;
         if(lastQuickReason!=="click-attempted"||!result.startsWith("Команда передана кнопке отправки.")){stop(result);return;}
         count++;attemptAt=performance.now();

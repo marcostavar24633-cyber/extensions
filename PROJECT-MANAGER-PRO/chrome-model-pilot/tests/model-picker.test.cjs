@@ -332,7 +332,7 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
         const send=document.querySelector("#send");send.setAttribute("aria-label","Отправить сообщение");
         send.onclick=()=>{const e=document.querySelector("#prompt-textarea");delivered.push(e.value);e.value="";};
         document.body.insertAdjacentHTML("afterbegin",'<button id="activateContinue">Enable</button>');
-        activateContinue.addEventListener("click",event=>window.continueMode=PMProModelPicker.beginAutoContinue(event,(m,on)=>{continueStatus=m;window.continueOn=on;}));
+        activateContinue.addEventListener("click",event=>{if(window.continueMode?.active())continueMode.stop();else window.continueMode=PMProModelPicker.beginAutoContinue(event,(m,on)=>{continueStatus=m;window.continueOn=on;});});
         window.startStop=()=>document.querySelector("#composer").insertAdjacentHTML("beforeend",'<button data-testid="stop-button">Stop</button>');
         window.finishStop=()=>document.querySelector("[data-testid=stop-button]").remove();
       });
@@ -358,9 +358,52 @@ function fixture({draft="",duplicate=false,hidden=false,slider=false,unconfirmed
       await q.evaluate(()=>startStop());await q.waitForTimeout(600);
       await q.evaluate(()=>{document.querySelector("#prompt-textarea").value="draft";finishStop();});await q.waitForTimeout(2400);
       assert.deepEqual(await q.evaluate(()=>[delivered.length,document.querySelector("#prompt-textarea").value,continueMode.active()]),[2,"draft",false],"draft preserved");
+      // A late send button: no reinsertion and no click until the original
+      // staged text and button have been revalidated after the 3s delay.
+      await q.evaluate(()=>{
+        const e=document.querySelector("#prompt-textarea");e.value="";
+        const send=document.querySelector("#send");send.hidden=true;
+        document.querySelector("#composer").insertAdjacentHTML("beforeend",'<button id="lateVoice" aria-label="Start voice mode">Voice</button>');
+        window.insertions=0;
+        e.addEventListener("input",()=>{insertions++;setTimeout(()=>{lateVoice.hidden=true;send.hidden=false;},2300);},{once:true});
+      });
+      await q.locator("#activateContinue").click();
+      await q.evaluate(()=>startStop());await q.waitForTimeout(600);
+      await q.evaluate(()=>finishStop());
+      await q.waitForFunction(()=>continueStatus.includes("проверка кнопки через 3 с"),{},{timeout:6500});
+      assert.deepEqual(await q.evaluate(()=>[delivered.length,insertions]),[2,1]);
+      await q.waitForFunction(()=>delivered.length===3,{},{timeout:8500});
+      assert.deepEqual(await q.evaluate(()=>[delivered.at(-1),insertions]),["продолжай",1]);
+      await q.waitForTimeout(3500);
+      assert.equal(await q.evaluate(()=>delivered.length),3,"never repeat an attempted click");
+      await q.locator("#activateContinue").click(); // stop existing session
+      await q.locator("#activateContinue").click();
+      await q.evaluate(()=>startStop());await q.waitForTimeout(600);
+      await q.evaluate(()=>{document.querySelector("#model-menu").hidden=false;finishStop();});
+      await q.waitForTimeout(700);
+      assert.equal(await q.evaluate(()=>continueMode.active()),true,"temporary menu pauses session");
+      await q.evaluate(()=>document.querySelector("#model-menu").hidden=true);
+      await q.waitForTimeout(2400);
+      assert.equal(await q.evaluate(()=>delivered.length),3,"no stale completion after pause");
+      await q.evaluate(()=>startStop());await q.waitForTimeout(600);await q.evaluate(()=>finishStop());
+      await q.waitForFunction(()=>delivered.length===4,{},{timeout:6500});
+      // Exhaust all four pre-click rechecks, preserving the original draft.
+      await q.evaluate(()=>{
+        const send=document.querySelector("#send");send.hidden=true;lateVoice.hidden=false;
+        window.recheckSeen=[];
+        const original=window.continueMode;original.stop();
+        activateContinue.replaceWith(activateContinue.cloneNode(true));
+        document.querySelector("#activateContinue").addEventListener("click",event=>window.continueMode=PMProModelPicker.beginAutoContinue(event,(m,on)=>{
+          continueStatus=m;window.continueOn=on;const n=m.match(/\(([1-4])\/4;/);if(n)recheckSeen.push(Number(n[1]));
+        }));
+      });
+      await q.locator("#activateContinue").click();await q.evaluate(()=>startStop());await q.waitForTimeout(600);await q.evaluate(()=>finishStop());
+      await q.waitForFunction(()=>!continueMode.active(),{},{timeout:22000});
+      assert.deepEqual(await q.evaluate(()=>[recheckSeen,delivered.length,document.querySelector("#prompt-textarea").value]),[[1,2,3,4],4,"продолжай"]);
+      assert.match(await q.evaluate(()=>PMProModelPicker.diagnose()),/отправка=send-button-missing/);
       await q.close();
     }
-    console.log("PASS: scoped auto-continue trusted opt-in, no model binding, settle, exact fixed word, fresh generation, manual stop and draft");
+    console.log("PASS: scoped auto-continue trusted opt-in, no model binding, settle, exact fixed word, fresh generation, manual stop and draft, late send pre-click recheck, pause without stale replay");
 
     // Physical 0.3.3 report: one nameless editor, one known model opener.
     // A valid shared composer passes; a lone editable or transcript edit never does.
