@@ -527,6 +527,10 @@ class AutomationAccessibility : AccessibilityService() {
  }
  private val nativeScrollIdle=ScrollIdleGate(5_000L)
  private var nativeScrollEnabled=true
+ private var nativeScrollIntervalMs=NativeScrollCadence.DEFAULT_MS.toLong()
+ internal fun configureNativeScrollInterval(intervalMs:Int){
+  nativeScrollIntervalMs=NativeScrollCadence.clamp(intervalMs).toLong()
+ }
  internal fun configureNativeScroll(enabled:Boolean){
   if(nativeScrollEnabled!=enabled){
    nativeScrollEnabled=enabled
@@ -574,7 +578,7 @@ class AutomationAccessibility : AccessibilityService() {
    scrollDiagnostic="Прокрутка: ожидание 5 с простоя"
    return false
   }
-  if(now-lastFollowScroll<2500)return false
+  if(now-lastFollowScroll<nativeScrollIntervalMs)return false
   val tree=nodes(root)
   if(tree.isEmpty()){scrollDiagnostic="Прокрутка: дерево недоступно";lastFollowScroll=now;return false}
   val buttons=linkedMapOf<Node,Node>()
