@@ -29,5 +29,10 @@ data class Composer(val value:String,val hint:String?,val showingHint:Boolean,
   if(sends==0 && chrome && value=="\n" && selectionStart==selectionEnd && selectionStart in 0..1)return true
   return (sends==1 || (sends==0 && knownComposer)) && empty(sends==1 && disabled)
  }
+ // For the explicit read-only Chrome reply inspection, re-use the same
+ // empty-field contract without relying on a placeholder being exposed.
+ // The caller must identify the one live visible editor in the WebView.
+ internal fun manualReplyWitness(editorCount:Int,sends:Int,disabledSend:Boolean,knownComposer:Boolean,insideWebView:Boolean):Boolean =
+  chrome && editorCount==1 && insideWebView && canPrepare(sends,disabledSend,knownComposer)
  fun diagnostic()="${kind()}, подсказка ${showingHint || knownHint(hint) || knownHint(value)}, курсор $selectionStart/$selectionEnd"
 }

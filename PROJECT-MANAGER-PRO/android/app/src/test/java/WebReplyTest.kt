@@ -89,6 +89,30 @@ class WebReplyTest {
   val fenced=response.toMutableList().apply{add(4,WebPart("```"))}
   check(semanticReplyCandidate(fenced,native).target==null)
  }
+ @Test fun manualReaderRealmeNoHintComposer(){
+  val native=AxReplyResult("panel-count",controls="copy=1, rating=0, voice=0")
+  val prefix=turn.take(3)+listOf(WebPart("MODEL_NEXT: MEDIUM"),
+   WebPart("Копировать",button=true,actionable=true),WebPart("Поделиться",button=true,actionable=true))
+  val field=Composer("\n",null,false,true,0,0)
+  val actions=listOf(WebPart("Добавить файлы и другое",button=true,actionable=true),
+   WebPart("6.2 Sol Высокий"),WebPart("Диктовать",button=true,actionable=true),
+   WebPart("?",button=true),WebPart("?",button=true))
+  val footer=WebPart("ChatGPT может допускать ошибки. Проверяйте важную информацию.")
+  val marker=WebPart("",structuralRole="semantic-composer")
+  fun result(verified:Boolean,extra:List<WebPart> = emptyList())=
+   semanticReplyCandidate(prefix+footer+extra+(if(verified)listOf(marker)else emptyList())+actions,native)
+  check(result(false).state=="semantic-fragment")
+  check(result(false).fragment=="MEDIUM"&&result(false).target==null)
+  val verified=field.manualReplyWitness(1,0,false,false,true)
+  check(result(verified).state=="semantic-candidate"&&result(verified).target=="MEDIUM")
+  check(result(verified,listOf(WebPart("Неизвестный текст перед полем"))).target==null)
+  check(result(field.manualReplyWitness(2,0,false,false,true)).target==null)
+  check(result(field.manualReplyWitness(1,0,false,false,false)).target==null)
+  check(result(field.copy(value="Черновик").manualReplyWitness(1,0,false,false,true)).target==null)
+  val shifted=semanticReplyCandidate(prefix+actions.take(2)+marker+actions.drop(2),native)
+  check(shifted.target=="MEDIUM")
+  check(semanticReplyCandidate(prefix+marker+actions+marker,native).target==null)
+ }
  @Test fun terminalDirectiveFenceAndSplitParity(){
   val native=AxReplyResult("panel-count")
   val prefix=turn.take(3)

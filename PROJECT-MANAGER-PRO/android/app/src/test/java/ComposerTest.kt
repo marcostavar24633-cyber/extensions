@@ -18,6 +18,19 @@ class ComposerTest {
   check(field.copy(value="").canPrepare(0,false,knownHint("Спросить ChatGPT")))
   check(!field.copy(value="").canPrepare(0,false,false))
  }
+ @Test fun manualReaderUsesTheSameUniqueEmptyField(){
+  val field=Composer("\n",null,false,true,0,0)
+  check(field.manualReplyWitness(1,0,false,false,true))
+  check(field.copy(selectionStart=1,selectionEnd=1).manualReplyWitness(1,0,false,false,true))
+  check(field.manualReplyWitness(1,1,true,false,true))
+  check(!field.manualReplyWitness(0,0,false,false,true))
+  check(!field.manualReplyWitness(2,0,false,false,true))
+  check(!field.manualReplyWitness(1,0,false,false,false))
+  check(!field.manualReplyWitness(1,2,true,false,true))
+  check(!field.copy(value="Draft").manualReplyWitness(1,0,false,false,true))
+  check(!field.copy(selectionEnd=1).manualReplyWitness(1,0,false,false,true))
+  check(!field.copy(chrome=false).manualReplyWitness(1,0,false,false,true))
+ }
  @Test fun chromePlaceholder(){
   val field=Composer("Поручите что угодно",null,false,true,-1,-1)
   check(field.empty(true))

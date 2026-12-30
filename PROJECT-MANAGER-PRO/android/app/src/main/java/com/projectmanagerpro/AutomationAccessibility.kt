@@ -301,7 +301,10 @@ class AutomationAccessibility : AccessibilityService() {
    val state=inspectChat()
    if(state.generating)return AxReplyResult("generating")
    if(!state.ready||!state.inputClear)return AxReplyResult("composer")
-   val web=nodes(live).filter{it.isVisibleToUser&&it.className?.toString()=="android.webkit.WebView"}.singleOrNull()
+   val tree=nodes(live)
+   if(tree.isEmpty()||tree.any{it.windowId!=live.windowId})return AxReplyResult("tree-budget")
+   if(tree.any{it.isVisibleToUser&&it.generationControl()})return AxReplyResult("generating")
+   val web=tree.filter{it.isVisibleToUser&&it.className?.toString()=="android.webkit.WebView"}.singleOrNull()
     ?: return AxReplyResult("webview")
    val seen=hashSetOf<Node>()
    fun project(n:Node,depth:Int):AxReplyNode?{
@@ -334,7 +337,19 @@ class AutomationAccessibility : AccessibilityService() {
    if(geometric.state !in setOf("panel-count","single-panel-weak"))return geometric
    // Realme may expose semantics outside the visible WebView subtree.
    // Preserve the geometric refusal; return only a manual advisory candidate.
-   val parts=semanticReplyParts(live) ?: return geometric.copy(state="semantic-tree")
+   // inspectChat already accepted the empty field; recheck it in this same
+   // live tree. On Chrome a contenteditable U+000A may have no hint or ID.
+   // Preserve the actual node identity, not text, guessed location or labels.
+   val editors=tree.filter{it.editor()}
+   val sends=tree.filter{it.sendControl()}
+   val webBounds=android.graphics.Rect().also{web.getBoundsInScreen(it)}
+   val verifiedEditor=editors.singleOrNull()?.takeIf{editor->
+    val bounds=android.graphics.Rect().also{editor.getBoundsInScreen(it)}
+    editor.snapshot().manualReplyWitness(editors.size,sends.size,
+     sends.singleOrNull()?.isEnabled==false,editor.composerHint(),
+     !bounds.isEmpty&&!webBounds.isEmpty&&webBounds.contains(bounds))
+   }
+   val parts=semanticReplyParts(live,verifiedEditor) ?: return geometric.copy(state="semantic-tree")
    return semanticReplyCandidate(parts,geometric)
   }
   val expected=bound
@@ -885,7 +900,7 @@ class AutomationAccessibility : AccessibilityService() {
    return ReplyAxPart(button,null)
  }
  /** Same semantic projection used by the legacy reader; no state mutation. */
- private fun semanticReplyParts(root:Node):List<WebPart>? {
+ private fun semanticReplyParts(root:Node,verifiedEditor:Node?):List<WebPart>? {
   val q=java.util.ArrayDeque<Node>();q.add(root)
   val seen=hashSetOf<Node>();val parts=mutableListOf<WebPart>()
   while(q.isNotEmpty()){
@@ -894,7 +909,7 @@ class AutomationAccessibility : AccessibilityService() {
    if(seen.size>TREE_LIMIT||n.windowId!=root.windowId)return null
    if(n.isPassword)continue
    if(n.editor()||n.isEditable){
-    if(n.isVisibleToUser&&n.editor()&&n.composerHint())parts.add(WebPart("",structuralRole="semantic-composer"))
+    if(n==verifiedEditor&&n.editor())parts.add(WebPart("",structuralRole="semantic-composer"))
     continue
    }
    val id=n.viewIdResourceName?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
