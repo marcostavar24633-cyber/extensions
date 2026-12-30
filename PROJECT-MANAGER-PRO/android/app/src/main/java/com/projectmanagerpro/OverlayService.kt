@@ -262,6 +262,28 @@ class OverlayService : Service() {
   pages[0].addView(autoModelLine,2)
   autoModelLine.visibility=if(modelToggle.isChecked)View.VISIBLE else View.GONE
 
+  val scrollIntervalLabel=TextView(this).apply{setTextColor(-1);textSize=12f}
+  val currentScrollMs=NativeScrollCadence.clamp(global.getInt("nativeScrollIntervalMs",NativeScrollCadence.DEFAULT_MS))
+  scrollIntervalLabel.text="Интервал прокрутки · ${currentScrollMs / 1000.0} с"
+  behavior.addView(scrollIntervalLabel)
+  behavior.addView(SeekBar(this).apply{
+   max=NativeScrollCadence.MAX_PROGRESS
+   progress=NativeScrollCadence.progress(currentScrollMs)
+   contentDescription="Интервал автопрокрутки: 1–10 секунд"
+   setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+    override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean){
+     val ms=NativeScrollCadence.fromProgress(value)
+     scrollIntervalLabel.text="Интервал прокрутки · ${ms / 1000.0} с"
+     if(fromUser){
+      global.edit().putInt("nativeScrollIntervalMs",ms).apply()
+      AutomationAccessibility.instance?.configureNativeScrollInterval(ms)
+     }
+    }
+    override fun onStartTrackingTouch(bar:SeekBar?){}
+    override fun onStopTrackingTouch(bar:SeekBar?){}
+   })
+  })
+
   quickSettings.addView(android.widget.Switch(this).apply{
    text="Быстрые команды на плашке";setTextColor(-1);isChecked=shortcuts.visible
    setOnCheckedChangeListener{_,checked->shortcuts.visible=checked;quickBar.visibility=if(checked)View.VISIBLE else View.GONE}
@@ -1117,6 +1139,7 @@ class OverlayService : Service() {
     val enabled=scrollToggle.isChecked
     val service=AutomationAccessibility.instance
     service?.configureNativeScroll(enabled)
+    service?.configureNativeScrollInterval(global.getInt("nativeScrollIntervalMs",NativeScrollCadence.DEFAULT_MS))
     if(!editing && !running && root.isShown)service?.followIdleChat(enabled)
     followHandler.postDelayed(this,500L)
    }
