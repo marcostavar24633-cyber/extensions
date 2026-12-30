@@ -4,6 +4,24 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ScrollIdleGateTest {
+ @Test fun nativeFiveSecondsAfterEveryChatAction(){
+  val gate=ScrollIdleGate(5_000L)
+  assertFalse(gate.ready("chat-a",100L))
+  assertFalse(gate.ready("chat-a",5099L))
+  assertTrue(gate.ready("chat-a",5100L))
+  gate.activity(5200L)
+  assertFalse(gate.ready("chat-a",10199L))
+  assertTrue(gate.ready("chat-a",10200L))
+  gate.touch(10300L,true)
+  assertFalse(gate.ready("chat-a",40000L))
+  gate.touch(40100L,false)
+  assertFalse(gate.ready("chat-a",45099L))
+  assertTrue(gate.ready("chat-a",45100L))
+  gate.reset(45101L)
+  assertFalse(gate.ready("chat-a",45101L))
+  assertFalse(gate.ready("chat-a",50100L))
+  assertTrue(gate.ready("chat-a",50101L))
+ }
  @Test fun startupWaitsTenFullSeconds(){
   val gate=ScrollIdleGate()
   assertFalse(gate.ready("chat-a",100L))
