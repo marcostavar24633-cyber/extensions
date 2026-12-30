@@ -6,7 +6,7 @@
 <style>
 body{font:17px/1.5 system-ui;background:#101827;color:#eef6ff;max-width:38rem;margin:5vh auto;padding:0 18px}
 h1{font-size:1.55rem}small,output{color:#bbd2eb}input,button,a{display:block;font:inherit;box-sizing:border-box;width:100%;margin:12px 0;padding:12px;border-radius:12px;border:0}
-input{background:#243449;color:white}button,a{background:#6ce3c6;color:#102537;text-align:center;font-weight:600;cursor:pointer}button:disabled{opacity:.45}output{overflow-wrap:anywhere}code{color:#6ce3c6}
+input{background:#243449;color:white}button,a{background:#6ce3c6;color:#102537;text-align:center;font-weight:600;cursor:pointer}button:disabled{opacity:.45}[hidden]{display:none!important}output{overflow-wrap:anywhere}code{color:#6ce3c6}
 </style>
 <h1>AutoClick Pro · Новая подпись Android</h1>
 <p>Скачайте этот HTML и откройте его локально на личном устройстве в Chrome. Новая подпись предназначена только для отдельно согласованной миграции: она не обновит старый APK поверх установленного. Не удаляйте приложение и не заменяйте прежние Secrets.</p>
@@ -26,6 +26,8 @@ input{background:#243449;color:white}button,a{background:#6ce3c6;color:#102537;t
 <p><output id="report" aria-live="polite"></output></p>
 <p>В GitHub откройте только защищённую среду <code>autoclick-migration-signing</code> и создайте отдельный Secret <code>AUTOCLICK_MIGRATION_SIGNING_BUNDLE</code>. Сохраните публичный SHA-256 в переменной <code>AUTOCLICK_MIGRATION_CERT_SHA256</code>. Не изменяйте ANDROID_SIGNING_BUNDLE, ANDROID_SIGNING_SEED и прочие существующие ключи. Никогда не передавайте секрет или пароль в чат, Git, Library или артефакты.</p>
 <button id="copy" disabled>Скопировать значение секрета</button>
+<button id="manual" hidden>Показать для ручного копирования</button>
+<div id="manualBox" hidden><p>Только на личном устройстве: удерживайте текст → Выбрать всё → Копировать. Не делайте скриншот, не отправляйте текст в чат. Вставьте только в защищённый Secret GitHub.</p><textarea id="manualSecret" readonly rows="5" spellcheck="false" autocapitalize="off" autocomplete="off" aria-label="Рабочий ключ для ручного копирования" style="width:100%;box-sizing:border-box"></textarea><button id="hideSecret">Скрыть и очистить поле</button></div>
 <a href="https://github.com/marcostavar24633-cyber/extensions/settings/environments" target="_blank" rel="noopener noreferrer">Открыть настройки защищённых сред GitHub</a>
 <small>После сохранения очистите буфер обмена, включая историю клавиатуры, и закройте страницу.</small>
 <script>
@@ -100,7 +102,22 @@ async function unlock(file,password){
 </script>
 <script>
 const el=id=>document.getElementById(id);
-let bundle=null,expected=null;
+let bundle=null,expected=null,hideTimer=null;
+function clearReveal(){
+ if(hideTimer!==null){clearTimeout(hideTimer);hideTimer=null;}
+ el('manualSecret').value='';el('manualBox').hidden=true;
+}
+function resetManual(){clearReveal();el('manual').hidden=true;}
+el('hideSecret').onclick=clearReveal;
+el('receiver').onchange=()=>{if(!el('receiver').checked)resetManual();};
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearReveal();});
+window.addEventListener('pagehide',clearReveal);
+el('manual').onclick=()=>{
+ if(!el('receiver').checked||!bundle)return;
+ clearReveal();el('manualSecret').value=JSON.stringify(bundle);el('manualBox').hidden=false;
+ el('manualSecret').focus();el('manualSecret').select();
+ hideTimer=setTimeout(clearReveal,120000);
+};
 el("create").onclick=async()=>{
  const password=el("pass").value;
  if(!el("receiver").checked){el("report").value="Сначала подготовьте защищённую среду и отдельное хранилище.";return}
@@ -130,7 +147,7 @@ el("restore").onchange=async e=>{
  await restore(file);e.target.value="";
 };
 async function restore(file){
- el("copy").disabled=true;bundle=null;
+ resetManual();el("copy").disabled=true;bundle=null;
  try{
   if(file.size>32768)throw Error();
   const restored=await unlock(JSON.parse(await file.text()),el("pass").value);
@@ -141,7 +158,8 @@ async function restore(file){
 }
 el("copy").onclick=async()=>{
  if(!el("receiver").checked || !bundle){el("report").value="Подтвердите защищённую среду и проверьте резервную копию.";return}
+ resetManual();
  try{await navigator.clipboard.writeText(JSON.stringify(bundle));el("report").value="Значение скопировано. Сохраните его только в AUTOCLICK_MIGRATION_SIGNING_BUNDLE защищённой среды."}
- catch{el("report").value="Браузер запретил копирование. Разрешите буфер обмена для локального файла."}
+ catch{el("manual").hidden=false;el("report").value="Автоматическое копирование недоступно. Нажмите «Показать для ручного копирования» и скопируйте только в GitHub Secret."}
 };
 </script></html>
