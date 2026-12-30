@@ -1,5 +1,10 @@
 name: AutoClick Android protected private candidate
 on:
+  pull_request:
+    paths:
+      - '.github/workflows/autoclick-android-private-candidate.yml'
+      - '.github/scripts/verify_migration_apk.py'
+      - '.github/scripts/test_verify_migration_apk.py'
   workflow_dispatch:
     inputs:
       expected_source_sha:
@@ -16,11 +21,22 @@ permissions:
   contents: read
 
 concurrency:
-  group: autoclick-android-private-candidate
+  group: ${{ github.event_name == 'workflow_dispatch' && 'autoclick-android-private-candidate' || format('autoclick-android-private-candidate-pr-{0}', github.event.pull_request.number) }}
   cancel-in-progress: false
 
 jobs:
+  verify-metadata-parser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Verify APK metadata parser without secrets
+        working-directory: .github/scripts
+        run: python3 -m unittest -v test_verify_migration_apk.py
   candidate:
+    needs: verify-metadata-parser
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'marcostavar24633-cyber/extensions'
     environment: autoclick-migration-signing
     runs-on: ubuntu-latest
@@ -96,7 +112,8 @@ jobs:
           set -euo pipefail
           umask 077
           keydir="$(mktemp -d "$RUNNER_TEMP/autoclick-sign.XXXXXX")"
-          trap 'rm -rf "$keydir"' EXIT
+          stage=KEY_PROOF
+          trap 'rc=$?; rm -rf "$keydir"; if (( rc != 0 )); then echo "APK_SIGNING_BLOCKED: $stage" >&2; fi; exit "$rc"' EXIT
           export KEYDIR="$keydir"
           node <<'NODE'
           'use strict';
@@ -121,22 +138,27 @@ jobs:
           } catch {console.error('Migration signer rejected.');process.exitCode=1}
           NODE
           unset MIGRATION_BUNDLE
+          stage=ANDROID_TOOLS
           signer="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
           aapt="$(dirname "$signer")/aapt"
           test -x "$signer" && test -x "$aapt"
           verify_apk() {
-            local apk="$1" code="$2" identity
+            local apk="$1" code="$2" label="$3"
+            stage="${label}_VERIFY_SIGNATURE"
             "$signer" verify --verbose --print-certs "$apk" > "$keydir/verified"
-            identity="$(awk '/Signer #[0-9]+ certificate SHA-256 digest:/{print $NF}' "$keydir/verified")"
-            [[ "$identity" == "$MIGRATION_PIN" ]]
+            stage="${label}_READ_PACKAGE"
             "$aapt" dump badging "$apk" > "$keydir/badging"
-            grep -F "package: name='com.projectmanagerpro.compat' versionCode='$code' versionName='0.1.$code'" "$keydir/badging" >/dev/null
+            stage="${label}_CHECK_METADATA"
+            python3 "$GITHUB_WORKSPACE/.github/scripts/verify_migration_apk.py" --verified "$keydir/verified" --badging "$keydir/badging" --version-code "$code"
           }
           candidate="$RUNNER_TEMP/autoclick-delivery/autoclick-pro-$APK_VERSION_CODE.apk"
+          stage=LOWER_SIGN
           "$signer" sign --key "$keydir/key.der" --cert "$keydir/cert.der" --out "$RUNNER_TEMP/lower-signed.apk" "$RUNNER_TEMP/lower-unsigned.apk"
+          stage=CANDIDATE_SIGN
           "$signer" sign --key "$keydir/key.der" --cert "$keydir/cert.der" --out "$candidate" "$RUNNER_TEMP/candidate-unsigned.apk"
-          verify_apk "$RUNNER_TEMP/lower-signed.apk" "$((APK_VERSION_CODE - 1))"
-          verify_apk "$candidate" "$APK_VERSION_CODE"
+          verify_apk "$RUNNER_TEMP/lower-signed.apk" "$((APK_VERSION_CODE - 1))" LOWER
+          verify_apk "$candidate" "$APK_VERSION_CODE" CANDIDATE
+          stage=MANIFEST
           cd "$RUNNER_TEMP/autoclick-delivery"
           sha256sum "autoclick-pro-$APK_VERSION_CODE.apk" > SHA256SUMS
           python3 -c 'import json,os,hashlib,pathlib; p=pathlib.Path("autoclick-pro-"+os.environ["APK_VERSION_CODE"]+".apk"); print(json.dumps({"source_sha":os.environ["GITHUB_SHA"],"package":"com.projectmanagerpro.compat","versionCode":int(os.environ["APK_VERSION_CODE"]),"versionName":os.environ["APK_VERSION_NAME"],"certificate_sha256":os.environ["MIGRATION_PIN"],"apk_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"status":"candidate-not-stable"},indent=2))' > manifest.json
