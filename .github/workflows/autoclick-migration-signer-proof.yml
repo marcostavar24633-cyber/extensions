@@ -1,0 +1,67 @@
+name: AutoClick Android migration signer proof
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: autoclick-migration-signer-proof
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: autoclick-migration-signing
+    timeout-minutes: 5
+    steps:
+      - name: Verify protected migration signer (no checkout, signing or artifacts)
+        shell: bash
+        env:
+          MIGRATION_BUNDLE: ${{ secrets.AUTOCLICK_MIGRATION_SIGNING_BUNDLE }}
+          MIGRATION_PIN: ${{ vars.AUTOCLICK_MIGRATION_CERT_SHA256 }}
+        run: |
+          set +x
+          node <<'NODE'
+          'use strict';
+          const c = require('node:crypto');
+          function fail() { throw new Error('proof rejected'); }
+          function der(s, limit) {
+            if (typeof s !== 'string' || s.length > limit * 2 || !/^[A-Za-z0-9+/]+={0,2}$/.test(s)) fail();
+            const b = Buffer.from(s, 'base64');
+            if (!b.length || b.length > limit || b.toString('base64') !== s) fail();
+            return b;
+          }
+          function prove(raw, pin) {
+            if (typeof raw !== 'string' || raw.length > 32768 || !/^[a-f0-9]{64}$/.test(pin || '')) fail();
+            const b = JSON.parse(raw);
+            if (!b || Array.isArray(b) || Object.keys(b).sort().join(',') !== 'cert,key,sha256' || b.sha256 !== pin) fail();
+            const keyBytes = der(b.key, 8192);
+            try {
+              const certBytes = der(b.cert, 8192);
+              if (c.createHash('sha256').update(certBytes).digest('hex') !== pin) fail();
+              const cert = new c.X509Certificate(certBytes);
+              if (!cert.raw.equals(certBytes)) fail();
+              const key = c.createPrivateKey({key:keyBytes, format:'der', type:'pkcs8'});
+              const pub = cert.publicKey;
+              if (key.asymmetricKeyType !== 'rsa' || pub.asymmetricKeyType !== 'rsa' || pub.asymmetricKeyDetails.modulusLength !== 3072 ||
+                  pub.asymmetricKeyDetails.publicExponent !== 65537n || !cert.checkPrivateKey(key) ||
+                  cert.issuer !== cert.subject || !cert.verify(pub) ||
+                  Date.now() < Date.parse(cert.validFrom) || Date.now() > Date.parse(cert.validTo)) fail();
+              const challenge = c.randomBytes(32);
+              if (!c.verify('sha256', challenge, pub, c.sign('sha256', challenge, key))) fail();
+            } finally { keyBytes.fill(0); }
+          }
+          try {
+            const bundle = process.env.MIGRATION_BUNDLE;
+            const pin = process.env.MIGRATION_PIN;
+            delete process.env.MIGRATION_BUNDLE;
+            delete process.env.MIGRATION_PIN;
+            prove(bundle, pin);
+            console.log('PASS: protected migration certificate and private key match; pinned SHA-256, RSA3072, self-signature and challenge verified.');
+          } catch {
+            console.error('FAIL: migration signer proof rejected; check protected secret and certificate pin locally.');
+            process.exitCode = 1;
+          }
+          NODE
