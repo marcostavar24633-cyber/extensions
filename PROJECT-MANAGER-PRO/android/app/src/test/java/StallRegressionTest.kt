@@ -77,7 +77,7 @@ class StallRegressionTest {
   assertNotNull(e.evaluate("Предоставьте доступ",3,enabled=false).stop)
  }
  @Test fun quickReplyCannotConsumeCorrectionOrResetCounter(){
-  val tasks=java.util.ArrayDeque<Runnable>()
+  val tasks=java.util.ArrayDeque<Pair<Runnable,Long>>()
   var state=SessionEngine.State()
   val sent=mutableListOf<String>()
   var now=0L
@@ -85,15 +85,19 @@ class StallRegressionTest {
   val session=SessionEngine(object:SessionEngine.Adapter{
    override fun attempt(command:String):SessionEngine.Result{sent.add(command);return SessionEngine.Result.CONFIRMED}
    override fun completedResponse()=reply
-  },{SessionEngine.Config("Продолжай",2,4)},{state=it},{now},{r,_->tasks.add(r)})
-  fun tick(){now+=1000;tasks.removeFirst().run()}
+  },{SessionEngine.Config("Продолжай",2,4)},{state=it},{now},{r,d->tasks.add(r to d)})
+  fun tick(){val (r,d)=tasks.removeFirst();now+=d;r.run()}
   session.start();repeat(5){tick()}
   assertEquals(2,state.stalls)
   assertTrue(session.enqueueQuick("Статус"))
-  tick();assertEquals("Статус",sent.last())
+  val obsolete=tasks.removeFirst()
+  val immediate=tasks.removeFirst()
+  assertEquals(0L,immediate.second)
+  immediate.first.run();obsolete.first.run()
+  assertEquals("Статус",sent.last());assertEquals(3,sent.size)
   reply="Исправил сборку";tick()
   assertEquals(2,state.completed);assertEquals(2,state.stalls)
-  tick();assertTrue(sent.last().contains("диагностику"))
+  tick();tick();tick();assertTrue(sent.last().contains("диагностику"))
   tick();assertEquals(0,state.stalls)
   tick();tick();assertEquals("Продолжай",sent.last())
   assertEquals(4,state.completed)
