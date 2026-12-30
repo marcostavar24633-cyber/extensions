@@ -62,6 +62,69 @@ class WebReplyTest {
    WebPart("Done"),WebPart("Bad response",button=true))
   check(webReply(parts,"go")=="Done")
  }
+ @Test fun semanticFallbackReadsLatestAssistantOnly(){
+  val native=AxReplyResult("panel-count",controls="copy=1, rating=0, voice=0")
+  val prefix=turn.take(3).mapIndexed{i,part->if(i==1)part.copy(text="MODEL_NEXT: STOP")else part}
+  val response=prefix+listOf(WebPart("Описание MODEL_NEXT: в тексте"),WebPart("MODEL_NEXT: MEDIUM"),WebPart("Копировать",button=true,actionable=true),WebPart("Поделиться",button=true,actionable=true))
+  val found=semanticReplyCandidate(response,native)
+  check(found.state=="semantic-candidate"&&found.target=="MEDIUM"&&found.stamp!=null)
+  check(semanticReplyCandidate(response,native).stamp==found.stamp)
+  val fragment=semanticReplyCandidate(response+WebPart("Неизвестный текст"),native)
+  check(fragment.state=="semantic-fragment"&&fragment.target==null&&fragment.fragment=="MEDIUM"&&fragment.stamp!=null)
+  val composer=listOf(WebPart("Добавить файлы и другое",button=true,actionable=true),
+   WebPart("",structuralRole="semantic-composer"),WebPart("Диктовать",button=true,actionable=true),
+   WebPart("Служебное название модели"))
+  val withComposer=semanticReplyCandidate(response+composer,native)
+  check(withComposer.state=="semantic-candidate"&&withComposer.target=="MEDIUM")
+  check(semanticReplyCandidate(response+WebPart("Неизвестный текст перед редактором")+composer,native).target==null)
+  check(semanticReplyCandidate(response+composer.filter{it.structuralRole!="semantic-composer"},native).target==null)
+  check(semanticReplyCandidate(response+composer+WebPart("",structuralRole="semantic-composer"),native).target==null)
+  check(semanticReplyCandidate(response+composer+turn.take(2),native).target==null)
+  check(semanticReplyCandidate(response+turn.take(2),native).target==null)
+  check(semanticReplyCandidate(response.dropLast(1),native).target==null)
+  val split=response.toMutableList().apply{set(4,WebPart("MODEL_NEXT:"));add(5,WebPart("MEDIUM"))}
+  check(semanticReplyCandidate(split,native).target=="MEDIUM")
+  val duplicate=response.toMutableList().apply{add(4,WebPart("MODEL_NEXT: HIGH"))}
+  check(semanticReplyCandidate(duplicate,native).target==null)
+  val fenced=response.toMutableList().apply{add(4,WebPart("```"))}
+  check(semanticReplyCandidate(fenced,native).target==null)
+ }
+ @Test fun manualReaderRealmeNoHintComposer(){
+  val native=AxReplyResult("panel-count",controls="copy=1, rating=0, voice=0")
+  val prefix=turn.take(3)+listOf(WebPart("MODEL_NEXT: MEDIUM"),
+   WebPart("Копировать",button=true,actionable=true),WebPart("Поделиться",button=true,actionable=true))
+  val field=Composer("\n",null,false,true,0,0)
+  val actions=listOf(WebPart("Добавить файлы и другое",button=true,actionable=true),
+   WebPart("6.2 Sol Высокий"),WebPart("Диктовать",button=true,actionable=true),
+   WebPart("?",button=true),WebPart("?",button=true))
+  val footer=WebPart("ChatGPT может допускать ошибки. Проверяйте важную информацию.")
+  val marker=WebPart("",structuralRole="semantic-composer")
+  fun result(verified:Boolean,extra:List<WebPart> = emptyList())=
+   semanticReplyCandidate(prefix+footer+extra+(if(verified)listOf(marker)else emptyList())+actions,native)
+  check(result(false).state=="semantic-fragment")
+  check(result(false).fragment=="MEDIUM"&&result(false).target==null)
+  val verified=field.manualReplyWitness(1,0,false,false,true)
+  check(result(verified).state=="semantic-candidate"&&result(verified).target=="MEDIUM")
+  check(result(verified,listOf(WebPart("Неизвестный текст перед полем"))).target==null)
+  check(result(field.manualReplyWitness(2,0,false,false,true)).target==null)
+  check(result(field.manualReplyWitness(1,0,false,false,false)).target==null)
+  check(result(field.copy(value="Черновик").manualReplyWitness(1,0,false,false,true)).target==null)
+  val shifted=semanticReplyCandidate(prefix+actions.take(2)+marker+actions.drop(2),native)
+  check(shifted.target=="MEDIUM")
+  check(semanticReplyCandidate(prefix+marker+actions+marker,native).target==null)
+ }
+ @Test fun terminalDirectiveFenceAndSplitParity(){
+  val native=AxReplyResult("panel-count")
+  val prefix=turn.take(3)
+  val actions=listOf(WebPart("Копировать",button=true,actionable=true),WebPart("Поделиться",button=true,actionable=true))
+  fun result(vararg lines:String)=semanticReplyCandidate(prefix+lines.map{WebPart(it)}+actions,native)
+  check(result("MODEL_NEXT:","MEDIUM").target=="MEDIUM")
+  check(result("```","MODEL_NEXT: HIGH").target==null)
+  check(result("~~~","```","MODEL_NEXT: HIGH").target==null)
+  check(result("```","example","```","MODEL_NEXT: STOP").target=="STOP")
+  check(result("MODEL_NEXT: HIGH","MODEL_NEXT:","STOP").target==null)
+  check(result("> MODEL_NEXT: HIGH").target==null)
+ }
  @Test fun changedChatCancelsCountdown(){
   var time=0L
   var state=SessionEngine.State()

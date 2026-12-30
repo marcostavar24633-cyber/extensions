@@ -175,6 +175,17 @@ fun parseWebReply(parts:List<WebPart>,command:String,freshAndClear:Boolean=false
    " · точных: "+promptParts.count{it==expected}+" · "+shape+" · узел "+(index+1)+"/"+(promptParts.getOrNull(index)?.length ?: 0)+" · "+category+" · граница управления "+boundary+" · роль "+(extra?.structuralRole?.ifBlank{"неизвестна"} ?: "нет"))
  }
  val body=turn.drop(bot+1)
+ val standard=standardCompletionIndex(body)
+ val check=if(standard<0 && freshAndClear && !baselineOnly)compactEnd(body,observedGeneration) else CompactCheck(standard)
+ val end=check.end
+ if(end<1)return ReplyInspection(null,"не найдены действия завершённого ответа"+if(check.issue.isEmpty())"" else " · "+check.issue)
+ val answer=body.take(end).filterNot{it.button}.joinToString("\n"){it.text}.takeIf{it.isNotBlank()}
+ return ReplyInspection(answer,if(answer==null)"пустой ответ" else "ответ найден",compact=standard<0 && answer!=null)
+}
+
+// Shared completion witnesses; the legacy automation gate uses the same
+// selection logic as before. Manual advisory fallback adds a separate tail check.
+private fun standardCompletionIndex(body:List<WebPart>):Int {
  val direct=body.indexOfFirst{it.button && actionLabel(it.text) in feedback}
  // A code block may expose its own Copy button. Prefer the last copy
  // preceding a response-level read-aloud action, never an isolated copy.
@@ -186,11 +197,52 @@ fun parseWebReply(parts:List<WebPart>,command:String,freshAndClear:Boolean=false
   actionLabel(body[i-1].text) in copyLabels &&
   body.drop(i+1).none{it.role() in botHeadings || it.role() in userHeadings}}?.minus(1) ?: -1
  val standard=if(direct>=0)direct else if(copy>=0)copy else shared
- val check=if(standard<0 && freshAndClear && !baselineOnly)compactEnd(body,observedGeneration) else CompactCheck(standard)
- val end=check.end
- if(end<1)return ReplyInspection(null,"не найдены действия завершённого ответа"+if(check.issue.isEmpty())"" else " · "+check.issue)
- val answer=body.take(end).filterNot{it.button}.joinToString("\n"){it.text}.takeIf{it.isNotBlank()}
- return ReplyInspection(answer,if(answer==null)"пустой ответ" else "ответ найден",compact=standard<0 && answer!=null)
+ return standard
+}
+
+internal fun semanticReplyCandidate(parts:List<WebPart>,native:AxReplyResult):AxReplyResult {
+ fun result(state:String, target:String?=null,stamp:String?=null,extra:String="",fragment:String?=null)=
+  AxReplyResult(state,target,native.panels,stamp,listOf(native.controls,extra).filter{it.isNotBlank()}.joinToString(" · "),fragment)
+ val roles=compactRoles(parts)
+ val lastUser=roles.indexOfLast{it.role() in userHeadings}
+ if(lastUser<0)return result("semantic-user")
+ val turn=roles.drop(lastUser+1)
+ val bot=turn.indexOfFirst{it.role() in botHeadings}
+ if(bot<1||turn.drop(bot+1).any{it.role() in botHeadings})return result("semantic-assistant")
+ val body=turn.drop(bot+1)
+ val end=standardCompletionIndex(body)
+ val summary="роли: "+userTurns(parts)+" · "+toolbarSummary(parts)
+ val parsed=parseWebReply(parts,"",baselineOnly=true)
+ val answer=parsed.answer ?: return result("semantic-boundary",extra=summary)
+ if(end<1||answer.length>100000)return result("semantic-boundary",extra=summary)
+ // A unique visible known editor is projected as a content-free sentinel.
+ // Require two distinct known composer actions near it, and reject unexplained
+ // text before the composer zone. Everything here is manual advisory only.
+ val tail=body.drop(end)
+ fun unknown(p:WebPart)=p.heading||(!p.button&&normalized(p.text).isNotBlank()&&
+   actionLabel(p.text) !in footer&&!(p.actionable&&actionLabel(p.text) in chromeMenu))
+ val editors=tail.indices.filter{tail[it].structuralRole=="semantic-composer"}
+ val files=tail.indices.filter{tail[it].button&&tail[it].actionable&&actionLabel(tail[it].text) in addFiles}
+ val dictation=tail.indices.filter{tail[it].button&&tail[it].actionable&&actionLabel(tail[it].text) in dictateLabels}
+ val anchors=editors+files+dictation
+ val start=if(editors.size==1&&files.size==1&&dictation.size==1&&
+   files.single()<dictation.single()&&(anchors.maxOrNull()!! - anchors.minOrNull()!!) <= 16)anchors.minOrNull()!! else -1
+ val composerBound=start>=1&&tail.take(start).none(::unknown)
+ val firstUnknown=tail.indexOfFirst(::unknown)
+ val tailInfo=summary+" · редактор: "+editors.size+" · файлы: "+files.size+
+  " · диктовка: "+dictation.size+" · граница: "+start+" · неизвестный узел: "+firstUnknown
+ val tailConfirmed=firstUnknown<0||composerBound
+ val directive=terminalDirective(listOf(answer))
+ val target=directive.target
+ val diagnostic=tailInfo+" · команд: "+directive.count+" · конечная: "+(target!=null)
+ val stamp=java.security.MessageDigest.getInstance("SHA-256").digest(answer.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
+ if(!tailConfirmed){
+  // The text before the response toolbar was extracted, but the transcript
+  // tail is not proven. Expose a fixed fragment marker separately, never
+  // as a recommendation or a completion signal for the automation gate.
+  return result("semantic-fragment",stamp=stamp,extra=diagnostic,fragment=target)
+ }
+ return result("semantic-candidate",target,stamp,diagnostic)
 }
 
 fun userTurns(parts:List<WebPart>)=compactRoles(parts).count{

@@ -291,6 +291,89 @@ class AutomationAccessibility : AccessibilityService() {
   }
   handler.postDelayed({awaitMenu()},ModelMenuSafety.POLL_MS)
  }
+ /** Explicit read-only native Chrome diagnostic; never supplies the sending gate. */
+ internal fun readLatestChromeReply(onResult:(String)->Unit){
+  fun sample():AxReplyResult{
+   if(OverlayService.automationRunning||preparingSend||awaitingDelivery||modelSwitchPending||modelGestureInFlight)
+    return AxReplyResult("busy")
+   val live=targetRoot() ?: return AxReplyResult("origin")
+   if(live.packageName?.toString()!="com.android.chrome")return AxReplyResult("origin")
+   val state=inspectChat()
+   if(state.generating)return AxReplyResult("generating")
+   if(!state.ready||!state.inputClear)return AxReplyResult("composer")
+   val tree=nodes(live)
+   if(tree.isEmpty()||tree.any{it.windowId!=live.windowId})return AxReplyResult("tree-budget")
+   if(tree.any{it.isVisibleToUser&&it.generationControl()})return AxReplyResult("generating")
+   val web=tree.filter{it.isVisibleToUser&&it.className?.toString()=="android.webkit.WebView"}.singleOrNull()
+    ?: return AxReplyResult("webview")
+   val seen=hashSetOf<Node>()
+   fun project(n:Node,depth:Int):AxReplyNode?{
+    if(depth>40||seen.size>=2500||!seen.add(n)||n.windowId!=live.windowId)return null
+    val visible=n.isVisibleToUser
+    val rect=android.graphics.Rect().also{n.getBoundsInScreen(it)}
+    val editable=n.editor()||n.isEditable
+    val kind=n.className?.toString().orEmpty()
+    val id=n.viewIdResourceName?.substringAfterLast('/')
+    val names=listOfNotNull(n.contentDescription?.toString(),n.text?.toString(),
+     if(android.os.Build.VERSION.SDK_INT>=28)n.tooltipText?.toString() else null,
+     n.actionList.firstOrNull{it.id==Node.ACTION_CLICK}?.label?.toString())
+    val icon=if(n.canClick()&&n.childCount==1)n.getChild(0)?.takeIf{it.childCount==0&&it.isVisibleToUser} else null
+    val label=NativeReplyReader.control(names+listOfNotNull(icon?.contentDescription?.toString(),icon?.text?.toString()),id)
+    val control=if(visible&&!editable&&(kind in setOf("android.widget.Button","android.widget.ImageButton")||
+      n.canClick()&&(label!="other"||n.childCount==0)))if(n.isEnabled)label else "other" else null
+    val unsafe=n.isPassword||kind.contains("code",true)||kind.contains("blockquote",true)
+    if(unsafe||editable||control!=null)return AxReplyNode(control=control,editor=editable,forbidden=unsafe,
+     left=rect.left,top=rect.top,right=rect.right,bottom=rect.bottom)
+    val kids=mutableListOf<AxReplyNode>()
+    for(i in 0 until n.childCount){
+     val child=n.getChild(i) ?: return null
+     kids.add(project(child,depth+1) ?: return null)
+    }
+    val text=if(visible&&kids.isEmpty())n.text?.toString().orEmpty() else ""
+    return AxReplyNode(text=text,left=rect.left,top=rect.top,right=rect.right,bottom=rect.bottom,children=kids)
+   }
+   val projected=project(web,0) ?: return AxReplyResult("tree-budget")
+   val geometric=NativeReplyReader.inspect(projected)
+   if(geometric.state !in setOf("panel-count","single-panel-weak"))return geometric
+   // Realme may expose semantics outside the visible WebView subtree.
+   // Preserve the geometric refusal; return only a manual advisory candidate.
+   // inspectChat already accepted the empty field; recheck it in this same
+   // live tree. On Chrome a contenteditable U+000A may have no hint or ID.
+   // Preserve the actual node identity, not text, guessed location or labels.
+   val editors=tree.filter{it.editor()}
+   val sends=tree.filter{it.sendControl()}
+   val webBounds=android.graphics.Rect().also{web.getBoundsInScreen(it)}
+   val verifiedEditor=editors.singleOrNull()?.takeIf{editor->
+    val bounds=android.graphics.Rect().also{editor.getBoundsInScreen(it)}
+    editor.snapshot().manualReplyWitness(editors.size,sends.size,
+     sends.singleOrNull()?.isEnabled==false,editor.composerHint(),
+     !bounds.isEmpty&&!webBounds.isEmpty&&webBounds.contains(bounds))
+   }
+   val parts=semanticReplyParts(live,verifiedEditor) ?: return geometric.copy(state="semantic-tree")
+   return semanticReplyCandidate(parts,geometric)
+  }
+  val expected=bound
+  val address=targetRoot()?.let{modelOrigin(it)}
+  val first=sample()
+  fun deliver(value:String){nativeReplyDiagnostic=value;onResult(value)}
+  fun report(result:AxReplyResult)= "Chrome: "+when(result.state){
+   "completed"->"ответ распознан · панелей: "+result.panels+" · рекомендация: "+(result.target ?: "нет")
+   "single-candidate"->"одна локальная панель · кандидат (только чтение) · рекомендация: "+(result.target ?: "нет")
+   "semantic-candidate"->"ответ найден по ролям · кандидат (только чтение) · рекомендация: "+(result.target ?: "нет")
+   "semantic-fragment"->"текст до панели найден · граница не подтверждена · MODEL_NEXT во фрагменте: "+(result.fragment ?: "нет")
+   "generating"->"генерация продолжается"
+   "origin"->"откройте привязанный chatgpt.com в Chrome с видимой строкой адреса"
+   "composer","busy"->"редактор занят или сессия активна"
+   else->"границы ответа не подтверждены · "+result.state+" · панелей: "+result.panels
+  }+result.controls.takeIf{it.isNotBlank()}?.let{" · "+it}.orEmpty()
+  if(first.state !in setOf("completed","single-candidate","semantic-candidate","semantic-fragment")){deliver(report(first));return}
+  android.os.Handler(mainLooper).postDelayed({
+   if(instance!==this||bound!=expected||targetRoot()?.let{modelOrigin(it)}!=address){deliver("Chrome: контекст изменился");return@postDelayed}
+   val second=sample()
+   if(first!=second)deliver("Chrome: ответ изменился · повторите проверку")
+   else deliver(report(second))
+  },1100)
+ }
  fun inspectReplyOnly():String {
   if(preparingSend || awaitingDelivery)return "Проверка недоступна во время отправки"
   val state=inspectChat()
@@ -301,7 +384,7 @@ class AutomationAccessibility : AccessibilityService() {
  fun report():String {
   val current=foreground()
   val list=windows.take(8).joinToString{"#${it.id}/${it.type}"+(if(it.isActive)" A" else "")+(if(it.isFocused)" F" else "")}
-  return "Выбрано: ${bound ?: "—"}\nПривязка: ${bindingStatus()}\nСостояние привязки: $bindingEvent\nПанель: ${OverlayService.panelTrace.report()}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+modelDiagnostic+"\n"+scrollDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.joinToString("\n---\n")
+  return "Выбрано: ${bound ?: "—"}\nПривязка: ${bindingStatus()}\nСостояние привязки: $bindingEvent\nПанель: ${OverlayService.panelTrace.report()}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+modelDiagnostic+"\n"+scrollDiagnostic+"\n"+nativeReplyDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.joinToString("\n---\n")
  }
  override fun onInterrupt() {cancelModelSelection()}
  override fun onDestroy(){OverlayService.panelTrace.record("accessibility destroyed");unbind();if(instance===this)instance=null;super.onDestroy()}
@@ -762,6 +845,7 @@ class AutomationAccessibility : AccessibilityService() {
   progress="Одно касание · ждём подтверждение"
   return SessionEngine.Result.WAIT
  }
+ private var nativeReplyDiagnostic="Chrome: ещё не проверено"
  private var replyDiagnostic="Ответ ещё не проверен"
  private var replyStructure=""
  private val replyHistory=ArrayDeque<String>()
@@ -769,6 +853,7 @@ class AutomationAccessibility : AccessibilityService() {
  fun clearDiagnosticHistory(){
   replyHistory.clear();firstReplyBlock="";lastReplyBlock="";lastReplySnapshot="";replyStructure="";promptEvidence="";completionEvidence=""
   replyDiagnostic="Ответ ещё не проверен"
+  nativeReplyDiagnostic="Chrome: ещё не проверено"
   scrollDiagnostic="Прокрутка ещё не проверена"
  }
  private fun recordReplySnapshot(value:String){
@@ -784,6 +869,57 @@ class AutomationAccessibility : AccessibilityService() {
  var capturePromptEvidence=true
   set(value){field=value;if(!value){promptEvidence="";completionEvidence=""}}
  fun diagnosticEvidence()=if(capturePromptEvidence)listOf(completionEvidence,promptEvidence).filter{it.isNotBlank()}.joinToString("\n---\n") else ""
+ private data class ReplyAxPart(val button:Boolean,val part:WebPart?)
+ private fun classifyReplyNode(n:Node,root:Node,id:String):ReplyAxPart {
+    val names=listOfNotNull(n.contentDescription?.toString(),n.text?.toString(),
+     if(android.os.Build.VERSION.SDK_INT>=28)n.tooltipText?.toString() else null,
+     n.actionList.firstOrNull{it.id==Node.ACTION_CLICK}?.label?.toString())
+    val actionable=n.canClick()
+    // Chrome sometimes exposes the accessible label only on the sole
+    // unclickable icon child of an otherwise unnamed clickable control.
+    val composerLabel=if(actionable || n.childCount==0 || n.className=="android.widget.Button")names.firstOrNull{it.length<100 && composerAction(it)} else null
+    val iconAction=!actionable && n.childCount==0 && (isPromptControl(names,true,null) || composerLabel!=null) &&
+     n.parent?.let{it.windowId==root.windowId && it.childCount==1 && it.canClick() &&
+      !it.isEditable && it.label().isBlank()}==true
+    val button=n.className?.toString() in setOf("android.widget.Button","android.widget.ImageButton") ||
+     isPromptControl(names,actionable || iconAction,id) || (actionable && names.any(::isReplyAction)) ||
+     ((actionable || iconAction) && composerLabel!=null)
+    val heading=(android.os.Build.VERSION.SDK_INT>=28 && n.isHeading) || n.className?.toString()=="android.widget.Heading"
+    val content=if(button)names.firstOrNull(::isReplyAction) ?: composerLabel ?: names.firstOrNull{it.isNotBlank()} else if(heading)n.contentDescription?.takeIf{it.isNotBlank()} ?: n.text else n.text
+   if(content!=null&&content.isNotBlank()&&(heading||button||n.childCount==0)){
+   return ReplyAxPart(button,WebPart(content.toString(),heading,button,actionable || iconAction,
+      when{
+       id=="copy-turn-action-button"->"кнопка ответа"
+       id=="edit-turn-action-button"->"управление"
+       n.parent?.canClick()==true->"дочерний узел действия"
+       n.parent?.childCount==1->"единственный дочерний"
+       n.parent!=null->"соседний текст"
+       else->"без родителя"
+      }))
+   }
+   return ReplyAxPart(button,null)
+ }
+ /** Same semantic projection used by the legacy reader; no state mutation. */
+ private fun semanticReplyParts(root:Node,verifiedEditor:Node?):List<WebPart>? {
+  val q=java.util.ArrayDeque<Node>();q.add(root)
+  val seen=hashSetOf<Node>();val parts=mutableListOf<WebPart>()
+  while(q.isNotEmpty()){
+   val n=q.removeFirst()
+   if(!seen.add(n))continue
+   if(seen.size>TREE_LIMIT||n.windowId!=root.windowId)return null
+   if(n.isPassword)continue
+   if(n.editor()||n.isEditable){
+    if(n==verifiedEditor&&n.editor())parts.add(WebPart("",structuralRole="semantic-composer"))
+    continue
+   }
+   val id=n.viewIdResourceName?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
+   val classified=classifyReplyNode(n,root,id)
+   classified.part?.let{parts.add(it)}
+   if(classified.button)continue
+   for(i in n.childCount-1 downTo 0)q.addFirst(n.getChild(i) ?: return null)
+  }
+  return parts
+ }
  private fun answer(clearComposer:Boolean=false,baselineOnly:Boolean=false):String? {
   compactReply=false
   replyDiagnostic="Дерево ответа недоступно"
@@ -802,36 +938,14 @@ class AutomationAccessibility : AccessibilityService() {
    val id=n.viewIdResourceName?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
    if(n.isEditable || n.isPassword)continue
    if(web){
-    val names=listOfNotNull(n.contentDescription?.toString(),n.text?.toString(),
-     if(android.os.Build.VERSION.SDK_INT>=28)n.tooltipText?.toString() else null,
-     n.actionList.firstOrNull{it.id==Node.ACTION_CLICK}?.label?.toString())
-    val actionable=n.canClick()
-    // Chrome sometimes exposes the accessible label only on the sole
-    // unclickable icon child of an otherwise unnamed clickable control.
-    val composerLabel=if(actionable || n.childCount==0 || n.className=="android.widget.Button")names.firstOrNull{it.length<100 && composerAction(it)} else null
-    val iconAction=!actionable && n.childCount==0 && (isPromptControl(names,true,null) || composerLabel!=null) &&
-     n.parent?.let{it.windowId==root.windowId && it.childCount==1 && it.canClick() &&
-      !it.isEditable && it.label().isBlank()}==true
-    val button=n.className?.toString() in setOf("android.widget.Button","android.widget.ImageButton") ||
-     isPromptControl(names,actionable || iconAction,id) || (actionable && names.any(::isReplyAction)) ||
-     ((actionable || iconAction) && composerLabel!=null)
-    val heading=(android.os.Build.VERSION.SDK_INT>=28 && n.isHeading) || n.className?.toString()=="android.widget.Heading"
-    val content=if(button)names.firstOrNull(::isReplyAction) ?: composerLabel ?: names.firstOrNull{it.isNotBlank()} else if(heading)n.contentDescription?.takeIf{it.isNotBlank()} ?: n.text else n.text
-    if(content!=null && content.isNotBlank() && (heading || button || n.childCount==0)){
+    val classified=classifyReplyNode(n,root,id)
+    classified.part?.let{part->
      val rect=android.graphics.Rect();n.getBoundsInScreen(rect)
      val parent=n.parent
-     structure.add("#"+parts.size+" class="+n.className+" parent="+parent?.className+" siblings="+parent?.childCount+" visible="+n.isVisibleToUser+" bounds="+rect.toShortString()+" length="+content.length+" heading="+heading+" button="+button+" click="+actionable)
-     parts.add(WebPart(content.toString(),heading,button,actionable || iconAction,
-      when{
-       id=="copy-turn-action-button"->"кнопка ответа"
-       id=="edit-turn-action-button"->"управление"
-       n.parent?.canClick()==true->"дочерний узел действия"
-       n.parent?.childCount==1->"единственный дочерний"
-       n.parent!=null->"соседний текст"
-       else->"без родителя"
-      }))
+     structure.add("#"+parts.size+" class="+n.className+" parent="+parent?.className+" siblings="+parent?.childCount+" visible="+n.isVisibleToUser+" bounds="+rect.toShortString()+" length="+part.text.length+" heading="+part.heading+" button="+part.button+" click="+n.canClick())
+     parts.add(part)
     }
-    if(button)continue
+    if(classified.button)continue
    }
    if(n.isVisibleToUser&&id in setOf("assistant_message","assistant_response","assistant_message_text")){
     n.text?.toString()?.takeIf{it.isNotBlank()}?.let{answers.add(it)}
