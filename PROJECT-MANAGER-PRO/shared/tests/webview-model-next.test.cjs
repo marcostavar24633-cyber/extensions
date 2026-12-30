@@ -1,0 +1,83 @@
+const assert=require("node:assert/strict");
+const {createTracker,createSession,manual}=require("../webview-model-next.js");
+const complete=(user,reply,target="MEDIUM",extra={})=>({state:"completed",user,reply,target,signal:"copy-testid",stamp:"stable",source:"semantic",...extra});
+const same=(a,b)=>a.state==="completed"&&b.state==="completed"&&a.user===b.user&&a.reply===b.reply&&a.stamp===b.stamp&&a.target===b.target;
+const waiting=user=>({state:"waiting",user,reply:null,source:"semantic"});
+(async()=>{
+ let now=0,t=createTracker({same,now:()=>now});const old=complete("message:u1","message:a1"), next=complete("message:u2","message:a2","HIGH");
+ assert.equal(t.observe(old).status,"next-baseline");
+ assert.equal(t.observe(old).status,"next-baseline");
+ assert.equal(t.observe(waiting("message:u2")).status,"next-await-reply");
+ assert.equal(t.observe({...next,state:"generating"}).status,"next-generating");
+ assert.equal(t.observe(next,false).status,"next-composer-busy");
+ assert.equal(t.observe(next).status,"next-stabilizing");
+ now=1099;assert.equal(t.observe(next).status,"next-stabilizing");
+ now=1100;assert.equal(t.observe(next).target,"HIGH");
+ assert.equal(t.observe(next).target,undefined);
+ assert.equal(t.observe(complete("message:u2","message:a3","INSTANT")).target,undefined);
+ let n=complete("message:u3","message:a4","STOP");now=2000;t.observe(n);now=3200;assert.equal(t.observe(n).status,"next-stop");assert.equal(t.observe(complete("message:u4","message:a5")).status,"next-stop");
+ t=createTracker({same,now:()=>now});t.observe(old);n=complete("node:user:2","node:assistant:2");assert.equal(t.observe(n).status,"next-no-new-request");
+ t.observe(waiting(n.user));t.observe(n);now+=1200;assert.equal(t.observe(n).target,"MEDIUM");
+ t=createTracker({same,now:()=>now,continuity:()=>false});t.observe(old);assert.equal(t.observe({...next,source:"structure"}).status,"next-rebased");
+ t=createTracker({same,now:()=>now});t.observe(old);t.observe(next);now+=1300;
+ let edited={...next,stamp:"changed"};assert.equal(t.observe(edited).status,"next-stabilizing");now+=1200;assert.equal(t.observe(edited).target,"HIGH");
+ t=createTracker({same,now:()=>now});t.observe(old);n=complete("message:u2","message:a2",null,{reason:"directive-in-quote-code-or-control"});t.observe(n);now+=1200;assert.equal(t.observe(n).status,"next-unsafe");
+ t=createTracker({same,now:()=>now});t.observe(old);n=complete("message:u2","message:a2","EXTRA_HIGH");t.observe(n);now+=1200;assert.equal(t.observe(n).status,"next-unsupported");
+ // A missing user, missing completion proof, or stale response cannot yield a target.
+ t=createTracker({same,now:()=>now});t.observe(old);assert.equal(t.observe({...next,user:null}).status,"next-no-transcript");assert.equal(t.observe({...next,signal:null}).target,undefined);assert.equal(t.observe({...next,reply:old.reply}).target,undefined);
+ global.location={href:"https://chatgpt.com/c/offline-fixture"};
+ let current=old,choices=0,approved=true;
+ const watcher={snapshot:()=>current,read:async()=>current,same};
+ const picker={modelReadiness:()=>({ready:true}),choose:async(level,guard)=>{assert.equal(level,"high");assert.equal(guard(),true);choices++;return "Подтверждено: high";}};
+ let session=createSession(watcher,picker,()=>approved,false,()=>now);
+ await session.step();current=next;await session.step();now+=1200;assert.equal(await session.step(),"next-high");assert.equal(choices,0);await session.step();assert.equal(choices,0);
+ current=old;session=createSession(watcher,picker,()=>approved,true,()=>now);
+ await session.step();current=next;await session.step();now+=1200;assert.equal(await session.step(),"Подтверждено: high");await session.step();assert.equal(choices,1);
+ approved=false;assert.equal(await session.step(),"next-inactive");assert.equal(choices,1);
+ approved=true;assert.equal(await manual(watcher,picker,()=>approved,false),"next-high");assert.equal(choices,1);
+ assert.equal(await manual(watcher,picker,()=>approved,true),"Подтверждено: high");assert.equal(choices,2);
+ current={...next,signal:null};assert.equal(await manual(watcher,picker,()=>approved,true),"next-unconfirmed");assert.equal(choices,2);
+ // Assistant-only must use proven generation, never a new-looking reply alone.
+ const container={isConnected:true,contains:r=>r?.container===container};
+ const direct=(id,target="MEDIUM",owner=container)=>({state:"completed",source:"assistant-only",user:null,reply:"node:assistant:"+id,target,signal:"toolbar-rating",stamp:"stable",row:{isConnected:true,container:owner,id},container:owner});
+ const base=direct(1),fresh=direct(2,"HIGH"),later=direct(3,"STOP");
+ const gap={state:"waiting",source:"assistant-only",user:null,reply:null,reason:"assistant-unconfirmed-tail"};
+ const directTracker=()=>createTracker({same,now:()=>now,assistantContinuity:(a,b)=>a.row.id<b.row.id});
+ let d=directTracker();now=0;
+ assert.equal(d.observe(base).status,"next-baseline");
+ assert.equal(d.observe(fresh).status,"next-no-new-request");
+ assert.equal(d.observe(fresh).target,undefined);
+ assert.equal(d.observe(gap,false,true).status,"next-generating");
+ assert.equal(d.observe(later,false).status,"next-composer-busy");
+ assert.equal(d.observe(later).status,"next-stabilizing");
+ now=1099;assert.equal(d.observe(later).status,"next-stabilizing");
+ now=1100;assert.equal(d.observe(later).status,"next-stop");
+ assert.equal(d.observe(direct(4)).status,"next-stop");
+ d=directTracker();now=0;d.observe(base);d.observe(gap,false,true);
+ assert.equal(d.observe(fresh).status,"next-stabilizing");now=1100;assert.equal(d.observe(fresh).target,"HIGH");assert.equal(d.observe(fresh).target,undefined);
+ d=directTracker();now=0;d.observe(base);d.observe(gap,false,true);now=120000;assert.equal(d.observe(fresh).status,"next-no-new-request");
+ d=directTracker();now=0;d.observe(base);d.observe(gap,false,true);base.row.isConnected=false;assert.equal(d.observe(fresh).status,"next-baseline");base.row.isConnected=true;
+ d=directTracker();d.observe(base);d.observe(gap,false,true);d.observe(old);assert.equal(d.observe(fresh).status,"next-baseline");
+ // A canceled generation must not authorize a later unrelated reply.
+ d=directTracker();now=0;d.observe(base);d.observe(gap,false,true);
+ assert.equal(d.observe(base,true,false).status,"next-baseline");
+ assert.equal(d.observe(fresh).status,"next-no-new-request");
+ now=1100;assert.equal(d.observe(fresh).target,undefined);
+ // A later genuine generation must still be processed once.
+ d.observe(gap,false,true);const recovered=direct(4,"INSTANT");
+ assert.equal(d.observe(recovered).status,"next-stabilizing");
+ now=2200;assert.equal(d.observe(recovered).target,"INSTANT");
+ // Suspension invalidates already collected causal proof, even if the same
+ // conversation becomes active again.
+ let present=base,canObserve=true,gen=false,applied=0;
+ const directWatcher={snapshot:()=>present,read:async()=>present,same};
+ const directPicker={modelReadiness:()=>({ready:!gen,generating:gen}),choose:async()=>{applied++;return "Подтверждено: high";}};
+ const suspended=createSession(directWatcher,directPicker,()=>canObserve,true,()=>now);
+ await suspended.step();present=gap;gen=true;await suspended.step();
+ canObserve=false;assert.equal(await suspended.step(),"next-inactive");
+ canObserve=true;gen=false;present=fresh;assert.equal(await suspended.step(),"next-baseline");
+ now+=1200;await suspended.step();assert.equal(applied,0);
+ console.log("PASS: canceled generation, subsequent genuine response and suspended observation reset");
+ console.log("PASS: assistant-only generation witness, stability, no replay, expiry, detached baseline and discovery mode rebase");
+ console.log("PASS: MODEL_NEXT baseline, generation, stability, no replay, ID-less witness, structure, STOP, unsupported, diagnostic gate, bounded apply and manual reading");
+})().catch(err=>{console.error(err);process.exitCode=1;});

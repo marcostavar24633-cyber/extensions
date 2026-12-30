@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "Разработка",
+  "command": "Продолжай разработку",
+  "intervalSeconds": 10,
+  "target": "chatgpt",
+  "maxIterations": 100,
+  "opacity": 100,
+  "size": 100
+}

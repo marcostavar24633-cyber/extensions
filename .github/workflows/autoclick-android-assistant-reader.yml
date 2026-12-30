@@ -1,0 +1,34 @@
+name: AutoClick Android assistant reader QA
+on:
+  pull_request:
+    paths:
+      - 'PROJECT-MANAGER-PRO/shared/**'
+      - 'PROJECT-MANAGER-PRO/android/**'
+      - '.github/workflows/autoclick-android-assistant-reader.yml'
+permissions:
+  contents: read
+jobs:
+  offline-reader:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Syntax and state machine regression
+        run: |
+          node --check PROJECT-MANAGER-PRO/shared/model-picker.js
+          node --check PROJECT-MANAGER-PRO/shared/response-watcher.js
+          node --check PROJECT-MANAGER-PRO/shared/webview-model-next.js
+          node PROJECT-MANAGER-PRO/shared/tests/webview-model-next.test.cjs
+      - name: Install same Chromium test profile as Chrome pilot
+        run: |
+          npm install --no-save --ignore-scripts playwright@1.62.1
+          npx playwright install --with-deps chromium
+      - name: Offline mobile geometry and assistant-only regression
+        run: |
+          export CHROMIUM_PATH="$(node -e 'console.log(require("playwright").chromium.executablePath())')"
+          node PROJECT-MANAGER-PRO/shared/tests/webview-assistant-reader.test.cjs
