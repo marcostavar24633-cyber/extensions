@@ -1,0 +1,9 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+<uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" tools:node="remove"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove"/>
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" tools:node="remove"/>
+<application android:label="AutoClick Lite Test" tools:replace="android:label">
+<activity android:name="com.projectmanagerpro.MainActivity" tools:node="remove"/>
+<service android:name="com.projectmanagerpro.OverlayService" tools:node="remove"/>
+<activity android:name="com.projectmanagerpro.LiteActivity" android:exported="true"><intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter></activity>
+</application></manifest>
