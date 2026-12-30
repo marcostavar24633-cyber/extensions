@@ -61,12 +61,21 @@ internal object NativeReplyReader {
    var j=i+1
    while(j<children.size&&j-i<12){
     val next=children[j];val prev=children[j-1]
-    if(next.control==null||next.control in setOf("edit","stop")||next.right<=next.left||next.bottom<=next.top||
-     minOf(first.bottom,next.bottom)<=maxOf(first.top,next.top)||next.left<prev.right-2)break
+    if(next.control==null||next.control in setOf("edit","stop")||next.right<=next.left||next.bottom<=next.top)break
+    // A flat toolbar is a local horizontal cluster, not any controls on
+    // the same screen row. Require actual overlap and a bounded gap.
+    val overlap=minOf(first.bottom,next.bottom)-maxOf(first.top,next.top)
+    val minHeight=minOf(first.bottom-first.top,next.bottom-next.top)
+    val gap=next.left-prev.right
+    val maxGap=minOf(120,maxOf(24,2*maxOf(prev.right-prev.left,next.right-next.left)))
+    if(overlap<(minHeight+1)/2||gap< -2||gap>maxGap)break
     j++
    }
    val run=children.subList(i,j);val kinds=run.map{it.control}
-   if(kinds.count{it=="copy"}==1&&kinds.count{it=="voice"}==1&&"rating" in kinds){
+   val copies=kinds.count{it=="copy"};val voices=kinds.count{it=="voice"};val ratings=kinds.count{it=="rating"}
+   // Match the existing wrapped-toolbar witnesses. Repeated row/body paths
+   // remain mandatory; one weak synthesized panel is never completion.
+   if(copies<=1&&voices<=1&&ratings<=2&&(ratings>=1||copies==1&&voices==1)){
     out.add(AxReplyNode(left=run.minOf{it.left},top=run.minOf{it.top},right=run.maxOf{it.right},bottom=run.maxOf{it.bottom},children=run.toList()))
    }else out.addAll(run)
    i=j

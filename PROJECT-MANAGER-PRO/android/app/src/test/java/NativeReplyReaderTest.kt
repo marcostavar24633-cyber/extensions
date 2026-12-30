@@ -52,6 +52,30 @@ class NativeReplyReaderTest {
   assertNull(inspect(old,row("MODEL_NEXT: HIGH\nMODEL_NEXT:\nSTOP",130)).target)
   assertEquals("STOP",inspect(old,row("```\nexample\n```\nMODEL_NEXT: STOP",130)).target)
  }
+ @Test fun repeatedFlatPanelsMatchWrappedWitnesses(){
+  fun flat(s:String,y:Int,kinds:List<String>,xs:List<Int> = kinds.indices.map{it*35},dy:Int=0):AxReplyNode {
+   val prompt=AxReplyNode(children=listOf(text("MODEL_NEXT: STOP",y),btn("edit",y+32)))
+   val body=AxReplyNode(text=s,left=0,top=y+60,right=280,bottom=y+90)
+   val actions=kinds.mapIndexed{i,k->AxReplyNode(control=k,left=xs[i],top=y+95+if(i==0)0 else dy,right=xs[i]+25,bottom=y+115+if(i==0)0 else dy)}
+   return AxReplyNode(left=0,top=y,right=320,bottom=y+145,children=listOf(prompt,body)+actions)
+  }
+  for(kinds in listOf(listOf("copy","voice"),listOf("rating"),listOf("copy","rating"),listOf("rating","rating"))){
+   val a=inspect(flat("Old",0,kinds),flat("MODEL_NEXT: HIGH",170,kinds))
+   assertEquals(kinds.toString(),"completed",a.state)
+   assertEquals("HIGH",a.target)
+   assertEquals(2,a.panels)
+   assertNull(inspect(flat("MODEL_NEXT: HIGH",0,kinds)).target)
+  }
+  val pair=listOf("copy","voice")
+  for(xs in listOf(listOf(0,200),listOf(0,20))){
+   assertNull(inspect(flat("Old",0,pair,xs),flat("MODEL_NEXT: HIGH",170,pair,xs)).target)
+  }
+  assertNull(inspect(flat("Old",0,pair,dy=12),flat("MODEL_NEXT: HIGH",170,pair,dy=12)).target)
+  assertNull(inspect(flat("Old",0,listOf("copy","copy","voice")),flat("MODEL_NEXT: HIGH",170,listOf("copy","copy","voice"))).target)
+  assertNull(inspect(flat("Old",0,listOf("copy","rating","edit")),flat("MODEL_NEXT: HIGH",170,listOf("copy","rating","edit"))).target)
+  assertNull(inspect(flat("Old",0,pair),flat("MODEL_NEXT: HIGH",170,pair),text("New request",340)).target)
+  assertNull(inspect(flat("Old",0,pair),flat("MODEL_NEXT: HIGH",170,pair),btn("stop",340)).target)
+ }
  @Test fun controlLabelsAreExact(){
   assertEquals("rating",NativeReplyReader.control(listOf("Оценить ответ"),null))
   assertEquals("voice",NativeReplyReader.control(listOf("Озвучить ответ"),null))
