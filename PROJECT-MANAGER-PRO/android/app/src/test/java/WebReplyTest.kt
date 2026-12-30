@@ -89,6 +89,18 @@ class WebReplyTest {
   val fenced=response.toMutableList().apply{add(4,WebPart("```"))}
   check(semanticReplyCandidate(fenced,native).target==null)
  }
+ @Test fun terminalDirectiveFenceAndSplitParity(){
+  val native=AxReplyResult("panel-count")
+  val prefix=turn.take(3)
+  val actions=listOf(WebPart("Копировать",button=true,actionable=true),WebPart("Поделиться",button=true,actionable=true))
+  fun result(vararg lines:String)=semanticReplyCandidate(prefix+lines.map{WebPart(it)}+actions,native)
+  check(result("MODEL_NEXT:","MEDIUM").target=="MEDIUM")
+  check(result("```","MODEL_NEXT: HIGH").target==null)
+  check(result("~~~","```","MODEL_NEXT: HIGH").target==null)
+  check(result("```","example","```","MODEL_NEXT: STOP").target=="STOP")
+  check(result("MODEL_NEXT: HIGH","MODEL_NEXT:","STOP").target==null)
+  check(result("> MODEL_NEXT: HIGH").target==null)
+ }
  @Test fun changedChatCancelsCountdown(){
   var time=0L
   var state=SessionEngine.State()

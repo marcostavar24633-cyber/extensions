@@ -232,18 +232,9 @@ internal fun semanticReplyCandidate(parts:List<WebPart>,native:AxReplyResult):Ax
  val tailInfo=summary+" · редактор: "+editors.size+" · файлы: "+files.size+
   " · диктовка: "+dictation.size+" · граница: "+start+" · неизвестный узел: "+firstUnknown
  val tailConfirmed=firstUnknown<0||composerBound
- val lines=answer.lines().map{it.trim()}.filter{it.isNotBlank()}
- val cmd=Regex("^MODEL_NEXT: (INSTANT|MEDIUM|HIGH|LOW|EXTRA_HIGH|STOP)$")
- val directives=mutableListOf<Pair<Int,String>>()
- for(i in lines.indices){
-  cmd.matchEntire(lines[i])?.let{directives.add(i to it.groupValues[1])}
-  if(lines[i]=="MODEL_NEXT:"&&i+1<lines.size){
-   cmd.matchEntire(lines[i]+" "+lines[i+1])?.let{directives.add(i+1 to it.groupValues[1])}
-  }
- }
- val openFence=lines.count{it.startsWith("```")||it.startsWith("~~~")}%2!=0
- val target=directives.singleOrNull()?.takeIf{!openFence&&it.first==lines.lastIndex}?.second
- val diagnostic=tailInfo+" · команд: "+directives.size+" · конечная: "+(target!=null)
+ val directive=terminalDirective(listOf(answer))
+ val target=directive.target
+ val diagnostic=tailInfo+" · команд: "+directive.count+" · конечная: "+(target!=null)
  val stamp=java.security.MessageDigest.getInstance("SHA-256").digest(answer.toByteArray(Charsets.UTF_8)).joinToString(""){"%02x".format(it)}
  if(!tailConfirmed){
   // The text before the response toolbar was extracted, but the transcript

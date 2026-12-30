@@ -42,6 +42,16 @@ class NativeReplyReaderTest {
   assertNull(inspect(row,text("New prompt",100)).target)
   assertNull(inspect(AxReplyNode(children=listOf(body,action("copy",0),action("voice",70)))).target)
  }
+ @Test fun terminalDirectiveAgreesWithSemanticReader(){
+  val old=row("Old",0)
+  assertEquals("MEDIUM",inspect(old,row("MODEL_NEXT:\nMEDIUM",130)).target)
+  assertNull(inspect(old,row("```\nMODEL_NEXT: HIGH",130)).target)
+  assertNull(inspect(old,row("~~~\nMODEL_NEXT: HIGH",130)).target)
+  assertNull(inspect(old,row("```\n~~~\nMODEL_NEXT: HIGH",130)).target)
+  assertNull(inspect(old,row("> MODEL_NEXT: HIGH",130)).target)
+  assertNull(inspect(old,row("MODEL_NEXT: HIGH\nMODEL_NEXT:\nSTOP",130)).target)
+  assertEquals("STOP",inspect(old,row("```\nexample\n```\nMODEL_NEXT: STOP",130)).target)
+ }
  @Test fun controlLabelsAreExact(){
   assertEquals("rating",NativeReplyReader.control(listOf("Оценить ответ"),null))
   assertEquals("voice",NativeReplyReader.control(listOf("Озвучить ответ"),null))

@@ -7,6 +7,34 @@ internal class AxReplyNode(
  val children:List<AxReplyNode> = emptyList()
 )
 internal data class AxReplyResult(val state:String,val target:String?=null,val panels:Int=0,val stamp:String?=null,val controls:String="",val fragment:String?=null)
+/** Advisory only: exactly one standalone terminal directive, outside fenced
+ * examples. Accessibility can split the label and enum into separate nodes. */
+internal data class TerminalDirective(val target:String?,val count:Int)
+internal fun terminalDirective(raw:List<String>):TerminalDirective {
+ val lines=raw.flatMap{it.lines()}.map{it.trim()}.filter{it.isNotBlank()}
+ val cmd=Regex("^MODEL_NEXT: (INSTANT|MEDIUM|HIGH|LOW|EXTRA_HIGH|STOP)$")
+ data class Hit(val index:Int,val target:String,val outside:Boolean)
+ val hits=mutableListOf<Hit>()
+ var fence:Char?=null
+ var fenceLength=0
+ for(i in lines.indices){
+  val line=lines[i]
+  val marker=line.firstOrNull()
+  val run=if(marker?.code==96 || marker=='~')line.takeWhile{it==marker}.length else 0
+  if(run>=3){
+   if(fence==null){fence=marker;fenceLength=run}
+   else if(fence==marker&&run>=fenceLength&&line.drop(run).isBlank()){fence=null;fenceLength=0}
+   continue
+  }
+  cmd.matchEntire(line)?.let{hits.add(Hit(i,it.groupValues[1],fence==null))}
+  if(line=="MODEL_NEXT:"&&i+1<lines.size){
+   cmd.matchEntire(line+" "+lines[i+1])?.let{hits.add(Hit(i+1,it.groupValues[1],fence==null))}
+  }
+ }
+ val target=hits.singleOrNull()?.takeIf{fence==null&&it.outside&&it.index==lines.lastIndex}?.target
+ return TerminalDirective(target,hits.size)
+}
+
 internal object NativeReplyReader {
  private val rating=setOf("оценить ответ","оценить положительно","оценить отрицательно","хороший ответ","плохой ответ","good response","bad response","rate response","like response","dislike response","ответ понравился","ответ не понравился","хороший ответ chatgpt","плохой ответ chatgpt","good response button","bad response button","like","dislike","понравился ответ","не понравился ответ","good answer","bad answer","thumbs up","thumbs down","нравится","не нравится")
  private val copy=setOf("copy","copy response","copy answer","копировать","копировать ответ","скопировать ответ","скопировать")
@@ -138,11 +166,7 @@ internal object NativeReplyReader {
   if(text.isEmpty()||text.sumOf{it.length}>100000)return fail("empty-body")
   // Accessibility may flatten Markdown semantics: recommendation is advisory
   // only. Never invoke model selection or send a command from this reader.
-  val lines=text.flatMap{it.lines()}.filter{it.isNotBlank()}
-  val command=Regex("^MODEL_NEXT: (INSTANT|MEDIUM|HIGH|LOW|EXTRA_HIGH|STOP)$")
-  val last=lines.last().trim()
-  val target=command.matchEntire(last)?.groupValues?.get(1)
-   ?.takeIf{lines.count{line->line.contains("MODEL_NEXT:")}==1}
+  val target=terminalDirective(text).target?.takeIf{text.flatMap{it.lines()}.count{line->line.contains("MODEL_NEXT:")}==1}
   val stamp=java.security.MessageDigest.getInstance("SHA-256").digest(text.joinToString("\n").toByteArray(Charsets.UTF_8)).joinToString(""){ "%02x".format(it) }
   return AxReplyResult(if(single)"single-candidate" else "completed",target,ordered.size,stamp,counts)
  }
