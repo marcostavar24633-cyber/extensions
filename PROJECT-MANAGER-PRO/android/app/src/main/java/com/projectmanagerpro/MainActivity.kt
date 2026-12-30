@@ -74,6 +74,7 @@ class MainActivity:Activity(){
    setOnCheckedChangeListener{_,on->prefs.edit().putBoolean("restorePanel",on).apply()}
   })
   label("Восстанавливается только панель. Для отправки нужно выбрать окно и нажать «ПУСК».")
+  button("Резервная копия настроек"){startActivity(Intent(this,SettingsTransferActivity::class.java))}
   label("Работа в фоне",19f)
   health=label("")
   button("Экономия заряда"){launchMenu(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),Intent(Settings.ACTION_BATTERY_SAVER_SETTINGS))}
