@@ -25,7 +25,8 @@ jobs:
           set +x
           node <<'NODE'
           'use strict';
-          const c = require('node:crypto');
+          const c = require('node:crypto'), fs = require('node:fs');
+          let stage = 'INPUT';
           function fail() { throw new Error('proof rejected'); }
           function der(s, limit) {
             if (typeof s !== 'string' || s.length > limit * 2 || !/^[A-Za-z0-9+/]+={0,2}$/.test(s)) fail();
@@ -34,24 +35,47 @@ jobs:
             return b;
           }
           function prove(raw, pin) {
-            if (typeof raw !== 'string' || raw.length > 32768 || !/^[a-f0-9]{64}$/.test(pin || '')) fail();
+            stage = 'BUNDLE_MISSING_OR_SIZE';
+            if (typeof raw !== 'string' || !raw.length || raw.length > 32768) fail();
+            stage = 'PIN_MISSING_OR_FORMAT';
+            if (!/^[a-f0-9]{64}$/.test(pin || '')) fail();
+            stage = 'BUNDLE_JSON';
             const b = JSON.parse(raw);
-            if (!b || Array.isArray(b) || Object.keys(b).sort().join(',') !== 'cert,key,sha256' || b.sha256 !== pin) fail();
+            stage = 'BUNDLE_FIELDS';
+            if (!b || Array.isArray(b) || Object.keys(b).sort().join(',') !== 'cert,key,sha256') fail();
+            stage = 'BUNDLE_PIN_MISMATCH';
+            if (b.sha256 !== pin) fail();
+            stage = 'KEY_ENCODING';
             const keyBytes = der(b.key, 8192);
             try {
+              stage = 'CERT_ENCODING';
               const certBytes = der(b.cert, 8192);
+              stage = 'CERT_PIN_MISMATCH';
               if (c.createHash('sha256').update(certBytes).digest('hex') !== pin) fail();
+              stage = 'CERT_PARSE';
               const cert = new c.X509Certificate(certBytes);
               if (!cert.raw.equals(certBytes)) fail();
+              stage = 'KEY_PARSE';
               const key = c.createPrivateKey({key:keyBytes, format:'der', type:'pkcs8'});
               const pub = cert.publicKey;
+              stage = 'RSA_PARAMETERS';
               if (key.asymmetricKeyType !== 'rsa' || pub.asymmetricKeyType !== 'rsa' || pub.asymmetricKeyDetails.modulusLength !== 3072 ||
-                  pub.asymmetricKeyDetails.publicExponent !== 65537n || !cert.checkPrivateKey(key) ||
-                  cert.issuer !== cert.subject || !cert.verify(pub) ||
-                  Date.now() < Date.parse(cert.validFrom) || Date.now() > Date.parse(cert.validTo)) fail();
+                  pub.asymmetricKeyDetails.publicExponent !== 65537n) fail();
+              stage = 'KEY_CERT_MISMATCH';
+              if (!cert.checkPrivateKey(key)) fail();
+              stage = 'CERT_SELF_SIGNATURE';
+              if (cert.issuer !== cert.subject || !cert.verify(pub)) fail();
+              stage = 'CERT_VALIDITY';
+              if (!(Date.now() >= Date.parse(cert.validFrom) && Date.now() <= Date.parse(cert.validTo))) fail();
+              stage = 'CHALLENGE';
               const challenge = c.randomBytes(32);
               if (!c.verify('sha256', challenge, pub, c.sign('sha256', challenge, key))) fail();
             } finally { keyBytes.fill(0); }
+          }
+          function summary(code) {
+            try {
+              if (process.env.GITHUB_STEP_SUMMARY) fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, 'Migration signer proof: ' + code + '\n');
+            } catch { /* diagnostic output must not obscure the proof result */ }
           }
           try {
             const bundle = process.env.MIGRATION_BUNDLE;
@@ -59,9 +83,11 @@ jobs:
             delete process.env.MIGRATION_BUNDLE;
             delete process.env.MIGRATION_PIN;
             prove(bundle, pin);
+            summary('PASS');
             console.log('PASS: protected migration certificate and private key match; pinned SHA-256, RSA3072, self-signature and challenge verified.');
           } catch {
-            console.error('FAIL: migration signer proof rejected; check protected secret and certificate pin locally.');
+            summary(stage);
+            console.error('::error title=Migration signer proof::' + stage);
             process.exitCode = 1;
           }
           NODE
