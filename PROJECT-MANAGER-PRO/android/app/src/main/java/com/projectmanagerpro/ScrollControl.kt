@@ -23,3 +23,17 @@ internal class ScrollPlan {
   return Action.ARROW
  }
 }
+
+// A private, bounded cadence for the existing verified Chrome scroll follower.
+// This changes only the interval between attempts, never the five-second
+// idle-after-touch gate or the allowed target/action.
+internal object NativeScrollCadence {
+ const val MIN_MS=1000
+ const val MAX_MS=10000
+ const val STEP_MS=500
+ const val DEFAULT_MS=2500
+ const val MAX_PROGRESS=(MAX_MS-MIN_MS)/STEP_MS
+ fun clamp(value:Int):Int=value.coerceIn(MIN_MS,MAX_MS)
+ fun fromProgress(value:Int):Int=MIN_MS+value.coerceIn(0,MAX_PROGRESS)*STEP_MS
+ fun progress(value:Int):Int=(clamp(value)-MIN_MS+STEP_MS/2)/STEP_MS
+}
