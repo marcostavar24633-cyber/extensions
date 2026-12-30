@@ -27,6 +27,13 @@ class OverlayService : Service() {
  private var githubMonitor:GitHubMonitor?=null
  private var running=false
  private var explicitStop=false
+ private val followHandler=android.os.Handler(android.os.Looper.getMainLooper())
+ private var followTick:Runnable?=null
+ private fun stopIdleFollower(){
+  followTick?.let{followHandler.removeCallbacks(it)}
+  followTick=null
+ }
+
  private fun closePanelService(){
   explicitStop=true
   panelTrace.record("explicit close")
@@ -65,6 +72,7 @@ class OverlayService : Service() {
  private fun reloadProject(){
   cancelDeferredModel?.invoke()
   cancelDeferredModel=null
+  stopIdleFollower()
   engine?.stop("Смена проекта")
   githubMonitor?.close()
   panel?.let{wm.removeViewImmediate(it)}
@@ -75,6 +83,7 @@ class OverlayService : Service() {
   val projects=Projects(this)
   val prefs=projects.settings("overlay")
   wm = getSystemService(WINDOW_SERVICE) as WindowManager
+  val contentWidth=PanelViewport.contentWidth(resources.displayMetrics.widthPixels,dp(312),dp(22))
   val root = object:LinearLayout(this){
    override fun onAttachedToWindow(){super.onAttachedToWindow();panelTrace.record("attached")}
    override fun onDetachedFromWindow(){panelTrace.record("detached");super.onDetachedFromWindow()}
@@ -82,13 +91,17 @@ class OverlayService : Service() {
     super.onWindowVisibilityChanged(visibility)
     panelTrace.record(when(visibility){View.VISIBLE->"window visible";View.INVISIBLE->"window invisible";else->"window gone"})
    }
-  }.apply { orientation = LinearLayout.VERTICAL; background=surface(ProTheme.panel,20); setPadding(dp(5),dp(5),dp(5),dp(5)); elevation=dp(8).toFloat() }
+  }.apply { orientation = LinearLayout.VERTICAL; background=surface(ProTheme.panel,20); setPadding(dp(4),dp(4),dp(4),dp(4)); elevation=dp(8).toFloat() }
   val params = WindowManager.LayoutParams(-2,-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT).apply { gravity=Gravity.TOP or Gravity.LEFT; x=global.getInt("x",0); y=global.getInt("y",100) }
   val bar = LinearLayout(this)
   val handle=TextView(this).also(ProTheme::mark)
   val status = Button(this).apply { text="ПУСК"; background=buttonSurface(ProTheme.red,10); setTextColor(ProTheme.ink);typeface=android.graphics.Typeface.DEFAULT_BOLD; isAllCaps=false; minHeight=dp(36); minimumHeight=dp(36); minWidth=0; minimumWidth=0; setPadding(dp(12),0,dp(12),0); stateListAnimator=null }
   val expand = Button(this).apply { text="▼"; background=buttonSurface(ProTheme.raised,14); setTextColor(-1); minHeight=dp(36); minimumHeight=dp(36); minWidth=0; minimumWidth=0; setPadding(dp(10),0,dp(10),0); stateListAnimator=null }
-  val diagnostic = TextView(this).apply { text="Проверка службы" }
+  val diagnostic = TextView(this).apply {
+   text="Проверка службы";maxLines=6;ellipsize=android.text.TextUtils.TruncateAt.END
+   setOnClickListener{maxLines=if(maxLines==6)Int.MAX_VALUE else 6}
+   contentDescription="Диагностика · нажмите для полного отчёта"
+  }
   val githubStatus=TextView(this).apply{text="GitHub · мониторинг выключен";setTextColor(ProTheme.muted)}
   githubMonitor?.close()
   val githubPrefs=projects.settings("github_monitor")
@@ -186,14 +199,21 @@ class OverlayService : Service() {
     quickBar.addView(this,LinearLayout.LayoutParams(0,dp(36),1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))})
    }
   }
-  root.addView(quickBar,LinearLayout.LayoutParams(dp(280),-2))
+  root.addView(quickBar,LinearLayout.LayoutParams(contentWidth,-2))
   root.addView(stallLine)
-  root.addView(queueLine,LinearLayout.LayoutParams(dp(280),-2))
+  root.addView(queueLine,LinearLayout.LayoutParams(contentWidth,-2))
   val details = LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; visibility=View.GONE }
-  val scroll=ScrollView(this).apply{isFillViewport=false;visibility=View.GONE;addView(details)}
+  val scroll=object:ScrollView(this){
+   override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int){
+    val cap=PanelViewport.detailsHeight(resources.displayMetrics.heightPixels)
+    val existing=View.MeasureSpec.getSize(heightMeasureSpec)
+    val limit=if(View.MeasureSpec.getMode(heightMeasureSpec)==View.MeasureSpec.UNSPECIFIED)cap else minOf(cap,existing)
+    super.onMeasure(widthMeasureSpec,View.MeasureSpec.makeMeasureSpec(limit,View.MeasureSpec.AT_MOST))
+   }
+  }.apply{isFillViewport=false;visibility=View.GONE;addView(details)}
   details.visibility=View.VISIBLE
   val tabs=LinearLayout(this).apply{visibility=View.GONE}
-  root.addView(tabs,LinearLayout.LayoutParams(dp(280),-2))
+  root.addView(tabs,LinearLayout.LayoutParams(contentWidth,-2))
   fun column()=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL}
   val pages=List(4){column().also{details.addView(it)}}
   val headers=mutableSetOf<Button>()
@@ -212,9 +232,36 @@ class OverlayService : Service() {
   val logs=section(3,"Журнал и диагностика",true)
   val rules=section(1,"Ожидание и антитупик",true)
   val corrections=section(1,"Корректировка команд")
-  val history=section(3,"Решения сессии",true)
+  val history=section(3,"Решения сессии")
   val appearance=section(2,"Размер и прозрачность",true)
-  val behavior=section(2,"Поведение панели",true)
+  val behavior=section(2,"Поведение панели")
+  val autoModelLine=TextView(this).apply{text="MODEL_NEXT: —";visibility=View.GONE}
+  val scrollToggle=Switch(this).apply{
+   text="Прокрутка";contentDescription="Автопрокрутка после 5 секунд простоя"
+   isChecked=global.getBoolean("nativeAutoScroll",true)
+   setOnCheckedChangeListener{_,enabled->
+    global.edit().putBoolean("nativeAutoScroll",enabled).apply()
+    AutomationAccessibility.instance?.configureNativeScroll(enabled)
+   }
+  }
+  val modelToggle=Switch(this).apply{
+   text="MODEL_NEXT";contentDescription="Автоопределение рекомендуемой модели"
+   isChecked=global.getBoolean("nativeAutoModel",true)
+   setOnCheckedChangeListener{_,enabled->
+    global.edit().putBoolean("nativeAutoModel",enabled).apply()
+    autoModelLine.visibility=if(enabled)View.VISIBLE else View.GONE
+    autoModelLine.text="MODEL_NEXT: —"
+   }
+  }
+  val autoRow=LinearLayout(this).apply{
+   orientation=LinearLayout.HORIZONTAL
+   addView(scrollToggle,LinearLayout.LayoutParams(0,-2,1f))
+   addView(modelToggle,LinearLayout.LayoutParams(0,-2,1f))
+  }
+  pages[0].addView(autoRow,1)
+  pages[0].addView(autoModelLine,2)
+  autoModelLine.visibility=if(modelToggle.isChecked)View.VISIBLE else View.GONE
+
   quickSettings.addView(android.widget.Switch(this).apply{
    text="Быстрые команды на плашке";setTextColor(-1);isChecked=shortcuts.visible
    setOnCheckedChangeListener{_,checked->shortcuts.visible=checked;quickBar.visibility=if(checked)View.VISIBLE else View.GONE}
@@ -347,7 +394,7 @@ class OverlayService : Service() {
   permissions.addView(permission); permissions.addView(inspect)
   val trace=SessionTrace(installedVersion)
   val logTitle=TextView(this).apply{text=trace.title()}
-  val preview=TextView(this).apply{textSize=12f;setTextIsSelectable(true)}
+  val preview=TextView(this).apply{textSize=11f;maxLines=3;ellipsize=android.text.TextUtils.TruncateAt.END;setTextIsSelectable(true)}
   var journalEnabled=prefs.getBoolean("journalEnabled",true)
   logs.addView(Switch(this).apply{
    text="Запись журнала";isChecked=journalEnabled
@@ -499,7 +546,12 @@ class OverlayService : Service() {
     transient=state.transientFocus
     return state.reason.takeUnless{state.ready || it=="Ответ генерируется"}
    }
-   override fun completedResponse():String?=AutomationAccessibility.instance?.completedResponse(prefs.getBoolean("strict",false))
+   override fun completedResponse():String?=AutomationAccessibility.instance?.completedResponse(prefs.getBoolean("strict",false))?.also{response->
+    if(modelToggle.isChecked){
+     val target=terminalDirective(listOf(response)).target
+     autoModelLine.text="MODEL_NEXT: "+(target ?: "нет")
+    }
+   }
    override fun attempt(command:String):SessionEngine.Result {
     if(AutomationAccessibility.instance?.bound==null)return SessionEngine.Result.BLOCKED
     val service=AutomationAccessibility.instance ?: return SessionEngine.Result.BLOCKED
@@ -524,6 +576,7 @@ class OverlayService : Service() {
     commands=Recovery.keys.map{prefs.getString("recovery_$it","").orEmpty()},ciWaitSeconds=prefs.getInt("ciWaitSeconds",0)) }, { state ->
    val now=android.os.SystemClock.elapsedRealtime()
    if(!running && state.running){
+    autoModelLine.text="MODEL_NEXT: —"
     AutomationAccessibility.instance?.clearDiagnosticHistory()
     trace.begin(now,mode())
     logTitle.text=trace.title()
@@ -868,7 +921,7 @@ class OverlayService : Service() {
    override fun onStopTrackingTouch(s:SeekBar?){}
   })})
   rules.addView(Switch(this).apply{text="Автоподтверждение продолжения";isChecked=prefs.getBoolean("autoConfirm",false);setOnCheckedChangeListener{_,checked->prefs.edit().putBoolean("autoConfirm",checked).apply()}})
-  root.addView(scroll,LinearLayout.LayoutParams(dp(280), (resources.displayMetrics.heightPixels*0.43f).toInt()))
+  root.addView(scroll,LinearLayout.LayoutParams(contentWidth,-2))
   rules.addView(Switch(this).apply{
    text="AntiStuck Infinity · повторять циклы без лимита тупиков"
    isChecked=prefs.getBoolean("infinity",false)
@@ -956,26 +1009,71 @@ class OverlayService : Service() {
     else->false
    }
   }
+  // Pair short action buttons in-place: their listeners and full accessible
+  // descriptions survive. Sections, text, editors and switches remain ordered.
+  fun compactActions(parent:LinearLayout){
+   val originals=(0 until parent.childCount).map{parent.getChildAt(it)}
+   var index=0
+   while(index<originals.size){
+    val first=originals[index]
+    val second=originals.getOrNull(index+1)
+    if(first is Button && first !is CompoundButton && second is Button && second !is CompoundButton){
+     val position=parent.indexOfChild(first)
+     parent.removeView(first);parent.removeView(second)
+     val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+     for(button in listOf(first,second))row.addView(button,LinearLayout.LayoutParams(0,-2,1f).apply{marginStart=dp(1);marginEnd=dp(1)})
+     parent.addView(row,position,LinearLayout.LayoutParams(-1,-2))
+     index+=2
+    }else index++
+   }
+  }
+  val shortLabels=mapOf(
+   "Скопировать журнал сессии" to "Журнал",
+   "Скопировать расширенную диагностику" to "Полный отчёт",
+   "Скопировать историю сеансов (до 10)" to "История",
+   "Проверить распознавание без отправки" to "Проверить ответ",
+   "Читать последний ответ (Chrome)" to "Читать ответ",
+   "Скопировать текст проблемных узлов" to "Текст узлов",
+   "Очистить журнал и диагностику" to "Очистить",
+   "Скопировать диагностику JSON" to "JSON",
+   "Настроить всё · разрешения" to "Разрешения",
+   "Открыть ChatGPT в Chrome" to "Chrome",
+   "Встроенный ChatGPT · тест" to "Встроенный чат",
+   "Отменить выбор модели" to "Отменить",
+   "6.2 Sol Instant" to "Instant",
+   "6.2 Sol Средний" to "Средний")
+  for(group in listOf(logs,permissions,modelSection)){
+   for(i in 0 until group.childCount){
+    val item=group.getChildAt(i) as? Button ?: continue
+    shortLabels[item.text.toString()]?.let{short->item.contentDescription=item.text;item.text=short}
+   }
+   compactActions(group)
+  }
   fun style(view:View){
    when(view){
     is EditText->{
      view.setTextColor(ProTheme.text);view.setHintTextColor(ProTheme.muted)
-     view.background=surface(ProTheme.bg,10);view.setPadding(dp(12),dp(8),dp(12),dp(8))
+     view.background=surface(ProTheme.bg,8);view.setPadding(dp(8),dp(4),dp(8),dp(4))
+     view.textSize=13f;view.minHeight=dp(44);view.minimumHeight=dp(44);view.maxLines=3
     }
-    is CompoundButton->ProTheme.tint(view)
+    is CompoundButton->{
+     ProTheme.tint(view);view.textSize=12f
+     view.minHeight=dp(44);view.minimumHeight=dp(44)
+     view.setPadding(dp(2),dp(2),dp(2),dp(2))
+    }
     is Button->{
      view.isAllCaps=false;view.backgroundTintList=null;view.background=buttonSurface(ProTheme.raised,10)
-     view.minHeight=dp(36);view.minimumHeight=dp(36);view.minWidth=0;view.minimumWidth=0
-     view.textSize=12f;view.setPadding(dp(6),dp(3),dp(6),dp(3));view.stateListAnimator=null
+     view.minHeight=dp(44);view.minimumHeight=dp(44);view.minWidth=0;view.minimumWidth=0
+     view.textSize=12f;view.setPadding(dp(4),dp(2),dp(4),dp(2));view.stateListAnimator=null
      view.typeface=android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL)
      view.setTextColor(if(view===update)ProTheme.accent else ProTheme.text)
     }
     is TextView->{
      view.setTextColor(if(view===summary)ProTheme.text else ProTheme.muted)
-     view.setPadding(dp(5),dp(5),dp(5),dp(5))
+     view.setPadding(dp(3),dp(2),dp(3),dp(2))
      if(view===summary){
       view.background=surface(ProTheme.bg,10)
-      view.textSize=13f;view.setPadding(dp(9),dp(8),dp(9),dp(8))
+      view.textSize=12f;view.setPadding(dp(6),dp(3),dp(6),dp(3))
      }
     }
     is SeekBar->{
@@ -984,7 +1082,7 @@ class OverlayService : Service() {
     }
    }
    if(view.parent is LinearLayout && view.parent!==tabs && (view is Button || view is EditText)){
-    (view.layoutParams as LinearLayout.LayoutParams).apply{topMargin=dp(2);bottomMargin=dp(2)}
+    (view.layoutParams as LinearLayout.LayoutParams).apply{topMargin=dp(1);bottomMargin=dp(1)}
    }
    if(view is ViewGroup)for(i in 0 until view.childCount)style(view.getChildAt(i))
   }
@@ -992,7 +1090,7 @@ class OverlayService : Service() {
   for(header in headers){
    header.gravity=Gravity.START or Gravity.CENTER_VERTICAL
    header.setPadding(dp(10),0,dp(8),0)
-   header.textSize=14f;header.setTextColor(ProTheme.accent)
+   header.textSize=13f;header.setTextColor(ProTheme.accent)
    header.background=buttonSurface(ProTheme.panel,8)
    header.minimumHeight=dp(40)
   }
@@ -1012,8 +1110,22 @@ class OverlayService : Service() {
    }
   }
   wm.addView(root,params);panel=root;panelAvailable=true;refreshTile()
+  stopIdleFollower()
+  val ticker=object:Runnable{
+   override fun run(){
+    if(!panelAvailable||panel!==root||!root.isAttachedToWindow)return
+    val enabled=scrollToggle.isChecked
+    val service=AutomationAccessibility.instance
+    service?.configureNativeScroll(enabled)
+    if(!editing && !running && root.isShown)service?.followIdleChat(enabled)
+    followHandler.postDelayed(this,500L)
+   }
+  }
+  followTick=ticker
+  followHandler.post(ticker)
  }
  override fun onDestroy(){
+  stopIdleFollower()
   panelTrace.record("service destroyed")
   // Snapshot before stopping the engine: a busy or uncertain session must not
   // accidentally become eligible as a result of teardown.

@@ -20,6 +20,17 @@ class AutomationAccessibility : AccessibilityService() {
  val bound:Target? get()=binding?.target
  private fun Node.key()=Target(packageName.toString(),windowId)
  override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+  if(event!=null && bound!=null){
+   val type=event.eventType
+   val fromChat=event.packageName?.toString()==bound?.pkg && event.windowId==bound?.id
+   val now=android.os.SystemClock.elapsedRealtime()
+   if(type==AccessibilityEvent.TYPE_TOUCH_INTERACTION_END)nativeScrollIdle.touch(now,false)
+   else if(type==AccessibilityEvent.TYPE_TOUCH_INTERACTION_START && (fromChat||targetRoot()!=null))nativeScrollIdle.touch(now,true)
+   else if(fromChat && (type==AccessibilityEvent.TYPE_VIEW_SCROLLED ||
+     type==AccessibilityEvent.TYPE_VIEW_CLICKED || type==AccessibilityEvent.TYPE_VIEW_TEXT_SELECTION_CHANGED ||
+     ((type==AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED||type==AccessibilityEvent.TYPE_VIEW_FOCUSED)&&event.source?.isEditable==true)))
+    nativeScrollIdle.activity(now)
+  }
   if(modelSwitchPending && event!=null){
    val type=event.eventType
    val fromTarget=event.packageName?.toString()==bound?.pkg && event.windowId==bound?.id
@@ -80,6 +91,7 @@ class AutomationAccessibility : AccessibilityService() {
   cancelModelSelection()
   panelLease.clear()
   binding=selected
+  nativeScrollIdle.reset(android.os.SystemClock.elapsedRealtime())
   bindingEvent="явная привязка"
   return true
  }
@@ -87,6 +99,7 @@ class AutomationAccessibility : AccessibilityService() {
   cancelModelSelection()
   panelLease.clear()
   binding=null
+  nativeScrollIdle.reset(android.os.SystemClock.elapsedRealtime())
   bindingEvent="снята"
  }
  /** Never retain a staged send or a dispatched gesture. A pending menu request
@@ -512,6 +525,24 @@ class AutomationAccessibility : AccessibilityService() {
   val current=answer(inspectChat().inputClear)
   return when { current==null -> "Ответ временно недоступен"; webTurns!=acceptedTurns -> "Изменилось число сообщений. Проверьте чат"; current==accepted -> null; else -> "Последний ответ изменился. Проверьте чат" }
  }
+ private val nativeScrollIdle=ScrollIdleGate(5_000L)
+ private var nativeScrollEnabled=true
+ internal fun configureNativeScroll(enabled:Boolean){
+  if(nativeScrollEnabled!=enabled){
+   nativeScrollEnabled=enabled
+   nativeScrollIdle.reset(android.os.SystemClock.elapsedRealtime())
+  }
+ }
+ /** Only the explicitly attached panel may follow the bound foreground chat.
+  * Idle following is separate from the sending session; no gesture guesses. */
+ internal fun followIdleChat(enabled:Boolean){
+  configureNativeScroll(enabled)
+  if(!OverlayService.panelAvailable || OverlayService.automationRunning ||
+   preparingSend || awaitingDelivery || modelSwitchPending || modelGestureInFlight)return
+  val state=inspectChat()
+  if(state.ready&&state.inputClear||state.generating)followResponse()
+  else nativeScrollIdle.reset(android.os.SystemClock.elapsedRealtime())
+ }
  private var lastFollowScroll=-3000L
  private var scrollDiagnostic="Прокрутка ещё не проверена"
  private val scrollPlan=ScrollPlan()
@@ -531,10 +562,19 @@ class AutomationAccessibility : AccessibilityService() {
   return null
  }
  private fun followResponse():Boolean {
+  if(preparingSend||awaitingDelivery||modelSwitchPending||modelGestureInFlight)return false
   val now=android.os.SystemClock.elapsedRealtime()
-  if(now-lastFollowScroll<2500)return false
-  val root=targetRoot() ?: return false
+  if(!nativeScrollEnabled){
+   scrollDiagnostic="Прокрутка выключена"
+   return false
+  }
+  val root=targetRoot() ?: run{nativeScrollIdle.reset(now);return false}
   if(root.packageName?.toString()!="com.android.chrome")return false
+  if(!nativeScrollIdle.ready(root.key().toString()+"|"+modelOrigin(root),now)){
+   scrollDiagnostic="Прокрутка: ожидание 5 с простоя"
+   return false
+  }
+  if(now-lastFollowScroll<2500)return false
   val tree=nodes(root)
   if(tree.isEmpty()){scrollDiagnostic="Прокрутка: дерево недоступно";lastFollowScroll=now;return false}
   val buttons=linkedMapOf<Node,Node>()

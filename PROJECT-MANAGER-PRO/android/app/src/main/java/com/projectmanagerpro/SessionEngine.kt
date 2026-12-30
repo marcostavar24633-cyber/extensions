@@ -26,6 +26,13 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  fun enqueueQuick(command:String,label:String="Команда"):Boolean {
   if(!quick.enqueue(command,label))return false
   if(!state.running)begin(true)
+  else if(state.remainingSeconds>0 && lastConfirmed!=null && !responseDue &&
+    inFlight==null && !checking && !baselinePending && rolloverSince==null &&
+    handoffCommand==null && (nextCommand==null || correctionStep>0)){
+   // Replace the idle countdown poll with a zero-delay wake. Do not accelerate
+   // a pending send or the cadence that confirms a completed response.
+   later(0L)
+  }
   return true
  }
  private val antiStuck=AntiStuckEngine()
@@ -57,11 +64,13 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
  private var lostSince:Long?=null
  private var intervalLostSince:Long?=null
  private var generation=0
+ private var stepTicket=0L
  private var rolloverSince:Long?=null
  private var handoffCommand:String?=null
  private fun later(delay:Long){
   val token=generation
-  schedule(Runnable{if(token==generation)try{step()}catch(e:Exception){stop("Ошибка проверки окна")}},delay)
+  val ticket=++stepTicket
+  schedule(Runnable{if(token==generation && ticket==stepTicket)try{step()}catch(e:Exception){stop("Ошибка проверки окна")}},delay)
  }
  private var state=State()
  private var waitStarted=0L
@@ -226,7 +235,7 @@ class SessionEngine(private val adapter: Adapter, private val settings: () -> Co
    }
    lastConfirmed=clock();waitStarted=clock()
    publish(state.copy(reason=intervalNote,remainingSeconds=intervalSeconds(c)))
-   later(1000L);return
+   later(if(quick.size>0 && handoffCommand==null && (nextCommand==null || correctionStep>0))0L else 1000L);return
   }
   if(inFlight==null && nextCommand=="Да, продолжай" && !c.autoConfirm){stop("Подтверждение отключено");return}
   val normalCommand=handoffCommand ?: when {

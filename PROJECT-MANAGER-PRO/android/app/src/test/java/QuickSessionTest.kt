@@ -4,18 +4,23 @@ class QuickSessionTest {
  @Test fun quickPreservesCountdown(){
   var now=0L
   var state=SessionEngine.State()
-  val queue=java.util.ArrayDeque<Runnable>()
+  val queue=java.util.ArrayDeque<Pair<Runnable,Long>>()
   val sent=mutableListOf<String>()
   var reply:String?="Готово"
   val engine=SessionEngine(object:SessionEngine.Adapter{
    override fun attempt(command:String):SessionEngine.Result{sent.add(command);return SessionEngine.Result.CONFIRMED}
    override fun completedResponse()=reply
-  },{SessionEngine.Config("Продолжай",20,10,false)},{state=it},{now},{r,_->queue.add(r)})
-  fun tick(t:Long){now=t;queue.remove().run()}
+  },{SessionEngine.Config("Продолжай",20,10,false)},{state=it},{now},{r,delay->queue.add(r to delay)})
+  fun tick(t:Long){now=t;queue.remove().first.run()}
   engine.start();tick(0);tick(1000)
   check(state.completed==1)
+  now=6000
   check(engine.enqueueQuick("Статус"))
-  tick(6000)
+  val obsolete=queue.remove()
+  val immediate=queue.remove()
+  check(immediate.second==0L)
+  immediate.first.run()
+  obsolete.first.run() // even if the displaced poll fires, it cannot send twice
   check(sent==listOf("Продолжай","Статус"))
   check(!engine.enqueueQuick("Статус"))
   reply=null;tick(7000)
