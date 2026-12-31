@@ -20,6 +20,9 @@ on:
 permissions:
   contents: read
 
+env:
+  ANDROID_BUILD_TOOLS_VERSION: '35.0.0'
+
 concurrency:
   group: ${{ github.event_name == 'workflow_dispatch' && 'autoclick-android-private-candidate' || format('autoclick-android-private-candidate-pr-{0}', github.event.pull_request.number) }}
   cancel-in-progress: false
@@ -27,7 +30,10 @@ concurrency:
 jobs:
   verify-metadata-parser:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
+    env:
+      APK_VERSION_CODE: '711'
+      APK_VERSION_NAME: 0.1.711
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -35,6 +41,54 @@ jobs:
       - name: Verify APK metadata parser without secrets
         working-directory: .github/scripts
         run: python3 -m unittest -v test_verify_migration_apk.py
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@ed408507eac070d1f99cc633dbcf757c94c7933a
+        with:
+          gradle-version: '8.9'
+          cache-disabled: true
+      - name: Require pinned Android build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION"
+          if [[ ! -x "$tools/apksigner" || ! -x "$tools/aapt" ]]; then
+            sdkmanager "build-tools;$ANDROID_BUILD_TOOLS_VERSION"
+          fi
+          test -x "$tools/apksigner" && test -x "$tools/aapt"
+      - name: Exercise real APK signing and metadata gate without production secrets
+        working-directory: PROJECT-MANAGER-PRO/android
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The standard disposable Gradle debug identity is for CI tests only.
+          # Re-sign the same unsigned release APK shape used by the protected job.
+          gradle --no-daemon assembleDebug assembleRelease
+          tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION"
+          fixture="$(mktemp -d "$RUNNER_TEMP/autoclick-metadata-fixture.XXXXXX")"
+          trap 'rm -rf "$fixture"' EXIT
+          test_key="$HOME/.android/debug.keystore"
+          test -f "$test_key"
+          pin="$(keytool -exportcert -alias androiddebugkey -keystore "$test_key" -storepass android | sha256sum | cut -d ' ' -f1)"
+          [[ "$pin" =~ ^[0-9a-f]{64}$ ]]
+          "$tools/apksigner" sign --ks "$test_key" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$fixture/test-only.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          "$tools/apksigner" verify --verbose --print-certs "$fixture/test-only.apk" > "$fixture/verified"
+          "$tools/aapt" dump badging "$fixture/test-only.apk" > "$fixture/badging"
+          # This report contains only the disposable public debug certificate.
+          cat "$fixture/verified"
+          verifier="$GITHUB_WORKSPACE/.github/scripts/verify_migration_apk.py"
+          MIGRATION_PIN="$pin" python3 "$verifier" --verified "$fixture/verified" --badging "$fixture/badging" --version-code "$APK_VERSION_CODE"
+          wrong_pin="$(printf '0%.0s' {1..64})"
+          if MIGRATION_PIN="$wrong_pin" python3 "$verifier" --verified "$fixture/verified" --badging "$fixture/badging" --version-code "$APK_VERSION_CODE" 2>"$fixture/rejected"; then
+            echo "Unexpected acceptance of wrong certificate"; exit 1
+          fi
+          grep -Fx 'APK_METADATA_BLOCKED: CERTIFICATE_MISMATCH' "$fixture/rejected"
+          if MIGRATION_PIN="$pin" python3 "$verifier" --verified "$fixture/verified" --badging "$fixture/badging" --version-code 710 2>"$fixture/rejected"; then
+            echo "Unexpected acceptance of wrong version"; exit 1
+          fi
+          grep -Fx 'APK_METADATA_BLOCKED: VERSION_CODE_MISMATCH' "$fixture/rejected"
   candidate:
     needs: verify-metadata-parser
     if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.repository == 'marcostavar24633-cyber/extensions'
@@ -92,6 +146,15 @@ jobs:
         with:
           gradle-version: '8.9'
           cache-disabled: true
+      - name: Require pinned Android build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION"
+          if [[ ! -x "$tools/apksigner" || ! -x "$tools/aapt" ]]; then
+            sdkmanager "build-tools;$ANDROID_BUILD_TOOLS_VERSION"
+          fi
+          test -x "$tools/apksigner" && test -x "$tools/aapt"
       - name: Build unsigned lower and candidate versions
         working-directory: PROJECT-MANAGER-PRO/android
         shell: bash
@@ -139,7 +202,7 @@ jobs:
           NODE
           unset MIGRATION_BUNDLE
           stage=ANDROID_TOOLS
-          signer="$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)"
+          signer="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION/apksigner"
           aapt="$(dirname "$signer")/aapt"
           test -x "$signer" && test -x "$aapt"
           verify_apk() {
