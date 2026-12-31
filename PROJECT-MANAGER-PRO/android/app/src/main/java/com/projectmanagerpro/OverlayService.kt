@@ -15,6 +15,8 @@ class OverlayService : Service() {
    private set
   @Volatile var panelAvailable=false
    private set
+  @Volatile internal var panelServiceActive=false
+   private set
  }
  private var tileToggle:(()->Unit)?=null
  private var cancelDeferredModel:(()->Unit)?=null
@@ -36,6 +38,8 @@ class OverlayService : Service() {
 
  private fun closePanelService(){
   explicitStop=true
+  panelServiceActive=false
+  AutomationAccessibility.accessibilityLease.clear()
   panelTrace.record("explicit close")
   cancelDeferredModel?.invoke()
   stopSelf()
@@ -67,8 +71,10 @@ class OverlayService : Service() {
   }
   if (panel == null){
    explicitStop=false
+   if(intent!=null)AutomationAccessibility.accessibilityLease.clear()
    panelTrace.record(if(intent==null)"sticky start" else "explicit start")
    showPanel()
+   panelServiceActive=true
    if(panelAvailable)AutomationAccessibility.instance?.panelStarted(intent==null)
   }
   // Restore a saved idle selection only after a sticky restart in the same process;
@@ -79,6 +85,7 @@ class OverlayService : Service() {
  private fun buttonSurface(color:Int,radius:Int=10)=ProTheme.ripple(color,dp(radius))
  private fun surface(color:Int,radius:Int=16)=ProTheme.box(color,dp(radius),ProTheme.line)
  private fun reloadProject(reason:String="Смена проекта"){
+  AutomationAccessibility.accessibilityLease.clear()
   cancelDeferredModel?.invoke()
   cancelDeferredModel=null
   stopIdleFollower()
@@ -1158,6 +1165,8 @@ class OverlayService : Service() {
     if(panel!==root || explicitStop)return
     if(!Settings.canDrawOverlays(this@OverlayService)){closePanelService();return}
     val service=AutomationAccessibility.instance
+    if(!editing && !running)service?.recoverAccessibilityBinding()
+    else AutomationAccessibility.accessibilityLease.clear()
     if(unexpectedlyDetached && !lossHandled){
      lossHandled=true;panelAvailable=false;refreshTile()
      panelTrace.record("panel lost · session stopped")
@@ -1177,7 +1186,7 @@ class OverlayService : Service() {
        // type, permissions, position and view. Android may refuse or hide it.
        try{
         wm.addView(root,params)
-        panelTrace.record(if(service?.bound==null)"detached panel reattach requested · selection required" else "detached panel reattach requested")
+        panelTrace.record("detached panel reattach requested")
        }catch(_:RuntimeException){panelTrace.record("detached panel reattach refused")}
       }
       PanelWindowRecovery.Action.STOP->{
@@ -1208,6 +1217,8 @@ class OverlayService : Service() {
  }
  override fun onDestroy(){
   stopIdleFollower()
+  panelServiceActive=false
+  if(explicitStop || !Settings.canDrawOverlays(this))AutomationAccessibility.accessibilityLease.clear()
   panelTrace.record("service destroyed")
   // Snapshot before stopping the engine: a busy or uncertain session must not
   // accidentally become eligible as a result of teardown.

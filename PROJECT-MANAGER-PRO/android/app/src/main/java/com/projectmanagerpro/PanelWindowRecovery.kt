@@ -21,11 +21,3 @@ internal class PanelWindowRecovery {
   return Action.REATTACH
  }
 }
-
-/** Read-only fallback: no selection and no input permission is granted by this gate. */
-internal object UnboundPanelRecovery {
- fun ordinary(chrome:Boolean,trustedOrigin:Boolean,ordinaryForeground:Boolean,modelMenu:Boolean,
-  busy:Boolean,editors:Int,sends:Int,clearComposer:Boolean):Boolean =
-  chrome && trustedOrigin && ordinaryForeground && !modelMenu && !busy &&
-   editors==1 && sends in 0..1 && clearComposer
-}

@@ -56,6 +56,32 @@ internal class PanelBindingLease {
  val pending get()=saved!=null
 }
 
+/** Prior idle selection, in memory only. Two spaced observations of the exact
+ * stable conversation are required. No lease survives process death or expiry. */
+internal class AccessibilityBindingRecovery {
+ private var saved:ChatBinding?=null
+ private var expires=0L
+ private var first:ChatBinding?=null
+ private var firstAt=0L
+ val pending get()=saved!=null
+ fun clear(){saved=null;first=null;expires=0;firstAt=0}
+ fun save(binding:ChatBinding?,now:Long){
+  clear()
+  saved=binding?.let{it.restore(it.target,it.address,true)}
+  if(saved!=null)expires=now+15_000L
+ }
+ fun observe(now:Long,target:Target?,address:String?,ordinary:Boolean):ChatBinding? {
+  val before=saved ?: return null
+  if(now>=expires){clear();return null}
+  val candidate=target?.let{before.restore(it,address,ordinary)}
+  if(candidate==null){first=null;return null}
+  if(first!=candidate){first=candidate;firstAt=now;return null}
+  if(now-firstAt<500L)return null
+  clear()
+  return candidate
+ }
+}
+
 /** Process-local metadata only: no URL, editor text, chat or clipboard. */
 internal class PanelLifecycleTrace {
  private val events=ArrayDeque<String>()
