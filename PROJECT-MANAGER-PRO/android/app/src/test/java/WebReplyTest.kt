@@ -113,6 +113,45 @@ class WebReplyTest {
   check(shifted.target=="MEDIUM")
   check(semanticReplyCandidate(prefix+marker+actions+marker,native).target==null)
  }
+ @Test fun physical712ComposerPrefixNeedsLocalActionProof(){
+  val native=AxReplyResult("panel-count")
+  val prefix=listOf(WebPart("Вы сказали:",heading=true),WebPart("Продолжай"),
+   WebPart("ChatGPT сказал:",heading=true),WebPart("MODEL_NEXT: MEDIUM"),
+   WebPart("Копировать",button=true,actionable=true),WebPart("Поделиться",button=true,actionable=true),
+   WebPart("Другое действие",button=true,actionable=true))
+  val files=WebPart("Добавить файлы и другое",button=true,actionable=true)
+  val editor=WebPart("",structuralRole="semantic-composer")
+  val dictate=WebPart("Диктовать",button=true,actionable=true)
+  val label=WebPart("Имя элемента",actionable=true)
+  fun structure(label:WebPart,labelPath:List<Int>,group:List<Int> = listOf(2)):List<ManualReplyPart> =
+   prefix.mapIndexed{i,p->ManualReplyPart(p,listOf(1,i))}+
+    listOf(ManualReplyPart(label,labelPath,actionVerified=label.actionable||label.structuralRole=="дочерний узел действия"),ManualReplyPart(files,group+1),
+     ManualReplyPart(editor,group+2),ManualReplyPart(dictate,group+3))
+  fun read(p:List<ManualReplyPart>)=semanticReplyCandidate(markManualComposerPrefix(p),native)
+  val same=structure(label,listOf(2,0))
+  // Original behavior from physical report: first unknown at 3 before start 4.
+  val before=semanticReplyCandidate(same.map{it.part},native)
+  check(before.state=="semantic-fragment"&&before.target==null&&before.fragment=="MEDIUM")
+  check(before.controls.contains("граница: 4 · неизвестный узел: 3"))
+  val verified=read(same)
+  check(verified.state=="semantic-candidate"&&verified.target=="MEDIUM")
+  check(verified.controls.contains("подтверждённый префикс: 1"))
+  check(read(structure(WebPart("Имя элемента",structuralRole="дочерний узел действия"),listOf(2,0,0))).target=="MEDIUM")
+  // Same labels but outside the verified composer or not sharing an action parent.
+  check(read(structure(label,listOf(3,0))).state=="semantic-fragment")
+  check(read(structure(label,listOf(2,0,0))).target==null)
+  check(read(structure(WebPart("Неизвестный текст"),listOf(2,0))).target==null)
+  check(read(same.map{if(it.part==label)it.copy(visible=false) else it}).target==null)
+  check(read(same.map{if(it.part==label)it.copy(actionVerified=false) else it}).target==null)
+  check(read(structure(label.copy(heading=true),listOf(2,0))).target==null)
+  // Broad shared ancestor with answer controls must not confer composer membership.
+  check(read(structure(label,listOf(1,7),listOf(1))).target==null)
+  check(read(same+ManualReplyPart(editor,listOf(2,4))).target==null)
+  check(read(same.filter{it.part!=dictate}).target==null)
+  // Two unknown prefix nodes are ambiguous.
+  val second=same.take(8)+ManualReplyPart(label,listOf(2,0,1))+same.drop(8)
+  check(read(second).target==null)
+ }
  @Test fun terminalDirectiveFenceAndSplitParity(){
   val native=AxReplyResult("panel-count")
   val prefix=turn.take(3)
