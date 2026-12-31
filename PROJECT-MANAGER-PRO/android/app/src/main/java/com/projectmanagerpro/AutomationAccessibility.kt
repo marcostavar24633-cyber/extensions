@@ -959,24 +959,30 @@ class AutomationAccessibility : AccessibilityService() {
  }
  /** Same semantic projection used by the legacy reader; no state mutation. */
  private fun semanticReplyParts(root:Node,verifiedEditor:Node?):List<WebPart>? {
-  val q=java.util.ArrayDeque<Node>();q.add(root)
-  val seen=hashSetOf<Node>();val parts=mutableListOf<WebPart>()
+  val q=java.util.ArrayDeque<Pair<Node,List<Int>>>();q.add(root to emptyList())
+  val seen=hashSetOf<Node>();val parts=mutableListOf<ManualReplyPart>()
   while(q.isNotEmpty()){
-   val n=q.removeFirst()
+   val (n,path)=q.removeFirst()
    if(!seen.add(n))continue
-   if(seen.size>TREE_LIMIT||n.windowId!=root.windowId)return null
+   if(seen.size>TREE_LIMIT||n.windowId!=root.windowId||path.size>64)return null
    if(n.isPassword)continue
    if(n.editor()||n.isEditable){
-    if(n==verifiedEditor&&n.editor())parts.add(WebPart("",structuralRole="semantic-composer"))
+    if(n==verifiedEditor&&n.editor())parts.add(ManualReplyPart(WebPart("",structuralRole="semantic-composer"),path,n.isVisibleToUser))
     continue
    }
    val id=n.viewIdResourceName?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
    val classified=classifyReplyNode(n,root,id)
-   classified.part?.let{parts.add(it)}
+   classified.part?.let{part->
+    val parentAction=n.parent?.let{it.windowId==root.windowId&&it.isVisibleToUser&&it.isEnabled&&
+     it.canClick()&&!it.isEditable&&!it.isPassword}==true
+    val actionVerified=n.isVisibleToUser&&((n.canClick()&&n.isEnabled)||
+     (part.structuralRole=="дочерний узел действия"&&parentAction))
+    parts.add(ManualReplyPart(part,path,n.isVisibleToUser,actionVerified))
+   }
    if(classified.button)continue
-   for(i in n.childCount-1 downTo 0)q.addFirst(n.getChild(i) ?: return null)
+   for(i in n.childCount-1 downTo 0)q.addFirst((n.getChild(i) ?: return null) to (path+i))
   }
-  return parts
+  return markManualComposerPrefix(parts)
  }
  private fun answer(clearComposer:Boolean=false,baselineOnly:Boolean=false):String? {
   compactReply=false
