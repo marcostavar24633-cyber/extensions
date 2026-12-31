@@ -842,8 +842,6 @@ class OverlayService : Service() {
   for(field in inputs)field.setOnEditorActionListener{_,action,event->
    if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){save();true}else false
   }
-  var updateRequested=false
-  var installReady=false
   val update=Button(this).apply{text="Обновить приложение"}
   pages[0].addView(update,0)
   fun openProject(create:Boolean){
@@ -877,56 +875,15 @@ class OverlayService : Service() {
   }
   pages[0].addView(picker,1)
   pages[3].addView(Button(this).apply{text="Подключение GitHub";setOnClickListener{openProject(false)}},0)
-  fun openInstaller(){
+  update.setOnClickListener{
+   cancelDeferredModel?.invoke()
+   if(!beforeFold())return@setOnClickListener
    if(running)engine?.stop("Проверка обновления")
+   if(scroll.visibility==View.VISIBLE)expand.performClick()
    try{
     startActivity(Intent(this,UpdateActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
-   }catch(_:Exception){Toast.makeText(this,"Откройте установщик повторно",Toast.LENGTH_LONG).show()}
+   }catch(_:Exception){Toast.makeText(this,"Откройте обновление повторно",Toast.LENGTH_LONG).show()}
   }
-  update.setOnClickListener{
-   if(!update.isEnabled)return@setOnClickListener
-   updateRequested=true
-   if(running)engine?.stop("Проверка обновления")
-   if(installReady && Updates.ready()!=null){openInstaller();return@setOnClickListener}
-   installReady=false
-   update.isEnabled=false
-   update.text="Проверяю обновление…"
-   val app=applicationContext
-   Thread{
-    val result=runCatching{
-     val release=Updates.latest(app) ?: return@runCatching null
-     Updates.prepare(app,release){message->
-      update.post{if(root.isAttachedToWindow)update.text="Версия "+release.code+" · "+message}
-     }
-    }
-    update.post{
-     if(!root.isAttachedToWindow)return@post
-     update.isEnabled=true
-     val error=result.exceptionOrNull()
-     when{
-      error!=null->{
-       update.text="Повторить обновление"
-       Toast.makeText(this,updateFailure(error as? Exception ?: Exception()),Toast.LENGTH_LONG).show()
-      }
-      result.getOrNull()==null->{
-       update.text="Обновить приложение · актуально"
-       Toast.makeText(this,"Новых версий нет",Toast.LENGTH_SHORT).show()
-      }
-      else->{
-       installReady=true
-       update.text="Обновление готово · установить"
-       // Do not interrupt a new session or open UI over the lock screen.
-       if(!running && root.isShown && !getSystemService(KeyguardManager::class.java).isKeyguardLocked)openInstaller()
-      }
-     }
-    }
-   }.start()
-  }
-  Thread{
-   runCatching{Updates.latest(applicationContext)}.getOrNull()?.let{release->
-    update.post{if(!updateRequested)update.text="Обновить приложение · "+release.code}
-   }
-  }.start()
   val size=SeekBar(this).apply {max=60;progress=global.getInt("size",100).coerceIn(70,130)-70}
   fun applySize(percent:Int){
    status.textSize=14f*percent/100f

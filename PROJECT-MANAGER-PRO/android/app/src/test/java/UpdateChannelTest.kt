@@ -4,31 +4,35 @@ import org.junit.Test
 
 class UpdateChannelTest {
  private val hash="a".repeat(64)
- private val tag="$releasesPage/tag/android-304"
- @Test fun failedApiUsesVerifiedChecksum(){
-  for(code in listOf(403,404,429,503)){
-   val r=resolveUpdate({throw UpdateHttp(code)}){
-    fallbackRelease(302,tag){url->
-     check(url==apkUrl(304)+".sha256")
-     "$hash  project-manager-pro-304.apk\n"
-    }
-   }
-   check(r==Updates.Release(304,apkUrl(304),hash))
+ private fun asset(code:Int=713,id:Long=42,size:Long=1024,digest:String="sha256:$hash",state:String="uploaded")=PrivateAsset(id,"autoclick-pro-$code.apk",size,digest,state)
+ @Test fun stablePrivateMetadata(){
+  check(stableRelease(712,"android-migration-713",false,false,listOf(asset()))==Updates.Release(713,42,hash,1024))
+  check(stableRelease(713,"android-migration-713",false,false,listOf(asset()))==null)
+  check(stableRelease(714,"android-migration-713",false,false,listOf(asset()))==null)
+  check(assetUrl(42)=="https://api.github.com/repos/marcostavar24633-cyber/autoclick-pro-releases/releases/assets/42")
+ }
+ @Test fun rejectsDraftPrereleaseWrongTagAndAssets(){
+  fun reject(tag:String="android-migration-713",draft:Boolean=false,pre:Boolean=false,assets:List<PrivateAsset> = listOf(asset())){
+   check(runCatching{stableRelease(712,tag,draft,pre,assets)}.isFailure)
+  }
+  reject(draft=true);reject(pre=true);reject(tag="android-713");reject(tag="android-migration-0713")
+  reject(assets=listOf(asset(712)));reject(assets=listOf(asset(),asset()))
+  reject(assets=listOf(asset(id=0)));reject(assets=listOf(asset(size=0)));reject(assets=listOf(asset(size=MAX_UPDATE_BYTES+1)))
+  reject(assets=listOf(asset(digest="sha256:abc")));reject(assets=listOf(asset(state="new")))
+ }
+ @Test fun redirectsAreRestricted(){
+  check(downloadRedirect("https://release-assets.githubusercontent.com/a?test=value").startsWith("https://release-assets.githubusercontent.com/"))
+  for(url in listOf("https://evil.example/x","http://release-assets.githubusercontent.com/x","https://release-assets.githubusercontent.com.evil.example/a","https://evil@release-assets.githubusercontent.com/a","https://release-assets.githubusercontent.com:8443/a","https://release-assets.githubusercontent.com/a#x","/a","https://api.github.com/repos/other")){
+   check(runCatching{downloadRedirect(url)}.isFailure)
   }
  }
- @Test fun noDowngradesOrUnneededRequests(){
-  check(fallbackRelease(304,tag){error("unexpected")}==null)
-  check(resolveUpdate({null},{error("unexpected")})==null)
- }
- @Test fun rejectUntrustedMetadata(){
-  check(runCatching{fallbackRelease(302,"https://example.org/tag/android-304"){"$hash  project-manager-pro-304.apk"}}.isFailure)
-  for(bad in listOf("$hash  wrong.apk","abc  project-manager-pro-304.apk","$hash  project-manager-pro-304.apk\nextra")){
-   check(runCatching{fallbackRelease(302,tag){bad}}.isFailure)
-  }
-  check(runCatching{resolveUpdate({throw javax.net.ssl.SSLException("TLS")},{null})}.isFailure)
- }
- @Test fun neverShowRawNetworkUrl(){
-  check("https" !in updateFailure(java.io.FileNotFoundException(latestPage)))
+ @Test fun credentialShapeAndFailureMessages(){
+  check(validUpdateToken("github_pat_"+"a".repeat(30)))
+  check(!validUpdateToken(""));check(!validUpdateToken("ghp_"+"a".repeat(30)))
+  check(!validUpdateToken("github_pat_"+"a".repeat(30)+"\n"))
+  check("https" !in updateFailure(java.io.FileNotFoundException(releasesPage)))
+  check("доступ" in updateFailure(UpdateAccess()))
+  check("стабильного" in updateFailure(NoStableRelease()))
   check("403" in updateFailure(UpdateHttp(403)))
  }
  @Test fun downloadProgress(){
@@ -54,11 +58,11 @@ class UpdateChannelTest {
    check(runCatching{verifyUpdateHash(file,digest)}.isFailure)
   }finally{file.delete()}
  }
- @Test fun preparedMetadataCannotChangeOriginOrVersion(){
-  requireReleaseMetadata(688,Updates.Release(689,apkUrl(689),hash))
+ @Test fun preparedMetadataCannotChangeAssetOrVersion(){
+  requireReleaseMetadata(712,Updates.Release(713,42,hash,1024))
   for(r in listOf(
-   Updates.Release(688,apkUrl(688),hash),Updates.Release(689,"https://evil.example/x.apk",hash),
-   Updates.Release(690,apkUrl(689),hash),Updates.Release(690,apkUrl(690),"../bad")
-  ))check(runCatching{requireReleaseMetadata(688,r)}.isFailure)
+   Updates.Release(712,42,hash,1024),Updates.Release(713,0,hash,1024),
+   Updates.Release(713,42,"../bad",1024),Updates.Release(713,42,hash,0)
+  ))check(runCatching{requireReleaseMetadata(712,r)}.isFailure)
  }
 }
