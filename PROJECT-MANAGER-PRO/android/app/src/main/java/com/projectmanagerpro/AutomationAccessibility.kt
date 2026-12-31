@@ -397,7 +397,7 @@ class AutomationAccessibility : AccessibilityService() {
  fun report():String {
   val current=foreground()
   val list=windows.take(8).joinToString{"#${it.id}/${it.type}"+(if(it.isActive)" A" else "")+(if(it.isFocused)" F" else "")}
-  return "Выбрано: ${bound ?: "—"}\nПривязка: ${bindingStatus()}\nСостояние привязки: $bindingEvent\nПанель: ${OverlayService.panelTrace.report()}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+modelDiagnostic+"\n"+scrollDiagnostic+"\n"+nativeReplyDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.joinToString("\n---\n")
+  return "Выбрано: ${bound ?: "—"}\nПривязка: ${bindingStatus()}\nСостояние привязки: $bindingEvent\nПанель: ${OverlayService.panelTrace.report()}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+modelDiagnostic+"\n"+scrollDiagnostic+"\n"+nativeReplyDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.report()
  }
  override fun onInterrupt() {cancelModelSelection()}
  override fun onDestroy(){OverlayService.panelTrace.record("accessibility destroyed");unbind();if(instance===this)instance=null;super.onDestroy()}
@@ -906,19 +906,15 @@ class AutomationAccessibility : AccessibilityService() {
  private var nativeReplyDiagnostic="Chrome: ещё не проверено"
  private var replyDiagnostic="Ответ ещё не проверен"
  private var replyStructure=""
- private val replyHistory=ArrayDeque<String>()
- private var lastReplySnapshot=""
+ private val replyHistory=ReplyDiagnosticTimeline()
  fun clearDiagnosticHistory(){
-  replyHistory.clear();firstReplyBlock="";lastReplyBlock="";lastReplySnapshot="";replyStructure="";promptEvidence="";completionEvidence=""
+  replyHistory.clear();firstReplyBlock="";lastReplyBlock="";replyStructure="";promptEvidence="";completionEvidence=""
   replyDiagnostic="Ответ ещё не проверен"
   nativeReplyDiagnostic="Chrome: ещё не проверено"
   scrollDiagnostic="Прокрутка ещё не проверена"
  }
  private fun recordReplySnapshot(value:String){
-  if(value==lastReplySnapshot)return
-  lastReplySnapshot=value
-  if(replyHistory.size>=40)replyHistory.removeFirst()
-  replyHistory.addLast(android.os.SystemClock.elapsedRealtime().toString()+" ms · "+value)
+  replyHistory.record(android.os.SystemClock.elapsedRealtime(),value)
  }
  private var firstReplyBlock=""
  private var lastReplyBlock=""
