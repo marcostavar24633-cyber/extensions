@@ -10,9 +10,9 @@ import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
-internal class GitHubCredentialStore(context:Context) {
- private val prefs=context.getSharedPreferences("github_credentials",Context.MODE_PRIVATE)
- private val alias="github_read_only_v1"
+internal class GitHubCredentialStore(context:Context, privateUpdates:Boolean=false) {
+ private val prefs=context.getSharedPreferences(if(privateUpdates)"private_update_credentials" else "github_credentials",Context.MODE_PRIVATE)
+ private val alias=if(privateUpdates)"autoclick_update_read_only_v1" else "github_read_only_v1"
  private fun key(create:Boolean):SecretKey? {
   val store=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
   (store.getKey(alias,null) as? SecretKey)?.let{return it}
