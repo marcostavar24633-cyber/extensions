@@ -418,8 +418,8 @@ class AutomationAccessibility : AccessibilityService() {
   val label=label()
   return canClick() && (label in setOf("stop generating response","остановить создание ответа","остановить генерацию ответа","stop","остановить","stop generating","stop response","остановить генерацию","остановить ответ","остановить потоковую передачу","stop streaming","stop streaming response") || viewIdResourceName?.substringAfterLast('/')=="stop-button")
  }
- private fun Node.snapshot()=Composer(text?.toString().orEmpty(),hintText?.toString(),isShowingHintText,
-  bound?.pkg=="com.android.chrome",textSelectionStart,textSelectionEnd)
+ private fun Node.snapshot(chrome:Boolean=bound?.pkg=="com.android.chrome")=Composer(text?.toString().orEmpty(),hintText?.toString(),isShowingHintText,
+  chrome,textSelectionStart,textSelectionEnd)
  private fun Node.composerHint():Boolean {
   val id=viewIdResourceName?.substringAfterLast('/')
   val hint=(hintText ?: contentDescription ?: if(isShowingHintText)text else null)?.toString()?.lowercase(java.util.Locale.ROOT)
@@ -543,13 +543,33 @@ class AutomationAccessibility : AccessibilityService() {
   if(OverlayService.automationRunning || preparingSend || awaitingDelivery || modelSwitchPending || modelGestureInFlight)return false
   if(getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked ||
      !getSystemService(android.os.PowerManager::class.java).isInteractive)return false
-  val root=targetRoot() ?: return false
+  val selected=binding
+  // Panel recovery is not input authorization. After Accessibility recreation the
+  // binding can be absent; a verified ordinary Chrome chat is sufficient to restore
+  // the detached controls, but the user must explicitly select a chat again.
+  val root=rootInActiveWindow?.takeIf{trusted(it)} ?: return false
+  val address=modelOrigin(root)
+  if(selected!=null && !selected.matches(root.key(),address))return false
   val all=windows
   val app=all.singleOrNull{it.type==Win.TYPE_APPLICATION && it.isActive && it.id==root.windowId} ?: return false
   if(all.any{it.id!=app.id && (it.isActive || it.isFocused) && (it.type==Win.TYPE_SYSTEM || it.type==Win.TYPE_INPUT_METHOD || it.type==Win.TYPE_ACCESSIBILITY_OVERLAY)})return false
   if(ModelPickerControl.inspect(root)!=null)return false
-  val state=inspectChat()
-  return state.ready && !state.generating && targetRoot()?.key()==root.key()
+  fun ordinaryUnboundChrome():Boolean {
+   if(root.packageName?.toString()!="com.android.chrome")return false
+   val tree=nodes(root)
+   val editors=tree.filter{it.editor()}
+   val sends=tree.filter{it.isVisibleToUser && it.sendControl()}
+   val editor=editors.singleOrNull()
+   val clear=editor?.let{it.snapshot(chrome=true).canPrepare(sends.size,sends.singleOrNull()?.isEnabled==false,it.composerHint())}==true
+   return UnboundPanelRecovery.ordinary(
+    chrome=true,trustedOrigin=true,ordinaryForeground=true,modelMenu=false,
+    busy=tree.any{it.isVisibleToUser && it.generationControl()},
+    editors=editors.size,sends=sends.size,clearComposer=clear)
+  }
+  val normal=if(selected==null)ordinaryUnboundChrome() else inspectChat().let{it.ready && !it.generating}
+  return normal && binding===selected && rootInActiveWindow?.let{
+   trusted(it) && it.key()==root.key() && modelOrigin(it)==address
+  }==true
  }
  /** Only the explicitly attached panel may follow the bound foreground chat.
   * Idle following is separate from the sending session; no gesture guesses. */

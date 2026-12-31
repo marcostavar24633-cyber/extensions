@@ -1177,7 +1177,7 @@ class OverlayService : Service() {
        // type, permissions, position and view. Android may refuse or hide it.
        try{
         wm.addView(root,params)
-        panelTrace.record("detached panel reattach requested")
+        panelTrace.record(if(service?.bound==null)"detached panel reattach requested · selection required" else "detached panel reattach requested")
        }catch(_:RuntimeException){panelTrace.record("detached panel reattach refused")}
       }
       PanelWindowRecovery.Action.STOP->{
