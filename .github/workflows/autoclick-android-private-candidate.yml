@@ -12,10 +12,10 @@ on:
         required: true
         type: string
       version_code:
-        description: New Android versionCode (greater than 710)
+        description: Reviewed Android versionCode 712 (first update of delivered 711)
         required: true
         type: string
-        default: '711'
+        default: '712'
 
 permissions:
   contents: read
@@ -32,8 +32,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 25
     env:
-      APK_VERSION_CODE: '711'
-      APK_VERSION_NAME: 0.1.711
+      APK_VERSION_CODE: '712'
+      APK_VERSION_NAME: 0.1.712
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -96,7 +96,7 @@ jobs:
             echo "Unexpected acceptance of wrong certificate"; exit 1
           fi
           grep -Fx 'APK_METADATA_BLOCKED: CERTIFICATE_MISMATCH' "$fixture/rejected"
-          if MIGRATION_PIN="$pin" python3 "$verifier" --verified "$fixture/verified" --badging "$fixture/badging" --version-code 710 2>"$fixture/rejected"; then
+          if MIGRATION_PIN="$pin" python3 "$verifier" --verified "$fixture/verified" --badging "$fixture/badging" --version-code 711 2>"$fixture/rejected"; then
             echo "Unexpected acceptance of wrong version"; exit 1
           fi
           grep -Fx 'APK_METADATA_BLOCKED: VERSION_CODE_MISMATCH' "$fixture/rejected"
@@ -110,6 +110,11 @@ jobs:
       EXPECTED_SOURCE: ${{ inputs.expected_source_sha }}
       APK_VERSION_CODE: ${{ inputs.version_code }}
       DEST: marcostavar24633-cyber/autoclick-pro-releases
+      BASELINE_VERSION: '711'
+      BASELINE_TAG: android-migration-711
+      BASELINE_RELEASE_ID: '504954792'
+      BASELINE_ASSET_ID: '976176086'
+      BASELINE_SHA256: 552d28646f39f44928b77c3ccbfd76fdccb30d64de6492f25a310846e193ebfe
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -120,10 +125,11 @@ jobs:
           set -euo pipefail
           [[ "$EXPECTED_SOURCE" =~ ^[0-9a-f]{40}$ && "$EXPECTED_SOURCE" == "$GITHUB_SHA" ]]
           [[ "$(git rev-parse HEAD)" == "$EXPECTED_SOURCE" ]]
-          [[ "$(git rev-parse HEAD:PROJECT-MANAGER-PRO/android)" == e9410ad76b1721c848b9e4c3e0ce856c945f7de4 ]]
+          [[ "$(git rev-parse HEAD:PROJECT-MANAGER-PRO/android)" == 372cb12f86590025716696363091a5648d9d72cb ]]
           [[ "$(git rev-parse HEAD:PROJECT-MANAGER-PRO/shared)" == 3b9b13012b119e8b50b6dd4aab8170f55f727d97 ]]
           [[ "$APK_VERSION_CODE" =~ ^[1-9][0-9]{2,8}$ ]]
-          (( APK_VERSION_CODE > 710 ))
+          [[ "$APK_VERSION_CODE" == 712 ]]
+          (( APK_VERSION_CODE > BASELINE_VERSION ))
           echo "APK_VERSION_NAME=0.1.$APK_VERSION_CODE" >> "$GITHUB_ENV"
           mkdir -m 700 "$RUNNER_TEMP/autoclick-delivery"
       - name: Check public historical version codes (read only)
@@ -166,17 +172,43 @@ jobs:
             sdkmanager "build-tools;$ANDROID_BUILD_TOOLS_VERSION"
           fi
           test -x "$tools/apksigner" && test -x "$tools/aapt"
-      - name: Build unsigned lower and candidate versions
+      - name: Retrieve and verify exact previously delivered private APK
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.AUTOCLICK_PRIVATE_RELEASE_TOKEN }}
+          MIGRATION_PIN: ${{ vars.AUTOCLICK_MIGRATION_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          stage=BASELINE_DESTINATION
+          trap 'echo "APK_BASELINE_BLOCKED: $stage" >&2' ERR
+          test -n "$GH_TOKEN"
+          [[ "$(gh api "repos/$DEST" --jq .private)" == true ]]
+          stage=BASELINE_IDENTITY
+          # Both the known release/asset identity and its actual bytes must match.
+          [[ "$(gh api "repos/$DEST/releases/$BASELINE_RELEASE_ID" --jq .tag_name)" == "$BASELINE_TAG" ]]
+          [[ "$(gh api "repos/$DEST/releases/$BASELINE_RELEASE_ID" --jq '.assets[] | select(.name == "autoclick-pro-711.apk") | .id')" == "$BASELINE_ASSET_ID" ]]
+          stage=BASELINE_DOWNLOAD
+          baseline="$RUNNER_TEMP/autoclick-baseline"
+          mkdir -m 700 "$baseline"
+          gh release download "$BASELINE_TAG" --repo "$DEST" --pattern "autoclick-pro-$BASELINE_VERSION.apk" --dir "$baseline"
+          stage=BASELINE_HASH
+          printf '%s  %s\n' "$BASELINE_SHA256" "$baseline/autoclick-pro-$BASELINE_VERSION.apk" | sha256sum --check
+          tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION"
+          stage=BASELINE_SIGNATURE
+          "$tools/apksigner" verify --verbose --print-certs "$baseline/autoclick-pro-$BASELINE_VERSION.apk" > "$baseline/verified"
+          stage=BASELINE_PACKAGE
+          "$tools/aapt" dump badging "$baseline/autoclick-pro-$BASELINE_VERSION.apk" > "$baseline/badging"
+          stage=BASELINE_METADATA
+          python3 "$GITHUB_WORKSPACE/.github/scripts/verify_migration_apk.py" --verified "$baseline/verified" --badging "$baseline/badging" --version-code "$BASELINE_VERSION"
+      - name: Build unsigned candidate
         working-directory: PROJECT-MANAGER-PRO/android
         shell: bash
         run: |
           set -euo pipefail
-          lower=$((APK_VERSION_CODE - 1))
-          APK_VERSION_CODE="$lower" APK_VERSION_NAME="0.1.$lower" gradle --no-daemon assembleRelease
-          cp app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/lower-unsigned.apk"
           gradle --no-daemon testDebugUnitTest lintDebug assembleRelease
           cp app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/candidate-unsigned.apk"
-      - name: Verify key, sign two versions and verify package, version and certificate
+      - name: Verify existing key, sign candidate and verify package, version and certificate
         shell: bash
         env:
           MIGRATION_BUNDLE: ${{ secrets.AUTOCLICK_MIGRATION_SIGNING_BUNDLE }}
@@ -226,30 +258,33 @@ jobs:
             python3 "$GITHUB_WORKSPACE/.github/scripts/verify_migration_apk.py" --verified "$keydir/verified" --badging "$keydir/badging" --version-code "$code"
           }
           candidate="$RUNNER_TEMP/autoclick-delivery/autoclick-pro-$APK_VERSION_CODE.apk"
-          stage=LOWER_SIGN
-          "$signer" sign --key "$keydir/key.der" --cert "$keydir/cert.der" --out "$RUNNER_TEMP/lower-signed.apk" "$RUNNER_TEMP/lower-unsigned.apk"
           stage=CANDIDATE_SIGN
           "$signer" sign --key "$keydir/key.der" --cert "$keydir/cert.der" --out "$candidate" "$RUNNER_TEMP/candidate-unsigned.apk"
-          verify_apk "$RUNNER_TEMP/lower-signed.apk" "$((APK_VERSION_CODE - 1))" LOWER
           verify_apk "$candidate" "$APK_VERSION_CODE" CANDIDATE
           stage=MANIFEST
           cd "$RUNNER_TEMP/autoclick-delivery"
           sha256sum "autoclick-pro-$APK_VERSION_CODE.apk" > SHA256SUMS
-          python3 -c 'import json,os,hashlib,pathlib; p=pathlib.Path("autoclick-pro-"+os.environ["APK_VERSION_CODE"]+".apk"); print(json.dumps({"source_sha":os.environ["GITHUB_SHA"],"package":"com.projectmanagerpro.compat","versionCode":int(os.environ["APK_VERSION_CODE"]),"versionName":os.environ["APK_VERSION_NAME"],"certificate_sha256":os.environ["MIGRATION_PIN"],"apk_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"status":"candidate-not-stable"},indent=2))' > manifest.json
+          python3 -c 'import json,os,hashlib,pathlib; p=pathlib.Path("autoclick-pro-"+os.environ["APK_VERSION_CODE"]+".apk"); print(json.dumps({"source_sha":os.environ["GITHUB_SHA"],"package":"com.projectmanagerpro.compat","versionCode":int(os.environ["APK_VERSION_CODE"]),"versionName":os.environ["APK_VERSION_NAME"],"certificate_sha256":os.environ["MIGRATION_PIN"],"apk_sha256":hashlib.sha256(p.read_bytes()).hexdigest(),"previous_version_code":int(os.environ["BASELINE_VERSION"]),"previous_apk_sha256":os.environ["BASELINE_SHA256"],"status":"candidate-not-stable"},indent=2))' > manifest.json
       - name: Enable emulator acceleration
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Verify clean install and same-certificate upgrade
+      - name: Verify actual 711 to 712 same-certificate upgrade
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
         with:
           api-level: 35
           arch: x86_64
           script: |
-            adb install "$RUNNER_TEMP/lower-signed.apk"
+            printf '%s  %s\n' "$BASELINE_SHA256" "$RUNNER_TEMP/autoclick-baseline/autoclick-pro-$BASELINE_VERSION.apk" | sha256sum --check
+            adb install "$RUNNER_TEMP/autoclick-baseline/autoclick-pro-$BASELINE_VERSION.apk"
+            adb shell dumpsys package com.projectmanagerpro.compat | grep -F "versionCode=$BASELINE_VERSION "
+            adb shell pm list packages -U com.projectmanagerpro.compat > "$RUNNER_TEMP/baseline-package.txt"
+            grep -E '^package:com\.projectmanagerpro\.compat uid:[0-9]+' "$RUNNER_TEMP/baseline-package.txt"
             adb install -r "$RUNNER_TEMP/autoclick-delivery/autoclick-pro-$APK_VERSION_CODE.apk"
             adb shell dumpsys package com.projectmanagerpro.compat | grep -F "versionCode=$APK_VERSION_CODE "
+            adb shell pm list packages -U com.projectmanagerpro.compat > "$RUNNER_TEMP/updated-package.txt"
+            cmp "$RUNNER_TEMP/baseline-package.txt" "$RUNNER_TEMP/updated-package.txt"
       - name: Publish only a private draft candidate and verify remote bytes
         shell: bash
         env:
@@ -266,7 +301,7 @@ jobs:
           while read -r n; do
             [[ -z "$n" ]] || (( APK_VERSION_CODE > n ))
           done < <(sed -nE 's/^(android-migration-|autoclick-pro-|project-manager-pro-)([0-9]+)([.]apk)?$/\2/p' "$RUNNER_TEMP/private-tags" | sort -nu)
-          gh release create "$tag" "autoclick-pro-$APK_VERSION_CODE.apk" SHA256SUMS manifest.json --repo "$DEST" --target main --draft --prerelease --title "AutoClick Pro Android 0.1.$APK_VERSION_CODE (QA candidate)" --notes "Exact source $GITHUB_SHA. Clean installation only for first migration. Not stable; owner physical Chrome acceptance required."
+          gh release create "$tag" "autoclick-pro-$APK_VERSION_CODE.apk" SHA256SUMS manifest.json --repo "$DEST" --target main --draft --prerelease --title "AutoClick Pro Android 0.1.$APK_VERSION_CODE (QA candidate)" --notes "Exact source $GITHUB_SHA. Tested emulator update from exact previously delivered 711. Panel recovery candidate; not stable, owner physical Chrome acceptance required."
           gh release view "$tag" --repo "$DEST" --json isDraft,isPrerelease --jq 'select(.isDraft and .isPrerelease)' | grep -q .
           mkdir -m 700 "$RUNNER_TEMP/remote-check"
           gh release download "$tag" --repo "$DEST" --pattern "autoclick-pro-$APK_VERSION_CODE.apk" --pattern SHA256SUMS --pattern manifest.json --dir "$RUNNER_TEMP/remote-check"
@@ -275,4 +310,4 @@ jobs:
       - name: Cleanup temporary APKs
         if: always()
         run: |
-          rm -rf "$RUNNER_TEMP/autoclick-delivery" "$RUNNER_TEMP/remote-check" "$RUNNER_TEMP/lower-signed.apk" "$RUNNER_TEMP/lower-unsigned.apk" "$RUNNER_TEMP/candidate-unsigned.apk"
+          rm -rf "$RUNNER_TEMP/autoclick-delivery" "$RUNNER_TEMP/remote-check" "$RUNNER_TEMP/autoclick-baseline" "$RUNNER_TEMP/baseline-package.txt" "$RUNNER_TEMP/updated-package.txt" "$RUNNER_TEMP/candidate-unsigned.apk"
