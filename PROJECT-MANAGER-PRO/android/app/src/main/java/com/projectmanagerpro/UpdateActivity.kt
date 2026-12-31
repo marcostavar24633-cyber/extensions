@@ -181,7 +181,7 @@ class UpdateActivity:Activity(){
   val column=LinearLayout(this).apply{
    orientation=LinearLayout.VERTICAL;setPadding(pad,pad,pad,pad);setBackgroundColor(ProTheme.bg)
   }
-  ProTheme.header(this,"Обновление AutoClick Pro")
+  ProTheme.header(column,"Обновление AutoClick Pro")
   column.addView(TextView(this).apply{ text="Установлено · "+packageManager.getPackageInfo(packageName,0).versionName;textSize=15f;setTextColor(ProTheme.muted)})
   status=TextView(this).apply{textSize=16f;setTextColor(ProTheme.text);setPadding(0,pad,0,pad);column.addView(this)}
   fun button(label:String,action:()->Unit)=Button(this).apply{
