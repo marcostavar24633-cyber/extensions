@@ -65,20 +65,31 @@ jobs:
           set -euo pipefail
           # The standard disposable Gradle debug identity is for CI tests only.
           # Re-sign the same unsigned release APK shape used by the protected job.
-          gradle --no-daemon assembleDebug assembleRelease
-          tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION"
           fixture="$(mktemp -d "$RUNNER_TEMP/autoclick-metadata-fixture.XXXXXX")"
           trap 'rm -rf "$fixture"' EXIT
-          test_key="$HOME/.android/debug.keystore"
+          stage=BUILD
+          trap 'echo "APK_FIXTURE_BLOCKED: $stage" >&2' ERR
+          gradle --no-daemon assembleDebug assembleRelease signingReport | tee "$fixture/gradle-report"
+          tools="$ANDROID_HOME/build-tools/$ANDROID_BUILD_TOOLS_VERSION"
+          stage=DEBUG_KEY_PATH
+          # Gradle may use ANDROID_USER_HOME or a runner-specific SDK location.
+          # Restrict extraction to the exact debug variant and one Store entry.
+          test_key="$(awk '/^Variant: / { debug=($0=="Variant: debug") } debug && /^Store: / { print substr($0,8) }' "$fixture/gradle-report")"
+          [[ "$test_key" == /*/debug.keystore && "$test_key" != *$'\n'* ]]
           test -f "$test_key"
+          stage=DEBUG_CERT
           pin="$(keytool -exportcert -alias androiddebugkey -keystore "$test_key" -storepass android | sha256sum | cut -d ' ' -f1)"
           [[ "$pin" =~ ^[0-9a-f]{64}$ ]]
+          stage=SIGN
           "$tools/apksigner" sign --ks "$test_key" --ks-key-alias androiddebugkey --ks-pass pass:android --key-pass pass:android --out "$fixture/test-only.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+          stage=VERIFY
           "$tools/apksigner" verify --verbose --print-certs "$fixture/test-only.apk" > "$fixture/verified"
+          stage=BADGING
           "$tools/aapt" dump badging "$fixture/test-only.apk" > "$fixture/badging"
           # This report contains only the disposable public debug certificate.
           cat "$fixture/verified"
           verifier="$GITHUB_WORKSPACE/.github/scripts/verify_migration_apk.py"
+          stage=METADATA
           MIGRATION_PIN="$pin" python3 "$verifier" --verified "$fixture/verified" --badging "$fixture/badging" --version-code "$APK_VERSION_CODE"
           wrong_pin="$(printf '0%.0s' {1..64})"
           if MIGRATION_PIN="$wrong_pin" python3 "$verifier" --verified "$fixture/verified" --badging "$fixture/badging" --version-code "$APK_VERSION_CODE" 2>"$fixture/rejected"; then
