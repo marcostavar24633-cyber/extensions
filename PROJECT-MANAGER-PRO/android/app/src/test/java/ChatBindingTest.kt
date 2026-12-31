@@ -63,4 +63,35 @@ class ChatBindingTest {
   assertNull(b.restore(native.copy(id=102),null,true))
   assertNull(ChatBinding.capture(Target("org.chromium.webapk.example",101),url))
  }
+
+ @Test fun accessibilityRecoveryRequiresPriorExactIdleConversationAndTwoSpacedSamples(){
+  val lease=AccessibilityBindingRecovery()
+  val binding=ChatBinding.capture(chrome,url)!!
+  lease.save(binding,1000)
+  assertTrue(lease.pending)
+  assertNull(lease.observe(1100,otherWindow,otherChat,true))
+  assertNull(lease.observe(1200,otherWindow,url,false))
+  assertNull(lease.observe(1300,otherWindow,url,true))
+  assertNull(lease.observe(1500,otherWindow,url,true))
+  assertEquals(otherWindow,lease.observe(1800,otherWindow,url,true)?.target)
+  assertFalse(lease.pending)
+  assertNull(lease.observe(2400,otherWindow,url,true))
+ }
+ @Test fun accessibilityRecoveryRejectsExpiryInterruptionAndExplicitClear(){
+  val lease=AccessibilityBindingRecovery()
+  val binding=ChatBinding.capture(chrome,url)!!
+  lease.save(binding,0)
+  assertNull(lease.observe(15000,chrome,url,true))
+  assertFalse(lease.pending)
+  lease.save(binding,16000)
+  assertNull(lease.observe(16000,chrome,url,true))
+  assertNull(lease.observe(16500,chrome,url,false))
+  assertNull(lease.observe(17000,chrome,url,true))
+  lease.clear()
+  assertNull(lease.observe(17500,chrome,url,true))
+  lease.save(ChatBinding.capture(chrome,"chatgpt.com"),18000)
+  assertFalse(lease.pending)
+  lease.save(null,19000)
+  assertFalse(lease.pending)
+ }
 }

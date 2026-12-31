@@ -11,6 +11,7 @@ class AutomationAccessibility : AccessibilityService() {
  companion object {
   var instance: AutomationAccessibility? = null
    private set
+  internal val accessibilityLease=AccessibilityBindingRecovery()
  }
  override fun onServiceConnected(){super.onServiceConnected();instance=this;OverlayService.panelTrace.record("accessibility connected")}
  private var recent:Target?=null
@@ -90,6 +91,7 @@ class AutomationAccessibility : AccessibilityService() {
   if(foreground()?.let{it.key()==target && trusted(it) && selected.matches(target,modelOrigin(it))}!=true)return false
   cancelModelSelection()
   panelLease.clear()
+  accessibilityLease.clear()
   binding=selected
   nativeScrollIdle.reset(android.os.SystemClock.elapsedRealtime())
   bindingEvent="явная привязка"
@@ -98,6 +100,7 @@ class AutomationAccessibility : AccessibilityService() {
  fun unbind(){
   cancelModelSelection()
   panelLease.clear()
+  accessibilityLease.clear()
   binding=null
   nativeScrollIdle.reset(android.os.SystemClock.elapsedRealtime())
   bindingEvent="снята"
@@ -127,6 +130,7 @@ class AutomationAccessibility : AccessibilityService() {
   trusted(it) && binding?.matches(it.key(),modelOrigin(it))==true
  }==true
  fun bindingStatus():String = when {
+  binding==null && accessibilityLease.pending->"Ожидание подтверждения прежнего чата"
   binding==null->"Окно не привязано"
   bindingActive()->"Привязка активна"
   else->"Привязка сохранена · вернитесь к выбранному чату"
@@ -400,7 +404,18 @@ class AutomationAccessibility : AccessibilityService() {
   return "Выбрано: ${bound ?: "—"}\nПривязка: ${bindingStatus()}\nСостояние привязки: $bindingEvent\nПанель: ${OverlayService.panelTrace.report()}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+modelDiagnostic+"\n"+scrollDiagnostic+"\n"+nativeReplyDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.report()
  }
  override fun onInterrupt() {cancelModelSelection()}
- override fun onDestroy(){OverlayService.panelTrace.record("accessibility destroyed");unbind();if(instance===this)instance=null;super.onDestroy()}
+ override fun onDestroy(){
+  OverlayService.panelTrace.record("accessibility destroyed")
+  val previous=binding
+  val idle=instance===this && OverlayService.panelServiceActive && !OverlayService.automationRunning &&
+   !preparingSend && !awaitingDelivery && !modelGestureInFlight && !modelSwitchPending &&
+   runCatching{accessEnabled() && android.provider.Settings.canDrawOverlays(this)}.getOrDefault(false)
+  unbind()
+  // Only process-local, idle, previously selected stable Chrome conversation.
+  if(idle)accessibilityLease.save(previous,android.os.SystemClock.elapsedRealtime())
+  if(instance===this)instance=null
+  super.onDestroy()
+ }
  private fun trusted(root:android.view.accessibility.AccessibilityNodeInfo):Boolean {
   val pkg=root.packageName?.toString()
   if(pkg=="com.openai.chatgpt")return true
@@ -418,8 +433,8 @@ class AutomationAccessibility : AccessibilityService() {
   val label=label()
   return canClick() && (label in setOf("stop generating response","остановить создание ответа","остановить генерацию ответа","stop","остановить","stop generating","stop response","остановить генерацию","остановить ответ","остановить потоковую передачу","stop streaming","stop streaming response") || viewIdResourceName?.substringAfterLast('/')=="stop-button")
  }
- private fun Node.snapshot()=Composer(text?.toString().orEmpty(),hintText?.toString(),isShowingHintText,
-  bound?.pkg=="com.android.chrome",textSelectionStart,textSelectionEnd)
+ private fun Node.snapshot(chrome:Boolean=bound?.pkg=="com.android.chrome")=Composer(text?.toString().orEmpty(),hintText?.toString(),isShowingHintText,
+  chrome,textSelectionStart,textSelectionEnd)
  private fun Node.composerHint():Boolean {
   val id=viewIdResourceName?.substringAfterLast('/')
   val hint=(hintText ?: contentDescription ?: if(isShowingHintText)text else null)?.toString()?.lowercase(java.util.Locale.ROOT)
@@ -537,6 +552,42 @@ class AutomationAccessibility : AccessibilityService() {
    nativeScrollIdle.reset(android.os.SystemClock.elapsedRealtime())
   }
  }
+ /** Verify the former selection after an in-process Accessibility recreation.
+  * This never starts a session or acquires a new conversation. */
+ internal fun recoverAccessibilityBinding(){
+  if(!accessibilityLease.pending)return
+  val now=android.os.SystemClock.elapsedRealtime()
+  if(binding!=null || !OverlayService.panelServiceActive || OverlayService.automationRunning ||
+   preparingSend || awaitingDelivery || modelSwitchPending || modelGestureInFlight ||
+   !runCatching{accessEnabled() && android.provider.Settings.canDrawOverlays(this)}.getOrDefault(false)){
+   accessibilityLease.clear();return
+  }
+  val root=rootInActiveWindow
+  val address=root?.let{modelOrigin(it)}
+  val normal=root!=null && root.packageName?.toString()=="com.android.chrome" && trusted(root) &&
+   !getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked &&
+   getSystemService(android.os.PowerManager::class.java).isInteractive &&
+   ordinaryRecoveryForeground(root) && clearRecoveryComposer(root)
+  val stillSame=normal && rootInActiveWindow?.let{root!=null && it.key()==root.key() && trusted(it) && modelOrigin(it)==address}==true
+  val restored=accessibilityLease.observe(now,root?.key(),address,stillSame) ?: return
+  binding=restored
+  nativeScrollIdle.reset(now)
+  bindingEvent="восстановлена прежняя привязка после Accessibility"
+  OverlayService.panelTrace.record("previous idle selection restored")
+ }
+ private fun ordinaryRecoveryForeground(root:Node):Boolean {
+  val all=windows
+  val app=all.singleOrNull{it.type==Win.TYPE_APPLICATION && it.isActive && it.id==root.windowId} ?: return false
+  if(all.any{it.id!=app.id && (it.isActive || it.isFocused) && (it.type==Win.TYPE_SYSTEM || it.type==Win.TYPE_INPUT_METHOD || it.type==Win.TYPE_ACCESSIBILITY_OVERLAY)})return false
+  return ModelPickerControl.inspect(root)==null
+ }
+ private fun clearRecoveryComposer(root:Node):Boolean {
+  val tree=nodes(root)
+  if(tree.any{it.isVisibleToUser && it.generationControl()})return false
+  val editor=tree.filter{it.editor()}.singleOrNull() ?: return false
+  val sends=tree.filter{it.isVisibleToUser && it.sendControl()}
+  return sends.size<=1 && editor.snapshot(chrome=true).canPrepare(sends.size,sends.singleOrNull()?.isEnabled==false,editor.composerHint())
+ }
  /** Read-only gate for restoring a genuinely detached ordinary panel. No binding,
   * menu interaction, or message action is performed here. */
  internal fun normalChatForPanelRecovery():Boolean {
@@ -544,10 +595,7 @@ class AutomationAccessibility : AccessibilityService() {
   if(getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked ||
      !getSystemService(android.os.PowerManager::class.java).isInteractive)return false
   val root=targetRoot() ?: return false
-  val all=windows
-  val app=all.singleOrNull{it.type==Win.TYPE_APPLICATION && it.isActive && it.id==root.windowId} ?: return false
-  if(all.any{it.id!=app.id && (it.isActive || it.isFocused) && (it.type==Win.TYPE_SYSTEM || it.type==Win.TYPE_INPUT_METHOD || it.type==Win.TYPE_ACCESSIBILITY_OVERLAY)})return false
-  if(ModelPickerControl.inspect(root)!=null)return false
+  if(!ordinaryRecoveryForeground(root))return false
   val state=inspectChat()
   return state.ready && !state.generating && targetRoot()?.key()==root.key()
  }
