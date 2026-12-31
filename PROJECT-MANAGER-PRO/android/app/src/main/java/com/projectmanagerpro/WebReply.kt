@@ -1,7 +1,7 @@
 package com.projectmanagerpro
 
 /** Accessibility document order, not screen coordinates. No transcript is persisted. */
-data class WebPart(val text:String,val heading:Boolean=false,val button:Boolean=false,val actionable:Boolean=false,val structuralRole:String="")
+data class WebPart(val text:String,val heading:Boolean=false,val button:Boolean=false,val actionable:Boolean=false,val structuralRole:String="",val composerPrefixVerified:Boolean=false)
 
 private val userHeadings=setOf("you said","вы сказали","вы написали","вы")
 private val botHeadings=setOf("chatgpt said","chatgpt ответил","chatgpt сказал","chatgpt")
@@ -200,6 +200,46 @@ private fun standardCompletionIndex(body:List<WebPart>):Int {
  return standard
 }
 
+/** Manual-only tree projection. The path consists of child indices, never UI text or saved IDs. */
+internal data class ManualReplyPart(val part:WebPart,val path:List<Int>,val visible:Boolean=true,val actionVerified:Boolean=part.actionable)
+
+/** A previously unknown label may belong to the composer only when its action
+ * is a sibling of a verified composer action in a small, isolated common
+ * container containing the actual empty editor, Files and Dictate. No text
+ * matching, geometry guessing, transcript filtering or automatic send. */
+internal fun markManualComposerPrefix(projection:List<ManualReplyPart>):List<WebPart> {
+ val parts=projection.map{it.part}
+ val editors=parts.indices.filter{parts[it].structuralRole=="semantic-composer"}
+ val files=parts.indices.filter{parts[it].button&&parts[it].actionable&&actionLabel(parts[it].text) in addFiles}
+ val dictation=parts.indices.filter{parts[it].button&&parts[it].actionable&&actionLabel(parts[it].text) in dictateLabels}
+ if(editors.size!=1||files.size!=1||dictation.size!=1||files.single()>=dictation.single())return parts
+ val anchors=editors+files+dictation
+ if(anchors.any{!projection[it].visible}||(files+dictation).any{!projection[it].actionVerified})return parts
+ val scope=anchors.map{projection[it].path}.reduce{left,right->
+  left.take(left.zip(right).takeWhile{(a,b)->a==b}.size)
+ }
+ if(scope.isEmpty())return parts
+ val members=projection.indices.filter{projection[it].path.take(scope.size)==scope}
+ if(members.size !in 3..16 || members.last()-members.first()+1!=members.size)return parts
+ // Do not mistake a broad transcript ancestor for a composer container.
+ if(members.any{i->parts[i].let{it.heading||it.button&&(isReplyAction(it.text)||isPromptControl(listOf(it.text),it.actionable,null))}})return parts
+ val firstAnchor=anchors.minOrNull()!!
+ val prefix=members.filter{it<firstAnchor&&!parts[it].button&&normalized(parts[it].text).isNotBlank()}
+ val index=prefix.singleOrNull() ?: return parts
+ val item=parts[index]
+ // A plain leaf is not evidence. A child of a clickable action is allowed
+ // only when the action itself shares a parent with Files or Dictate.
+ fun actionPath(i:Int)=projection[i].path.let{path->
+  if(!parts[i].actionable&&parts[i].structuralRole=="дочерний узел действия")path.dropLast(1) else path
+ }
+ if(!projection[index].visible||!projection[index].actionVerified||(!item.actionable&&item.structuralRole!="дочерний узел действия"))return parts
+ val path=actionPath(index)
+ val parent=path.dropLast(1)
+ if(path.size<=scope.size||parent.take(scope.size)!=scope)return parts
+ if((files+dictation).none{i->projection[i].path.dropLast(1)==parent})return parts
+ return parts.mapIndexed{i,part->if(i==index)part.copy(composerPrefixVerified=true) else part}
+}
+
 internal fun semanticReplyCandidate(parts:List<WebPart>,native:AxReplyResult):AxReplyResult {
  fun result(state:String, target:String?=null,stamp:String?=null,extra:String="",fragment:String?=null)=
   AxReplyResult(state,target,native.panels,stamp,listOf(native.controls,extra).filter{it.isNotBlank()}.joinToString(" · "),fragment)
@@ -219,18 +259,28 @@ internal fun semanticReplyCandidate(parts:List<WebPart>,native:AxReplyResult):Ax
  // Require two distinct known composer actions near it, and reject unexplained
  // text before the composer zone. Everything here is manual advisory only.
  val tail=body.drop(end)
- fun unknown(p:WebPart)=p.heading||(!p.button&&normalized(p.text).isNotBlank()&&
-   actionLabel(p.text) !in footer&&!(p.actionable&&actionLabel(p.text) in chromeMenu))
  val editors=tail.indices.filter{tail[it].structuralRole=="semantic-composer"}
  val files=tail.indices.filter{tail[it].button&&tail[it].actionable&&actionLabel(tail[it].text) in addFiles}
  val dictation=tail.indices.filter{tail[it].button&&tail[it].actionable&&actionLabel(tail[it].text) in dictateLabels}
  val anchors=editors+files+dictation
  val start=if(editors.size==1&&files.size==1&&dictation.size==1&&
    files.single()<dictation.single()&&(anchors.maxOrNull()!! - anchors.minOrNull()!!) <= 16)anchors.minOrNull()!! else -1
- val composerBound=start>=1&&tail.take(start).none(::unknown)
- val firstUnknown=tail.indexOfFirst(::unknown)
+
+ fun verifiedPrefix(i:Int,p:WebPart)=start>=1&&i<start&&p.composerPrefixVerified&&!p.heading&&!p.button&&
+   (p.actionable||p.structuralRole=="дочерний узел действия")
+ fun unknown(i:Int,p:WebPart)=p.heading||(!p.button&&normalized(p.text).isNotBlank()&&
+   actionLabel(p.text) !in footer&&!(p.actionable&&actionLabel(p.text) in chromeMenu)&&!verifiedPrefix(i,p))
+ val composerBound=start>=1&&(0 until start).none{unknown(it,tail[it])}
+ val firstUnknown=tail.indices.firstOrNull{unknown(it,tail[it])} ?: -1
+ val unknownCategory=tail.getOrNull(firstUnknown)?.let{when{
+  it.heading->"heading"
+  it.actionable->"action"
+  it.structuralRole=="дочерний узел действия"->"action-child"
+  else->"plain"
+ }} ?: "none"
  val tailInfo=summary+" · редактор: "+editors.size+" · файлы: "+files.size+
-  " · диктовка: "+dictation.size+" · граница: "+start+" · неизвестный узел: "+firstUnknown
+  " · диктовка: "+dictation.size+" · граница: "+start+" · неизвестный узел: "+firstUnknown+
+  " · тип: "+unknownCategory+" · подтверждённый префикс: "+tail.indices.count{verifiedPrefix(it,tail[it])}
  val tailConfirmed=firstUnknown<0||composerBound
  val directive=terminalDirective(listOf(answer))
  val target=directive.target

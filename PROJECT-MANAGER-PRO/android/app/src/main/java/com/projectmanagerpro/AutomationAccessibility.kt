@@ -397,7 +397,7 @@ class AutomationAccessibility : AccessibilityService() {
  fun report():String {
   val current=foreground()
   val list=windows.take(8).joinToString{"#${it.id}/${it.type}"+(if(it.isActive)" A" else "")+(if(it.isFocused)" F" else "")}
-  return "Выбрано: ${bound ?: "—"}\nПривязка: ${bindingStatus()}\nСостояние привязки: $bindingEvent\nПанель: ${OverlayService.panelTrace.report()}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+modelDiagnostic+"\n"+scrollDiagnostic+"\n"+nativeReplyDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.joinToString("\n---\n")
+  return "Выбрано: ${bound ?: "—"}\nПривязка: ${bindingStatus()}\nСостояние привязки: $bindingEvent\nПанель: ${OverlayService.panelTrace.report()}\nАктивно: ${current?.key() ?: "—"}\nСобытие: ${recent ?: "—"}\nОкна: $list\n"+inspectChat().reason+"\n"+modelDiagnostic+"\n"+scrollDiagnostic+"\n"+nativeReplyDiagnostic+"\nПервая блокировка: "+firstReplyBlock.ifEmpty{"—"}+"\nПоследняя блокировка: "+lastReplyBlock.ifEmpty{"—"}+"\n"+replyHistory.report()
  }
  override fun onInterrupt() {cancelModelSelection()}
  override fun onDestroy(){OverlayService.panelTrace.record("accessibility destroyed");unbind();if(instance===this)instance=null;super.onDestroy()}
@@ -906,19 +906,15 @@ class AutomationAccessibility : AccessibilityService() {
  private var nativeReplyDiagnostic="Chrome: ещё не проверено"
  private var replyDiagnostic="Ответ ещё не проверен"
  private var replyStructure=""
- private val replyHistory=ArrayDeque<String>()
- private var lastReplySnapshot=""
+ private val replyHistory=ReplyDiagnosticTimeline()
  fun clearDiagnosticHistory(){
-  replyHistory.clear();firstReplyBlock="";lastReplyBlock="";lastReplySnapshot="";replyStructure="";promptEvidence="";completionEvidence=""
+  replyHistory.clear();firstReplyBlock="";lastReplyBlock="";replyStructure="";promptEvidence="";completionEvidence=""
   replyDiagnostic="Ответ ещё не проверен"
   nativeReplyDiagnostic="Chrome: ещё не проверено"
   scrollDiagnostic="Прокрутка ещё не проверена"
  }
  private fun recordReplySnapshot(value:String){
-  if(value==lastReplySnapshot)return
-  lastReplySnapshot=value
-  if(replyHistory.size>=40)replyHistory.removeFirst()
-  replyHistory.addLast(android.os.SystemClock.elapsedRealtime().toString()+" ms · "+value)
+  replyHistory.record(android.os.SystemClock.elapsedRealtime(),value)
  }
  private var firstReplyBlock=""
  private var lastReplyBlock=""
@@ -959,24 +955,30 @@ class AutomationAccessibility : AccessibilityService() {
  }
  /** Same semantic projection used by the legacy reader; no state mutation. */
  private fun semanticReplyParts(root:Node,verifiedEditor:Node?):List<WebPart>? {
-  val q=java.util.ArrayDeque<Node>();q.add(root)
-  val seen=hashSetOf<Node>();val parts=mutableListOf<WebPart>()
+  val q=java.util.ArrayDeque<Pair<Node,List<Int>>>();q.add(root to emptyList())
+  val seen=hashSetOf<Node>();val parts=mutableListOf<ManualReplyPart>()
   while(q.isNotEmpty()){
-   val n=q.removeFirst()
+   val (n,path)=q.removeFirst()
    if(!seen.add(n))continue
-   if(seen.size>TREE_LIMIT||n.windowId!=root.windowId)return null
+   if(seen.size>TREE_LIMIT||n.windowId!=root.windowId||path.size>64)return null
    if(n.isPassword)continue
    if(n.editor()||n.isEditable){
-    if(n==verifiedEditor&&n.editor())parts.add(WebPart("",structuralRole="semantic-composer"))
+    if(n==verifiedEditor&&n.editor())parts.add(ManualReplyPart(WebPart("",structuralRole="semantic-composer"),path,n.isVisibleToUser))
     continue
    }
    val id=n.viewIdResourceName?.substringAfterLast('/')?.lowercase(java.util.Locale.ROOT) ?: ""
    val classified=classifyReplyNode(n,root,id)
-   classified.part?.let{parts.add(it)}
+   classified.part?.let{part->
+    val parentAction=n.parent?.let{it.windowId==root.windowId&&it.isVisibleToUser&&it.isEnabled&&
+     it.canClick()&&!it.isEditable&&!it.isPassword}==true
+    val actionVerified=n.isVisibleToUser&&((n.canClick()&&n.isEnabled)||
+     (part.structuralRole=="дочерний узел действия"&&parentAction))
+    parts.add(ManualReplyPart(part,path,n.isVisibleToUser,actionVerified))
+   }
    if(classified.button)continue
-   for(i in n.childCount-1 downTo 0)q.addFirst(n.getChild(i) ?: return null)
+   for(i in n.childCount-1 downTo 0)q.addFirst((n.getChild(i) ?: return null) to (path+i))
   }
-  return parts
+  return markManualComposerPrefix(parts)
  }
  private fun answer(clearComposer:Boolean=false,baselineOnly:Boolean=false):String? {
   compactReply=false
