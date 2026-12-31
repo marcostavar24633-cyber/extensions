@@ -173,7 +173,7 @@ class MainActivity:Activity(){
  }
  private fun openPanel(){
   if(step()!=SetupStep.READY)return
-  if(startPanel()){
+  if(startPanel("SHOW_PANEL")){
    prefs.edit().putBoolean("startupBlocked",false).apply()
    finish()
   }else status.text="Android отклонил запуск панели. Проверьте ограничения работы в фоне."

@@ -537,6 +537,20 @@ class AutomationAccessibility : AccessibilityService() {
    nativeScrollIdle.reset(android.os.SystemClock.elapsedRealtime())
   }
  }
+ /** Read-only gate for restoring a genuinely detached ordinary panel. No binding,
+  * menu interaction, or message action is performed here. */
+ internal fun normalChatForPanelRecovery():Boolean {
+  if(OverlayService.automationRunning || preparingSend || awaitingDelivery || modelSwitchPending || modelGestureInFlight)return false
+  if(getSystemService(android.app.KeyguardManager::class.java).isKeyguardLocked ||
+     !getSystemService(android.os.PowerManager::class.java).isInteractive)return false
+  val root=targetRoot() ?: return false
+  val all=windows
+  val app=all.singleOrNull{it.type==Win.TYPE_APPLICATION && it.isActive && it.id==root.windowId} ?: return false
+  if(all.any{it.id!=app.id && (it.isActive || it.isFocused) && (it.type==Win.TYPE_SYSTEM || it.type==Win.TYPE_INPUT_METHOD || it.type==Win.TYPE_ACCESSIBILITY_OVERLAY)})return false
+  if(ModelPickerControl.inspect(root)!=null)return false
+  val state=inspectChat()
+  return state.ready && !state.generating && targetRoot()?.key()==root.key()
+ }
  /** Only the explicitly attached panel may follow the bound foreground chat.
   * Idle following is separate from the sending session; no gesture guesses. */
  internal fun followIdleChat(enabled:Boolean){
