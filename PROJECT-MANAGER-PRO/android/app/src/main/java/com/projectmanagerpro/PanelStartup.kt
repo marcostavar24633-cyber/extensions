@@ -12,8 +12,8 @@ internal fun Context.accessEnabled():Boolean {
   .any{ComponentName.unflattenFromString(it.id.orEmpty())==expected}
 }
 
-internal fun Context.startPanel():Boolean=try {
- startForegroundService(Intent(this,OverlayService::class.java))!=null
+internal fun Context.startPanel(action:String?=null):Boolean=try {
+ startForegroundService(Intent(this,OverlayService::class.java).setAction(action))!=null
 }catch(e:RuntimeException){false}
 
 class PanelStartup:BroadcastReceiver(){

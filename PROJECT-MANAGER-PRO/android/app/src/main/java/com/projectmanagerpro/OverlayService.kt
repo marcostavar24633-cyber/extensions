@@ -44,6 +44,7 @@ class OverlayService : Service() {
  override fun onBind(intent: Intent?): IBinder? = null
  override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
   if (intent?.action == "STOP") { closePanelService(); return START_NOT_STICKY }
+  if(panel?.isAttachedToWindow==false)panelAvailable=false
   if(intent?.action=="TILE_START" || intent?.action=="TILE_STOP"){
    val desired=intent.action=="TILE_START"
    if(panelAvailable && running!=desired)tileToggle?.invoke()
@@ -53,9 +54,17 @@ class OverlayService : Service() {
   val manager = getSystemService(NotificationManager::class.java)
   manager.createNotificationChannel(NotificationChannel("overlay", "Плавающая панель", NotificationManager.IMPORTANCE_LOW))
   val stop = PendingIntent.getService(this, 1, Intent(this, OverlayService::class.java).setAction("STOP"), PendingIntent.FLAG_IMMUTABLE)
-  startForeground(1, Notification.Builder(this,"overlay").setSmallIcon(android.R.drawable.ic_media_pause).setContentTitle("Project Manager Pro").setContentText("Плавающая панель активна").addAction(Notification.Action.Builder(null,"Закрыть",stop).build()).build())
+  val show=PendingIntent.getForegroundService(this,2,Intent(this,OverlayService::class.java).setAction("RESTORE_PANEL"),PendingIntent.FLAG_IMMUTABLE)
+  startForeground(1, Notification.Builder(this,"overlay").setSmallIcon(android.R.drawable.ic_media_pause).setContentTitle("AutoClick Pro").setContentText("Плавающая панель активна").setContentIntent(show).addAction(Notification.Action.Builder(null,"Восстановить панель",show).build()).addAction(Notification.Action.Builder(null,"Закрыть",stop).build()).build())
   if (!Settings.canDrawOverlays(this)) { closePanelService(); return START_NOT_STICKY }
   if(intent?.action=="PROJECT_REFRESH" && panel!=null)reloadProject()
+  // Only an explicit launch from our activity/non-exported service notification may rebuild a stale
+  // window. Background focus changes never override platform visibility.
+  if(panel!=null && (intent?.action=="RESTORE_PANEL" ||
+    intent?.action=="SHOW_PANEL" && panel?.let{it.parent==null || it.isAttachedToWindow && it.windowVisibility!=View.VISIBLE}==true)){
+   panelTrace.record("explicit panel recovery")
+   reloadProject("Восстановление панели")
+  }
   if (panel == null){
    explicitStop=false
    panelTrace.record(if(intent==null)"sticky start" else "explicit start")
@@ -69,14 +78,15 @@ class OverlayService : Service() {
  private fun dp(value:Int)= (value*resources.displayMetrics.density+0.5f).toInt()
  private fun buttonSurface(color:Int,radius:Int=10)=ProTheme.ripple(color,dp(radius))
  private fun surface(color:Int,radius:Int=16)=ProTheme.box(color,dp(radius),ProTheme.line)
- private fun reloadProject(){
+ private fun reloadProject(reason:String="Смена проекта"){
   cancelDeferredModel?.invoke()
   cancelDeferredModel=null
   stopIdleFollower()
-  engine?.stop("Смена проекта")
+  engine?.stop(reason)
   githubMonitor?.close()
-  panel?.let{wm.removeViewImmediate(it)}
-  panel=null
+  val old=panel
+  panel=null;panelAvailable=false
+  old?.takeIf{it.parent!=null}?.let{wm.removeViewImmediate(it)}
   showPanel()
  }
  private fun showPanel() {
@@ -84,9 +94,16 @@ class OverlayService : Service() {
   val prefs=projects.settings("overlay")
   wm = getSystemService(WINDOW_SERVICE) as WindowManager
   val contentWidth=PanelViewport.contentWidth(resources.displayMetrics.widthPixels,dp(312),dp(22))
+  var attachedOnce=false
+  var unexpectedlyDetached=false
+  val recovery=PanelWindowRecovery()
   val root = object:LinearLayout(this){
-   override fun onAttachedToWindow(){super.onAttachedToWindow();panelTrace.record("attached")}
-   override fun onDetachedFromWindow(){panelTrace.record("detached");super.onDetachedFromWindow()}
+   override fun onAttachedToWindow(){super.onAttachedToWindow();attachedOnce=true;panelTrace.record("attached")}
+   override fun onDetachedFromWindow(){
+    panelTrace.record("detached")
+    if(panel===this){unexpectedlyDetached=true;panelAvailable=false;refreshTile()}
+    super.onDetachedFromWindow()
+   }
    override fun onWindowVisibilityChanged(visibility:Int){
     super.onWindowVisibilityChanged(visibility)
     panelTrace.record(when(visibility){View.VISIBLE->"window visible";View.INVISIBLE->"window invisible";else->"window gone"})
@@ -575,6 +592,7 @@ class OverlayService : Service() {
     }
    }
    override fun attempt(command:String):SessionEngine.Result {
+    if(!panelAvailable || !root.isAttachedToWindow)return SessionEngine.Result.BLOCKED
     if(AutomationAccessibility.instance?.bound==null)return SessionEngine.Result.BLOCKED
     val service=AutomationAccessibility.instance ?: return SessionEngine.Result.BLOCKED
     if(service.preparingSend && scroll.visibility==View.VISIBLE){
@@ -1133,14 +1151,55 @@ class OverlayService : Service() {
   }
   wm.addView(root,params);panel=root;panelAvailable=true;refreshTile()
   stopIdleFollower()
+  var lossHandled=false
+  var recoveryEnded=false
   val ticker=object:Runnable{
    override fun run(){
-    if(!panelAvailable||panel!==root||!root.isAttachedToWindow)return
-    val enabled=scrollToggle.isChecked
+    if(panel!==root || explicitStop)return
+    if(!Settings.canDrawOverlays(this@OverlayService)){closePanelService();return}
     val service=AutomationAccessibility.instance
+    if(unexpectedlyDetached && !lossHandled){
+     lossHandled=true;panelAvailable=false;refreshTile()
+     panelTrace.record("panel lost · session stopped")
+     cancelDeferredModel?.invoke()
+     if(running)engine?.stop("Окно панели отсоединено · автоматизация остановлена")
+    }
+    if(!root.isAttachedToWindow){
+     // Initial WM attach is asynchronous; do not repair a never-attached window.
+     if(!attachedOnce){followHandler.postDelayed(this,500L);return}
+     // After the bounded recovery expires, only observe the attachment flag.
+     // A late system reattach is still recognized; there are no further addView calls.
+     if(recoveryEnded){followHandler.postDelayed(this,2000L);return}
+     val ordinaryChat=root.parent==null && !editing && !running && service?.normalChatForPanelRecovery()==true
+     when(recovery.observe(attached=false,allowed=true,normalChat=ordinaryChat)){
+      PanelWindowRecovery.Action.REATTACH->{
+       // Re-add an actually detached window with the same ordinary overlay
+       // type, permissions, position and view. Android may refuse or hide it.
+       try{
+        wm.addView(root,params)
+        panelTrace.record("detached panel reattach requested")
+       }catch(_:RuntimeException){panelTrace.record("detached panel reattach refused")}
+      }
+      PanelWindowRecovery.Action.STOP->{
+       recoveryEnded=true;panelTrace.record("panel recovery ended · reopen from notification")
+       followHandler.postDelayed(this,2000L);return
+      }
+      else->Unit
+     }
+     followHandler.postDelayed(this,500L);return
+    }
+    recovery.observe(attached=true,allowed=true,normalChat=false)
+    recoveryEnded=false
+    if(lossHandled){
+     lossHandled=false;unexpectedlyDetached=false
+     panelTrace.record("detached panel restored · stopped")
+    }
+    if(!panelAvailable){panelAvailable=true;refreshTile()}
+    // Attached-but-hidden windows are controlled by Android. Never re-add/show them.
+    val enabled=scrollToggle.isChecked
     service?.configureNativeScroll(enabled)
     service?.configureNativeScrollInterval(global.getInt("nativeScrollIntervalMs",NativeScrollCadence.DEFAULT_MS))
-    if(!editing && !running && root.isShown)service?.followIdleChat(enabled)
+    if(!editing && !running && root.isShown && root.windowVisibility==View.VISIBLE)service?.followIdleChat(enabled)
     followHandler.postDelayed(this,500L)
    }
   }
@@ -1154,6 +1213,10 @@ class OverlayService : Service() {
   // accidentally become eligible as a result of teardown.
   val service=AutomationAccessibility.instance
   if(explicitStop || !Settings.canDrawOverlays(this))service?.unbind() else service?.suspendPanelBinding()
-  cancelDeferredModel?.invoke();cancelDeferredModel=null;githubMonitor?.close();githubMonitor=null;panelAvailable=false;tileToggle=null;engine?.stop("");automationRunning=false;refreshTile();engine=null;panel?.let { wm.removeView(it) };panel=null;super.onDestroy()}
+  cancelDeferredModel?.invoke();cancelDeferredModel=null;githubMonitor?.close();githubMonitor=null;panelAvailable=false;tileToggle=null;engine?.stop("");automationRunning=false;refreshTile();engine=null
+  val old=panel;panel=null
+  old?.takeIf{it.parent!=null}?.let{wm.removeView(it)}
+  super.onDestroy()
+ }
 }
 
