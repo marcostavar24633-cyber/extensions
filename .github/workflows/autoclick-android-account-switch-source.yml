@@ -1,0 +1,34 @@
+name: AutoClick account switch source-only QA
+on:
+  push:
+    branches:
+      - codex/android-manual-account-switch-01jan
+permissions:
+  contents: read
+jobs:
+  source-only:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: PROJECT-MANAGER-PRO/android
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Compile, unit tests and lint (no APK assembly)
+        run: gradle --no-daemon testDebugUnitTest lintDebug
+      - name: Require no APK outputs
+        run: |
+          set -euo pipefail
+          if find app/build/outputs -name '*.apk' -print 2>/dev/null | grep -q .; then
+            echo "Unexpected APK output"
+            exit 1
+          fi

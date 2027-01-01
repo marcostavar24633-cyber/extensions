@@ -1,4 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<queries>
+ <package android:name="com.android.chrome"/>
+ <package android:name="org.mozilla.firefox"/>
+ <package android:name="com.google.android.gm"/>
+ <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
+</queries>
 <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
 <uses-permission android:name="android.permission.INTERNET"/>
 <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
@@ -9,6 +15,7 @@
 <receiver android:name=".PanelStartup" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter></receiver>
 <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/></provider>
 <activity android:name=".SettingsTransferActivity" android:exported="false"/>
+<activity android:name=".AccountMailActivity" android:exported="false" android:windowSoftInputMode="adjustResize"/>
 <activity android:name=".GitHubSettingsActivity" android:exported="false"/>
 <activity android:name=".UpdateActivity" android:exported="false"/>
 <activity android:name=".BrowserModelActivity" android:exported="false" android:configChanges="orientation|screenSize|keyboardHidden" android:windowSoftInputMode="adjustResize"/>

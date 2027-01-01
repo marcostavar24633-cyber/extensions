@@ -187,6 +187,149 @@ class OverlayService : Service() {
    queueLine.visibility=if(queueLine.text.isEmpty())View.GONE else View.VISIBLE
   }
   var editing=false
+  val accountLauncher=AccountLauncher(this)
+  val accountMail=AccountMailStore(this)
+  val accountCalibration=AccountCalibrationStore(this)
+  fun accountSurface(selected:Boolean=false)=android.graphics.drawable.RippleDrawable(
+   android.content.res.ColorStateList.valueOf(0x33e8bd72),
+   ProTheme.box(if(selected)ProTheme.amber else ProTheme.raised,dp(10),if(selected)null else ProTheme.line),
+   ProTheme.box(-1,dp(10)))
+  fun styleAccountButton(button:Button,selected:Boolean=false){
+   button.backgroundTintList=null;button.stateListAnimator=null
+   button.background=accountSurface(selected)
+   button.setTextColor(if(selected)ProTheme.ink else ProTheme.amber)
+   button.minHeight=dp(48);button.minimumHeight=dp(48)
+   button.minWidth=0;button.minimumWidth=0;button.isAllCaps=false
+   button.textSize=12f;button.setPadding(dp(4),0,dp(4),0)
+  }
+  val accountHeader=Button(this).apply{
+   text="Аккаунты ▾";isAllCaps=false;minHeight=dp(48);minimumHeight=dp(48)
+   styleAccountButton(this)
+  }
+  val accountRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+  val accountStatus=TextView(this).apply{setTextColor(ProTheme.muted);textSize=11f}
+  val slotButtons=mutableMapOf<AccountSwitchPolicy.Slot,Button>()
+  var accountMessage="Открытие приложений вручную"
+  var accountEvent=AccountSwitchDiagnostics.Event.IDLE
+  var requestedSlot:AccountSwitchPolicy.Slot?=null
+  fun renderAccounts(){
+   val active=AutomationAccessibility.instance?.observedBrowserPackage()
+   slotButtons.forEach{(slot,button)->
+    val observed=AccountSwitchPolicy.observed(slot,accountLauncher.pwa,active)
+    if(button.isSelected!=observed){
+     button.isSelected=observed
+     styleAccountButton(button,observed)
+    }
+   }
+   val observed=requestedSlot?.let{AccountSwitchPolicy.observed(it,accountLauncher.pwa,active)}==true
+   val next=if(observed)"Приложение открыто · аккаунт не проверяется" else accountMessage
+   if(accountStatus.text.toString()!=next)accountStatus.text=next
+  }
+  fun displayAccounts(){
+   val open=accountLauncher.expanded
+   accountHeader.text=if(open)"Аккаунты ▲" else "Аккаунты ▼"
+   accountRow.visibility=if(open)View.VISIBLE else View.GONE
+   accountStatus.visibility=accountRow.visibility
+  }
+  accountHeader.setOnClickListener{accountLauncher.expanded=!accountLauncher.expanded;displayAccounts()}
+  fun choosePwa(anchor:View){
+   val entries=runCatching{accountLauncher.candidates()}.getOrElse{
+    accountEvent=AccountSwitchDiagnostics.Event.PWA_QUERY_FAILED
+    accountMessage="Не удалось проверить PWA · повторите выбор вручную"
+    requestedSlot=null;renderAccounts();return
+   }
+   if(entries.isEmpty()){
+    accountEvent=AccountSwitchDiagnostics.Event.PWA_MISSING
+    accountMessage="Нет доступного WebAPK · установите PWA отдельного браузера"
+    requestedSlot=null;renderAccounts();return
+   }
+   val menu=PopupMenu(this,anchor)
+   entries.forEachIndexed{i,p->menu.menu.add(0,i+1,i,p.second+" · "+p.first)}
+   menu.setOnMenuItemClickListener{item->
+    val selected=entries.getOrNull(item.itemId-1) ?: return@setOnMenuItemClickListener false
+    if(accountLauncher.pwa!=selected.first && !accountCalibration.clear(AccountSwitchPolicy.Slot.PWA)){
+     accountMessage="Не удалось сбросить старый профиль PWA";renderAccounts();return@setOnMenuItemClickListener false
+    }
+    accountLauncher.pwa=selected.first
+    accountEvent=AccountSwitchDiagnostics.Event.PWA_SELECTED
+    requestedSlot=null;accountMessage="PWA выбрана · нажмите кнопку для открытия";renderAccounts();true
+   }
+   menu.show()
+  }
+  fun openAccount(slot:AccountSwitchPolicy.Slot,anchor:View){
+   if(editing){accountEvent=AccountSwitchDiagnostics.Event.EDITING;accountMessage="Завершите редактирование";requestedSlot=null;renderAccounts();return}
+   if(slot==AccountSwitchPolicy.Slot.PWA && accountLauncher.pwa==null){choosePwa(anchor);return}
+   val service=AutomationAccessibility.instance
+   val inFlight=service?.browserSwitchInFlight()==true
+   cancelDeferredModel?.invoke()
+   engine?.stop("Смена приложения · сессия остановлена")
+   AutomationAccessibility.manualBindingRequired=true
+   AutomationAccessibility.accessibilityLease.clear()
+   service?.cancelForBrowserSwitch()
+   requestedSlot=null
+   if(inFlight){
+    accountEvent=AccountSwitchDiagnostics.Event.BLOCKED_IN_FLIGHT
+    accountMessage="Проверьте предыдущую отправку или жест, затем нажмите снова"
+   }else if(accountLauncher.launch(slot)){
+    requestedSlot=slot
+    accountEvent=AccountSwitchDiagnostics.Event.LAUNCH_REQUESTED
+    accountMessage="Открытие запрошено · подтвердите приложение и чат"
+   }else{
+    accountEvent=AccountSwitchDiagnostics.Event.LAUNCH_REFUSED
+    accountMessage="Приложение недоступно · проверьте установку"
+   }
+   renderAccounts()
+  }
+  val accountSlots=listOf(AccountSwitchPolicy.Slot.PWA to "1 PWA",AccountSwitchPolicy.Slot.CHROME to "2 Chrome",AccountSwitchPolicy.Slot.FIREFOX to "3 Firefox")
+  for((slot,label) in accountSlots){
+   val button=Button(this).apply{
+    text=label;isAllCaps=false;minHeight=dp(48);minimumHeight=dp(48);minWidth=0;minimumWidth=0
+    textSize=12f;setPadding(dp(2),0,dp(2),0);contentDescription="Открыть "+label
+    styleAccountButton(this)
+    setOnClickListener{openAccount(slot,this)}
+    if(slot==AccountSwitchPolicy.Slot.PWA)setOnLongClickListener{choosePwa(this);true}
+   }
+   slotButtons[slot]=button
+   accountRow.addView(button,LinearLayout.LayoutParams(0,dp(48),1f))
+  }
+  val gmailButton=Button(this).apply{
+   text="Gmail";contentDescription="Почта аккаунтов";styleAccountButton(this)
+   setOnClickListener{
+    if(editing){Toast.makeText(this@OverlayService,"Завершите редактирование",Toast.LENGTH_SHORT).show();return@setOnClickListener}
+    val service=AutomationAccessibility.instance
+    val inFlight=service?.browserSwitchInFlight()==true
+    val foreground=runCatching{service?.observedBrowserPackage()}.getOrNull()
+    val slot=AccountSwitchPolicy.Slot.values().firstOrNull{AccountSwitchPolicy.observed(it,accountLauncher.pwa,foreground)}
+    cancelDeferredModel?.invoke()
+    engine?.stop("Открытие почты · сессия остановлена")
+    AutomationAccessibility.manualBindingRequired=true
+    AutomationAccessibility.accessibilityLease.clear()
+    service?.cancelForBrowserSwitch()
+    requestedSlot=null
+    if(inFlight){
+     accountEvent=AccountSwitchDiagnostics.Event.BLOCKED_IN_FLIGHT
+     accountMessage="Проверьте предыдущую отправку или жест, затем нажмите снова"
+     renderAccounts()
+     Toast.makeText(this@OverlayService,accountMessage,Toast.LENGTH_LONG).show()
+     return@setOnClickListener
+    }
+    try{
+     startActivity(Intent(this@OverlayService,AccountMailActivity::class.java)
+      .putExtra(AccountMailActivity.EXTRA_SLOT,slot?.name)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+     accountMessage="Почта · требуется ручная привязка чата"
+    }catch(_:RuntimeException){accountMessage="Не удалось открыть настройки почты"}
+    renderAccounts()
+   }
+  }
+  root.addView(LinearLayout(this).apply{
+   orientation=LinearLayout.HORIZONTAL
+   addView(accountHeader,LinearLayout.LayoutParams(0,dp(48),2f))
+   addView(gmailButton,LinearLayout.LayoutParams(0,dp(48),1f))
+  },LinearLayout.LayoutParams(contentWidth,-2))
+  root.addView(accountRow,LinearLayout.LayoutParams(contentWidth,-2))
+  root.addView(accountStatus,LinearLayout.LayoutParams(contentWidth,-2))
+  displayAccounts();renderAccounts()
   var keepPanelUnfocused=global.getBoolean("keepPanelUnfocused",false)
   val shortcuts=QuickSettings(prefs)
   val quickBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;visibility=if(shortcuts.visible)View.VISIBLE else View.GONE}
@@ -336,7 +479,7 @@ class OverlayService : Service() {
     candidate==null->"Повторить поиск окна"
     else->"Привязать · "+candidate
    }
-   diagnostic.text=service?.report() ?: "Служба не подключена"
+   diagnostic.text=(service?.report() ?: "Служба не подключена")+"\nАккаунты: "+accountStatus.text+" · PWA настроена="+(accountLauncher.pwa!=null)
   }
   target.setOnClickListener {
    val selected=candidate
@@ -456,6 +599,72 @@ class OverlayService : Service() {
    logTitle.text=message+" · "+header
    Toast.makeText(this,message+" · "+header,Toast.LENGTH_LONG).show()
   }
+  // Deliberately separate account diagnostics: no legacy text/URLs/identifiers, no gestures or network.
+  val accountDiagTitle=TextView(this).apply{text="Аккаунты · диагностика";textSize=13f}
+  val accountDiagSummary=TextView(this).apply{text="Не проверено";textSize=12f}
+  fun accountSnapshot():AccountSwitchDiagnostics {
+   val service=AutomationAccessibility.instance
+   val foreground=runCatching{service?.observedBrowserPackage()}.getOrNull()
+   val observed=AccountSwitchPolicy.Slot.values().firstOrNull{AccountSwitchPolicy.observed(it,accountLauncher.pwa,foreground)}
+   val binding=if(service==null)null else runCatching{service.bindingActive()}.getOrNull()
+   val gesture=if(service==null)null else runCatching{service.browserSwitchInFlight()}.getOrNull()
+   return AccountSwitchDiagnostics(
+    accountLauncher.availability(AccountSwitchPolicy.Slot.PWA),
+    accountLauncher.availability(AccountSwitchPolicy.Slot.CHROME),
+    accountLauncher.availability(AccountSwitchPolicy.Slot.FIREFOX),
+    observed,service!=null,Settings.canDrawOverlays(this),binding,gesture,running,
+    AutomationAccessibility.manualBindingRequired,accountEvent)
+  }
+  fun inspectAccounts():AccountSwitchDiagnostics{
+   val snapshot=accountSnapshot()
+   accountDiagSummary.text=snapshot.summary()+"\n"+accountMail.statusReport()+"\n"+accountCalibration.report(accountLauncher.pwa)
+   return snapshot
+  }
+  val accountCheck=Button(this).apply{text="Проверить всё";contentDescription="Проверить все функции переключения аккаунтов без действий";setOnClickListener{inspectAccounts()}}
+  val accountProblems=Button(this).apply{text="Проблемы";contentDescription="Копировать проблемы переключения аккаунтов";setOnClickListener{copyReport("UNIQUE ACCOUNT SWITCH",inspectAccounts().problems()+"\n"+accountMail.problems())}}
+  val accountFull=Button(this).apply{text="Полный отчёт";contentDescription="Копировать полный обезличенный отчёт переключения аккаунтов";setOnClickListener{copyReport("UNIQUE ACCOUNT SWITCH", "AutoClick Pro "+installedVersion+"\n"+inspectAccounts().report()+"\n"+accountMail.statusReport()+"\n"+accountMail.problems()+"\nСнимки калибровки (не разрешения)\n"+accountCalibration.report(accountLauncher.pwa))}}
+  logs.addView(accountDiagTitle)
+  logs.addView(accountCheck)
+  logs.addView(accountDiagSummary)
+  logs.addView(LinearLayout(this).apply{
+   orientation=LinearLayout.HORIZONTAL
+   addView(accountProblems,LinearLayout.LayoutParams(0,dp(48),1f))
+   addView(accountFull,LinearLayout.LayoutParams(0,dp(48),1f))
+  })
+  val calibrationTitle=TextView(this).apply{text="Калибровка браузеров";textSize=13f}
+  val calibrationSummary=TextView(this).apply{text=accountCalibration.report(accountLauncher.pwa);textSize=12f}
+  val calibrationButton=Button(this).apply{
+   text="Снять профиль"
+   contentDescription="Снять диагностический профиль активного браузера без нажатий и отправки"
+   setOnClickListener{
+    val service=AutomationAccessibility.instance
+    val foreground=runCatching{service?.observedBrowserPackage()}.getOrNull()
+    val slot=AccountSwitchPolicy.Slot.values().firstOrNull{AccountSwitchPolicy.observed(it,accountLauncher.pwa,foreground)}
+    if(slot==null || service==null){
+     calibrationSummary.text="Откройте нужный браузер · "+accountCalibration.report(accountLauncher.pwa)
+     return@setOnClickListener
+    }
+    val observed=runCatching{service.calibrateAccount(slot,accountLauncher.pwa)}
+     .getOrElse{AccountCalibration.rejected(AccountCalibration.Result.TREE_UNAVAILABLE)}
+    val expected=AccountSwitchPolicy.target(slot,accountLauncher.pwa)
+    val saved=observed.recordable() && expected!=null && accountCalibration.save(slot,expected,observed)
+    val status=if(saved)"Снимок сохранён" else if(observed.recordable())"Сохранение не удалось" else "Снимок не изменён"
+    calibrationSummary.text=status+" · "+slot.name+": "+observed.report()+"\n"+accountCalibration.report(accountLauncher.pwa)
+   }
+  }
+  val calibrationClear=Button(this).apply{
+   text="Сбросить снимки"
+   contentDescription="Сбросить все три диагностических снимка калибровки"
+   setOnClickListener{
+    val results=AccountSwitchPolicy.Slot.values().map{accountCalibration.clear(it)}
+    calibrationSummary.text=(if(results.all{it})"Снимки сброшены" else "Не все снимки сброшены")+"\n"+accountCalibration.report(accountLauncher.pwa)
+   }
+  }
+  val calibrationCopy=Button(this).apply{text="Копировать снимки";setOnClickListener{
+   copyReport("UNIQUE ACCOUNT SWITCH · снимки",accountCalibration.report(accountLauncher.pwa))
+  }}
+  logs.addView(calibrationTitle);logs.addView(calibrationSummary);logs.addView(calibrationCopy)
+  logs.addView(calibrationButton);logs.addView(calibrationClear)
   logs.addView(Button(this).apply{
    text="Скопировать журнал сессии"
    setOnClickListener{copyReport("AutoClick Pro",trace.export())}
@@ -1091,6 +1300,9 @@ class OverlayService : Service() {
    if(view is ViewGroup)for(i in 0 until view.childCount)style(view.getChildAt(i))
   }
   style(details);style(tabs)
+  accountDiagTitle.setTextColor(ProTheme.amber)
+  calibrationTitle.setTextColor(ProTheme.amber)
+  listOf(accountCheck,accountProblems,accountFull,calibrationButton,calibrationClear,calibrationCopy).forEach{styleAccountButton(it)}
   for(header in headers){
    header.gravity=Gravity.START or Gravity.CENTER_VERTICAL
    header.setPadding(dp(10),0,dp(8),0)
@@ -1122,6 +1334,16 @@ class OverlayService : Service() {
     if(panel!==root || explicitStop)return
     if(!Settings.canDrawOverlays(this@OverlayService)){closePanelService();return}
     val service=AutomationAccessibility.instance
+    val activeBrowser=service?.observedBrowserPackage()
+    if(AccountSwitchPolicy.changedBrowser(service?.bound?.pkg,activeBrowser)){
+     cancelDeferredModel?.invoke()
+     engine?.stop("Браузер изменился · сессия остановлена")
+     AutomationAccessibility.manualBindingRequired=true
+     service?.cancelForBrowserSwitch()
+     accountEvent=AccountSwitchDiagnostics.Event.BROWSER_CHANGED
+     requestedSlot=null;accountMessage="Браузер изменился · привяжите чат вручную"
+    }
+    renderAccounts()
     if(!editing && !running)service?.recoverAccessibilityBinding()
     else AutomationAccessibility.accessibilityLease.clear()
     if(unexpectedlyDetached && !lossHandled){
