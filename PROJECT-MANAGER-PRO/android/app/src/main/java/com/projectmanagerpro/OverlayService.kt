@@ -660,7 +660,10 @@ class OverlayService : Service() {
     calibrationSummary.text=(if(results.all{it})"Снимки сброшены" else "Не все снимки сброшены")+"\n"+accountCalibration.report(accountLauncher.pwa)
    }
   }
-  logs.addView(calibrationTitle);logs.addView(calibrationSummary)
+  val calibrationCopy=Button(this).apply{text="Копировать снимки";setOnClickListener{
+   copyReport("UNIQUE ACCOUNT SWITCH · снимки",accountCalibration.report(accountLauncher.pwa))
+  }}
+  logs.addView(calibrationTitle);logs.addView(calibrationSummary);logs.addView(calibrationCopy)
   logs.addView(calibrationButton);logs.addView(calibrationClear)
   logs.addView(Button(this).apply{
    text="Скопировать журнал сессии"
@@ -1299,7 +1302,7 @@ class OverlayService : Service() {
   style(details);style(tabs)
   accountDiagTitle.setTextColor(ProTheme.amber)
   calibrationTitle.setTextColor(ProTheme.amber)
-  listOf(accountCheck,accountProblems,accountFull,calibrationButton,calibrationClear).forEach{styleAccountButton(it)}
+  listOf(accountCheck,accountProblems,accountFull,calibrationButton,calibrationClear,calibrationCopy).forEach{styleAccountButton(it)}
   for(header in headers){
    header.gravity=Gravity.START or Gravity.CENTER_VERTICAL
    header.setPadding(dp(10),0,dp(8),0)

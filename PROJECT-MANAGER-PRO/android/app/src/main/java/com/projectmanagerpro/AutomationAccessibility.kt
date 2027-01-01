@@ -85,14 +85,27 @@ class AutomationAccessibility : AccessibilityService() {
   val matched=verified && address!=null && binding?.matches(identity,address)==true
   val editors=tree.count{it.editor()}
   val buttons=tree.count{it.isVisibleToUser && !it.isEditable && !it.isPassword && it.canClick()}
-  // Resource names are only counted, never exported or considered as origin proof.
-  val hints=tree.count{it.isVisibleToUser && it.packageName?.toString()==expected &&
-   it.viewIdResourceName?.substringAfterLast('/') in setOf("url_bar","mozac_browser_toolbar_url_view","mozac_browser_toolbar_edit_url_view")}
+  // Only fixed classifications leave this probe; no text or URL is saved or exported.
+  fun originEvidence(items:List<Node>):Pair<Int,AccountOriginEvidence>{
+   val candidates=items.filter{it.packageName?.toString()==expected &&
+    AccountOriginEvidence.control(slot,expected,it.viewIdResourceName)}
+   val item=candidates.singleOrNull()
+   val visible=item?.isVisibleToUser==true
+   val focused=item?.isFocused==true
+   val raw=if(visible && !focused && item?.isPassword==false)item?.text?.toString() else null
+   return candidates.size to AccountOriginEvidence.classify(candidates.size,visible,focused,raw)
+  }
+  val evidence=originEvidence(tree)
+  val hints=evidence.first
   val sends=if(verified)tree.count{it.sendButton()} else 0
   val finalRoot=rootInActiveWindow ?: return reject(AccountCalibration.Result.WINDOW_CHANGED)
   if(finalRoot.key()!=identity || (verified && (!trusted(finalRoot) || address!=modelOrigin(finalRoot))))
    return reject(AccountCalibration.Result.WINDOW_CHANGED)
+  val finalTree=nodes(finalRoot)
+  if(finalTree.isEmpty() || originEvidence(finalTree)!=evidence)
+   return reject(AccountCalibration.Result.WINDOW_CHANGED)
   return AccountCalibration.observe(slot,verified,matched,editors,buttons,hints,sends)
+   .withOriginEvidence(evidence.second)
  }
  internal fun cancelForBrowserSwitch(){
   unbind()

@@ -6,7 +6,12 @@ public final class AccountCalibration {
         ORIGIN_UNVERIFIED, BIND_REQUIRED, EDITOR_UNCERTAIN, OBSERVED }
     public final Result result;
     public final int editors, clickables, addressHints, sends;
+    public final AccountOriginEvidence origin;
     private AccountCalibration(Result result, int editors, int clickables, int addressHints, int sends) {
+        this(result,editors,clickables,addressHints,sends,AccountOriginEvidence.UNKNOWN);
+    }
+    private AccountCalibration(Result result,int editors,int clickables,int addressHints,int sends,AccountOriginEvidence origin){
+        this.origin=origin==null?AccountOriginEvidence.UNKNOWN:origin;
         this.result=result; this.editors=bounded(editors); this.clickables=bounded(clickables);
         this.addressHints=bounded(addressHints); this.sends=bounded(sends);
     }
@@ -39,6 +44,9 @@ public final class AccountCalibration {
             return value.recordable()?value:null;
         }catch(RuntimeException e){return null;}
     }
+    public AccountCalibration withOriginEvidence(AccountOriginEvidence evidence){
+        return new AccountCalibration(result,editors,clickables,addressHints,sends,evidence);
+    }
     public String label(){
         switch(result){
             case UNCONFIGURED:return "приложение не настроено";
@@ -55,6 +63,6 @@ public final class AccountCalibration {
         }
     }
     public String report(){
-        return label()+(recordable()?" · редакторы="+editors+", кнопки="+clickables+", признаки строки адреса="+addressHints+", отправка="+sends:"");
+        return label()+(recordable()?" · редакторы="+editors+", кнопки="+clickables+", признаки строки адреса="+addressHints+", отправка="+sends+", адрес: "+origin.label():"");
     }
 }

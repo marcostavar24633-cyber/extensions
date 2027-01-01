@@ -11,7 +11,7 @@ internal class AccountCalibrationStore(context:Context){
   return runCatching{
    prefs.edit().putString(key+"pkg",expected).putString(key+"result",result.result.name)
     .putInt(key+"editors",result.editors).putInt(key+"buttons",result.clickables)
-    .putInt(key+"address",result.addressHints).putInt(key+"send",result.sends).commit()
+    .putString(key+"originEvidence",result.origin.name).putInt(key+"address",result.addressHints).putInt(key+"send",result.sends).commit()
   }.getOrDefault(false)
  }
  fun read(slot:AccountSwitchPolicy.Slot,pwa:String?):AccountCalibration?=runCatching{
@@ -20,6 +20,7 @@ internal class AccountCalibrationStore(context:Context){
   if(prefs.getString(key+"pkg",null)!=target)return null
   AccountCalibration.restore(slot,prefs.getString(key+"result",null),
    prefs.getInt(key+"editors",0),prefs.getInt(key+"buttons",0),prefs.getInt(key+"address",0),prefs.getInt(key+"send",0))
+   ?.withOriginEvidence(AccountOriginEvidence.parse(prefs.getString(key+"originEvidence",null)))
  }.getOrNull()
  fun clear(slot:AccountSwitchPolicy.Slot):Boolean=runCatching{
   val prefix=slot.name+"."
