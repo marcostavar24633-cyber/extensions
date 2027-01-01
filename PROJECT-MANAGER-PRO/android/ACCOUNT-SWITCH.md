@@ -14,3 +14,6 @@ Existing native trust is intentionally unchanged: Chrome requires the visible, u
 
 ## Diagnostic and visual package
 The account controls use the existing graphite surfaces with a dedicated amber accent, 48dp touch targets, and accessible labels. In Diagnostics, check all account launcher capabilities, copy problems, or copy a complete redacted report. Availability is resolved launcher only; neither foreground package nor availability proves an authenticated account or trusted origin. No chat text, URLs, package identifiers, credentials or automatic actions are included in these new reports. PWA/Firefox automation remains gated.
+
+## Gmail shortcut
+A single 48dp Gmail button opens the internal mailbox editor (preselects only the observed browser slot). Three independent local email labels may be saved or cleared explicitly. The user selects a slot and opens the installed Gmail app, then manually chooses its mailbox. No Gmail/account API, OAuth, mail reading, sending, account switching, URI/email extra or credentials are used. The mailbox labels are excluded from Android backup and device transfer, and only counts/availability appear in account diagnostics. A pending action blocks opening the settings activity until checked; session and previous trust are cleared. Actual Gmail behavior needs physical QA.

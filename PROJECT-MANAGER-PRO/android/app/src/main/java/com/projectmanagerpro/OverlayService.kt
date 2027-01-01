@@ -188,6 +188,7 @@ class OverlayService : Service() {
   }
   var editing=false
   val accountLauncher=AccountLauncher(this)
+  val accountMail=AccountMailStore(this)
   fun accountSurface(selected:Boolean=false)=android.graphics.drawable.RippleDrawable(
    android.content.res.ColorStateList.valueOf(0x33e8bd72),
    ProTheme.box(if(selected)ProTheme.amber else ProTheme.raised,dp(10),if(selected)null else ProTheme.line),
@@ -287,7 +288,41 @@ class OverlayService : Service() {
    slotButtons[slot]=button
    accountRow.addView(button,LinearLayout.LayoutParams(0,dp(48),1f))
   }
-  root.addView(accountHeader,LinearLayout.LayoutParams(contentWidth,-2))
+  val gmailButton=Button(this).apply{
+   text="Gmail";contentDescription="Почта аккаунтов";styleAccountButton(this)
+   setOnClickListener{
+    if(editing){Toast.makeText(this@OverlayService,"Завершите редактирование",Toast.LENGTH_SHORT).show();return@setOnClickListener}
+    val service=AutomationAccessibility.instance
+    val inFlight=service?.browserSwitchInFlight()==true
+    val foreground=runCatching{service?.observedBrowserPackage()}.getOrNull()
+    val slot=AccountSwitchPolicy.Slot.values().firstOrNull{AccountSwitchPolicy.observed(it,accountLauncher.pwa,foreground)}
+    cancelDeferredModel?.invoke()
+    engine?.stop("Открытие почты · сессия остановлена")
+    AutomationAccessibility.manualBindingRequired=true
+    AutomationAccessibility.accessibilityLease.clear()
+    service?.cancelForBrowserSwitch()
+    requestedSlot=null
+    if(inFlight){
+     accountEvent=AccountSwitchDiagnostics.Event.BLOCKED_IN_FLIGHT
+     accountMessage="Проверьте предыдущую отправку или жест, затем нажмите снова"
+     renderAccounts()
+     Toast.makeText(this@OverlayService,accountMessage,Toast.LENGTH_LONG).show()
+     return@setOnClickListener
+    }
+    try{
+     startActivity(Intent(this@OverlayService,AccountMailActivity::class.java)
+      .putExtra(AccountMailActivity.EXTRA_SLOT,slot?.name)
+      .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+     accountMessage="Почта · требуется ручная привязка чата"
+    }catch(_:RuntimeException){accountMessage="Не удалось открыть настройки почты"}
+    renderAccounts()
+   }
+  }
+  root.addView(LinearLayout(this).apply{
+   orientation=LinearLayout.HORIZONTAL
+   addView(accountHeader,LinearLayout.LayoutParams(0,dp(48),2f))
+   addView(gmailButton,LinearLayout.LayoutParams(0,dp(48),1f))
+  },LinearLayout.LayoutParams(contentWidth,-2))
   root.addView(accountRow,LinearLayout.LayoutParams(contentWidth,-2))
   root.addView(accountStatus,LinearLayout.LayoutParams(contentWidth,-2))
   displayAccounts();renderAccounts()
@@ -578,12 +613,12 @@ class OverlayService : Service() {
   }
   fun inspectAccounts():AccountSwitchDiagnostics{
    val snapshot=accountSnapshot()
-   accountDiagSummary.text=snapshot.summary()
+   accountDiagSummary.text=snapshot.summary()+"\n"+accountMail.statusReport()
    return snapshot
   }
   val accountCheck=Button(this).apply{text="Проверить всё";contentDescription="Проверить все функции переключения аккаунтов без действий";setOnClickListener{inspectAccounts()}}
-  val accountProblems=Button(this).apply{text="Проблемы";contentDescription="Копировать проблемы переключения аккаунтов";setOnClickListener{copyReport("UNIQUE ACCOUNT SWITCH",inspectAccounts().problems())}}
-  val accountFull=Button(this).apply{text="Полный отчёт";contentDescription="Копировать полный обезличенный отчёт переключения аккаунтов";setOnClickListener{copyReport("UNIQUE ACCOUNT SWITCH", "AutoClick Pro "+installedVersion+"\n"+inspectAccounts().report())}}
+  val accountProblems=Button(this).apply{text="Проблемы";contentDescription="Копировать проблемы переключения аккаунтов";setOnClickListener{copyReport("UNIQUE ACCOUNT SWITCH",inspectAccounts().problems()+"\n"+accountMail.problems())}}
+  val accountFull=Button(this).apply{text="Полный отчёт";contentDescription="Копировать полный обезличенный отчёт переключения аккаунтов";setOnClickListener{copyReport("UNIQUE ACCOUNT SWITCH", "AutoClick Pro "+installedVersion+"\n"+inspectAccounts().report()+"\n"+accountMail.statusReport()+"\n"+accountMail.problems())}}
   logs.addView(accountDiagTitle)
   logs.addView(accountCheck)
   logs.addView(accountDiagSummary)
