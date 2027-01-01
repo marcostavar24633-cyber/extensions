@@ -187,6 +187,89 @@ class OverlayService : Service() {
    queueLine.visibility=if(queueLine.text.isEmpty())View.GONE else View.VISIBLE
   }
   var editing=false
+  val accountLauncher=AccountLauncher(this)
+  val accountHeader=Button(this).apply{
+   text="Аккаунты ▾";isAllCaps=false;minHeight=dp(48);minimumHeight=dp(48)
+   setTextColor(ProTheme.accent);background=buttonSurface(ProTheme.raised)
+  }
+  val accountRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+  val accountStatus=TextView(this).apply{setTextColor(ProTheme.muted);textSize=11f}
+  val slotButtons=mutableMapOf<AccountSwitchPolicy.Slot,Button>()
+  var accountMessage="Открытие приложений вручную"
+  var requestedSlot:AccountSwitchPolicy.Slot?=null
+  fun renderAccounts(){
+   val active=AutomationAccessibility.instance?.observedBrowserPackage()
+   slotButtons.forEach{(slot,button)->
+    val observed=AccountSwitchPolicy.observed(slot,accountLauncher.pwa,active)
+    if(button.isSelected!=observed){
+     button.isSelected=observed
+     button.background=buttonSurface(if(observed)ProTheme.accent else ProTheme.raised)
+     button.setTextColor(if(observed)ProTheme.ink else ProTheme.text)
+    }
+   }
+   val observed=requestedSlot?.let{AccountSwitchPolicy.observed(it,accountLauncher.pwa,active)}==true
+   val next=if(observed)"Приложение открыто · аккаунт не проверяется" else accountMessage
+   if(accountStatus.text.toString()!=next)accountStatus.text=next
+  }
+  fun displayAccounts(){
+   val open=accountLauncher.expanded
+   accountHeader.text=if(open)"Аккаунты ▲" else "Аккаунты ▼"
+   accountRow.visibility=if(open)View.VISIBLE else View.GONE
+   accountStatus.visibility=accountRow.visibility
+  }
+  accountHeader.setOnClickListener{accountLauncher.expanded=!accountLauncher.expanded;displayAccounts()}
+  fun choosePwa(anchor:View){
+   val entries=accountLauncher.candidates()
+   if(entries.isEmpty()){
+    accountMessage="Нет доступного WebAPK · установите PWA отдельного браузера"
+    requestedSlot=null;renderAccounts();return
+   }
+   val menu=PopupMenu(this,anchor)
+   entries.forEachIndexed{i,p->menu.menu.add(0,i+1,i,p.second+" · "+p.first)}
+   menu.setOnMenuItemClickListener{item->
+    val selected=entries.getOrNull(item.itemId-1) ?: return@setOnMenuItemClickListener false
+    accountLauncher.pwa=selected.first
+    requestedSlot=null;accountMessage="PWA выбрана · нажмите кнопку для открытия";renderAccounts();true
+   }
+   menu.show()
+  }
+  fun openAccount(slot:AccountSwitchPolicy.Slot,anchor:View){
+   if(editing){accountMessage="Завершите редактирование";requestedSlot=null;renderAccounts();return}
+   if(slot==AccountSwitchPolicy.Slot.PWA && accountLauncher.pwa==null){choosePwa(anchor);return}
+   val service=AutomationAccessibility.instance
+   val inFlight=service?.browserSwitchInFlight()==true
+   cancelDeferredModel?.invoke()
+   engine?.stop("Смена приложения · сессия остановлена")
+   AutomationAccessibility.manualBindingRequired=true
+   AutomationAccessibility.accessibilityLease.clear()
+   service?.cancelForBrowserSwitch()
+   requestedSlot=null
+   if(inFlight){
+    accountMessage="Проверьте предыдущую отправку или жест, затем нажмите снова"
+   }else if(accountLauncher.launch(slot)){
+    requestedSlot=slot
+    accountMessage="Открытие запрошено · подтвердите приложение и чат"
+   }else{
+    accountMessage="Приложение недоступно · проверьте установку"
+   }
+   renderAccounts()
+  }
+  val accountSlots=listOf(AccountSwitchPolicy.Slot.PWA to "1 PWA",AccountSwitchPolicy.Slot.CHROME to "2 Chrome",AccountSwitchPolicy.Slot.FIREFOX to "3 Firefox")
+  for((slot,label) in accountSlots){
+   val button=Button(this).apply{
+    text=label;isAllCaps=false;minHeight=dp(48);minimumHeight=dp(48);minWidth=0;minimumWidth=0
+    textSize=12f;setPadding(dp(2),0,dp(2),0);contentDescription="Открыть "+label
+    background=buttonSurface(ProTheme.raised);setTextColor(ProTheme.text)
+    setOnClickListener{openAccount(slot,this)}
+    if(slot==AccountSwitchPolicy.Slot.PWA)setOnLongClickListener{choosePwa(this);true}
+   }
+   slotButtons[slot]=button
+   accountRow.addView(button,LinearLayout.LayoutParams(0,dp(48),1f))
+  }
+  root.addView(accountHeader,LinearLayout.LayoutParams(contentWidth,-2))
+  root.addView(accountRow,LinearLayout.LayoutParams(contentWidth,-2))
+  root.addView(accountStatus,LinearLayout.LayoutParams(contentWidth,-2))
+  displayAccounts();renderAccounts()
   var keepPanelUnfocused=global.getBoolean("keepPanelUnfocused",false)
   val shortcuts=QuickSettings(prefs)
   val quickBar=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;visibility=if(shortcuts.visible)View.VISIBLE else View.GONE}
@@ -336,7 +419,7 @@ class OverlayService : Service() {
     candidate==null->"Повторить поиск окна"
     else->"Привязать · "+candidate
    }
-   diagnostic.text=service?.report() ?: "Служба не подключена"
+   diagnostic.text=(service?.report() ?: "Служба не подключена")+"\nАккаунты: "+accountStatus.text+" · PWA настроена="+(accountLauncher.pwa!=null)
   }
   target.setOnClickListener {
    val selected=candidate
@@ -1122,6 +1205,15 @@ class OverlayService : Service() {
     if(panel!==root || explicitStop)return
     if(!Settings.canDrawOverlays(this@OverlayService)){closePanelService();return}
     val service=AutomationAccessibility.instance
+    val activeBrowser=service?.observedBrowserPackage()
+    if(AccountSwitchPolicy.changedBrowser(service?.bound?.pkg,activeBrowser)){
+     cancelDeferredModel?.invoke()
+     engine?.stop("Браузер изменился · сессия остановлена")
+     AutomationAccessibility.manualBindingRequired=true
+     service?.cancelForBrowserSwitch()
+     requestedSlot=null;accountMessage="Браузер изменился · привяжите чат вручную"
+    }
+    renderAccounts()
     if(!editing && !running)service?.recoverAccessibilityBinding()
     else AutomationAccessibility.accessibilityLease.clear()
     if(unexpectedlyDetached && !lossHandled){

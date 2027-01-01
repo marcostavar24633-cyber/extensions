@@ -12,6 +12,7 @@ class AutomationAccessibility : AccessibilityService() {
   var instance: AutomationAccessibility? = null
    private set
   internal val accessibilityLease=AccessibilityBindingRecovery()
+  internal var manualBindingRequired=false
  }
  override fun onServiceConnected(){super.onServiceConnected();instance=this;OverlayService.panelTrace.record("accessibility connected")}
  private var recent:Target?=null
@@ -66,13 +67,19 @@ class AutomationAccessibility : AccessibilityService() {
   return (if(focused.isEmpty())apps else focused).singleOrNull()?.root
  }
  fun discover():Target?=foreground()?.key()?.takeIf{it.supported}
+ internal fun observedBrowserPackage():String? = rootInActiveWindow?.packageName?.toString()?.takeIf(AccountSwitchPolicy::browserPackage)
+ internal fun browserSwitchInFlight()=modelGestureInFlight || sendGestureInFlight || preparingSend || awaitingDelivery
+ internal fun cancelForBrowserSwitch(){
+  unbind()
+  clearSession()
+ }
  /** On first explicit action only; an existing selection is never silently replaced. */
  fun bindForegroundForAction():Boolean=ensureBoundForAction(true)
  fun ensureBoundForAction(autoBind:Boolean):Boolean {
   val root=foreground() ?: return false
   if(!trusted(root))return false
   val target=root.key()
-  val previous=binding ?: return autoBind && bind(target)
+  val previous=binding ?: return autoBind && !manualBindingRequired && bind(target)
   if(previous.matches(target,modelOrigin(root)))return true
   // Rebind a recreated window only while idle, never during a staged/uncertain send.
   val restored=previous.restore(target,modelOrigin(root),
@@ -84,7 +91,7 @@ class AutomationAccessibility : AccessibilityService() {
   return true
  }
  fun bind(target:Target):Boolean {
-  if(OverlayService.automationRunning || preparingSend || awaitingDelivery || modelGestureInFlight)return false
+  if(OverlayService.automationRunning || preparingSend || awaitingDelivery || modelGestureInFlight || sendGestureInFlight)return false
   val root=foreground() ?: return false
   if(root.key()!=target || !trusted(root))return false
   val selected=ChatBinding.capture(target,modelOrigin(root)) ?: return false
@@ -93,6 +100,7 @@ class AutomationAccessibility : AccessibilityService() {
   panelLease.clear()
   accessibilityLease.clear()
   binding=selected
+  manualBindingRequired=false
   nativeScrollIdle.reset(android.os.SystemClock.elapsedRealtime())
   bindingEvent="явная привязка"
   return true
@@ -152,7 +160,7 @@ class AutomationAccessibility : AccessibilityService() {
  }
  internal fun selectSolLevel(requested:SolLevel,onResult:(String)->Unit,openMenu:Boolean=true,panelBounds:()->ModelBounds?={null},requestAllowed:()->Boolean={true}) {
   fun reject(message:String){modelDiagnostic=message;onResult(message)}
-  if(modelSwitchPending || modelGestureInFlight || preparingSend || awaitingDelivery || OverlayService.automationRunning){
+  if(modelSwitchPending || modelGestureInFlight || sendGestureInFlight || preparingSend || awaitingDelivery || OverlayService.automationRunning){
    reject("Модель: остановите сессию или отмените ожидающий выбор");return
   }
   val state=inspectChat()
@@ -719,6 +727,7 @@ class AutomationAccessibility : AccessibilityService() {
  private var preparedButton:Node?=null
  private var preparedBounds:TapBounds?=null
  private var gestureToken=0L
+ private var sendGestureInFlight=false
  private var cancelled=false
  private var clickObserved=false
  private var dispatchTime=Long.MAX_VALUE
@@ -742,6 +751,7 @@ class AutomationAccessibility : AccessibilityService() {
  fun resetPending(){replyRefresh.reset();scrollPlan.reset();gestureToken++;cancelled=false;preparedBounds=null;route="Кнопка";requestedFocus=null;manual=false;preparedButton=null;dispatchTime=Long.MAX_VALUE;clickObserved=false;progress=null;clickedText=null;pendingWindow=null;staged=null;stagedEditor=null}
  internal fun attempt(command:String,manualSend:Boolean=false,shortcut:Boolean=false,panel:TapBounds?=null):SessionEngine.Result {
   progress=null
+  if(sendGestureInFlight && pendingWindow==null)return SessionEngine.Result.BLOCKED
   pendingWindow?.let { window ->
    if(cancelled)return fail("Android отменил касание. Повтор отключён")
    val current=targetRoot() ?: return SessionEngine.Result.UNCERTAIN
@@ -939,15 +949,18 @@ class AutomationAccessibility : AccessibilityService() {
   pendingWindow=window;pendingSince=android.os.SystemClock.elapsedRealtime()
   dispatchTime=android.os.SystemClock.uptimeMillis()
   route="Касание запрошено"
+  sendGestureInFlight=true
   val accepted=dispatchGesture(gesture,object:GestureResultCallback(){
    override fun onCompleted(gestureDescription:GestureDescription){
+    sendGestureInFlight=false
     if(gestureToken==token){route="Касание выполнено";refreshAfterAction=true}
    }
    override fun onCancelled(gestureDescription:GestureDescription){
+    sendGestureInFlight=false
     if(gestureToken==token)cancelled=true
    }
   },null)
-  if(!accepted)return fail("Android отклонил касание. Проверьте службу специальных возможностей")
+  if(!accepted){sendGestureInFlight=false;return fail("Android отклонил касание. Проверьте службу специальных возможностей")}
   progress="Одно касание · ждём подтверждение"
   return SessionEngine.Result.WAIT
  }
