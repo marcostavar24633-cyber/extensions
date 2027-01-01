@@ -189,6 +189,7 @@ class OverlayService : Service() {
   var editing=false
   val accountLauncher=AccountLauncher(this)
   val accountMail=AccountMailStore(this)
+  val accountCalibration=AccountCalibrationStore(this)
   fun accountSurface(selected:Boolean=false)=android.graphics.drawable.RippleDrawable(
    android.content.res.ColorStateList.valueOf(0x33e8bd72),
    ProTheme.box(if(selected)ProTheme.amber else ProTheme.raised,dp(10),if(selected)null else ProTheme.line),
@@ -246,6 +247,9 @@ class OverlayService : Service() {
    entries.forEachIndexed{i,p->menu.menu.add(0,i+1,i,p.second+" · "+p.first)}
    menu.setOnMenuItemClickListener{item->
     val selected=entries.getOrNull(item.itemId-1) ?: return@setOnMenuItemClickListener false
+    if(accountLauncher.pwa!=selected.first && !accountCalibration.clear(AccountSwitchPolicy.Slot.PWA)){
+     accountMessage="Не удалось сбросить старый профиль PWA";renderAccounts();return@setOnMenuItemClickListener false
+    }
     accountLauncher.pwa=selected.first
     accountEvent=AccountSwitchDiagnostics.Event.PWA_SELECTED
     requestedSlot=null;accountMessage="PWA выбрана · нажмите кнопку для открытия";renderAccounts();true
@@ -613,12 +617,12 @@ class OverlayService : Service() {
   }
   fun inspectAccounts():AccountSwitchDiagnostics{
    val snapshot=accountSnapshot()
-   accountDiagSummary.text=snapshot.summary()+"\n"+accountMail.statusReport()
+   accountDiagSummary.text=snapshot.summary()+"\n"+accountMail.statusReport()+"\n"+accountCalibration.report(accountLauncher.pwa)
    return snapshot
   }
   val accountCheck=Button(this).apply{text="Проверить всё";contentDescription="Проверить все функции переключения аккаунтов без действий";setOnClickListener{inspectAccounts()}}
   val accountProblems=Button(this).apply{text="Проблемы";contentDescription="Копировать проблемы переключения аккаунтов";setOnClickListener{copyReport("UNIQUE ACCOUNT SWITCH",inspectAccounts().problems()+"\n"+accountMail.problems())}}
-  val accountFull=Button(this).apply{text="Полный отчёт";contentDescription="Копировать полный обезличенный отчёт переключения аккаунтов";setOnClickListener{copyReport("UNIQUE ACCOUNT SWITCH", "AutoClick Pro "+installedVersion+"\n"+inspectAccounts().report()+"\n"+accountMail.statusReport()+"\n"+accountMail.problems())}}
+  val accountFull=Button(this).apply{text="Полный отчёт";contentDescription="Копировать полный обезличенный отчёт переключения аккаунтов";setOnClickListener{copyReport("UNIQUE ACCOUNT SWITCH", "AutoClick Pro "+installedVersion+"\n"+inspectAccounts().report()+"\n"+accountMail.statusReport()+"\n"+accountMail.problems()+"\nСнимки калибровки (не разрешения)\n"+accountCalibration.report(accountLauncher.pwa))}}
   logs.addView(accountDiagTitle)
   logs.addView(accountCheck)
   logs.addView(accountDiagSummary)
@@ -627,6 +631,37 @@ class OverlayService : Service() {
    addView(accountProblems,LinearLayout.LayoutParams(0,dp(48),1f))
    addView(accountFull,LinearLayout.LayoutParams(0,dp(48),1f))
   })
+  val calibrationTitle=TextView(this).apply{text="Калибровка браузеров";textSize=13f}
+  val calibrationSummary=TextView(this).apply{text=accountCalibration.report(accountLauncher.pwa);textSize=12f}
+  val calibrationButton=Button(this).apply{
+   text="Снять профиль"
+   contentDescription="Снять диагностический профиль активного браузера без нажатий и отправки"
+   setOnClickListener{
+    val service=AutomationAccessibility.instance
+    val foreground=runCatching{service?.observedBrowserPackage()}.getOrNull()
+    val slot=AccountSwitchPolicy.Slot.values().firstOrNull{AccountSwitchPolicy.observed(it,accountLauncher.pwa,foreground)}
+    if(slot==null || service==null){
+     calibrationSummary.text="Откройте нужный браузер · "+accountCalibration.report(accountLauncher.pwa)
+     return@setOnClickListener
+    }
+    val observed=runCatching{service.calibrateAccount(slot,accountLauncher.pwa)}
+     .getOrElse{AccountCalibration.rejected(AccountCalibration.Result.TREE_UNAVAILABLE)}
+    val expected=AccountSwitchPolicy.target(slot,accountLauncher.pwa)
+    val saved=observed.recordable() && expected!=null && accountCalibration.save(slot,expected,observed)
+    val status=if(saved)"Снимок сохранён" else if(observed.recordable())"Сохранение не удалось" else "Снимок не изменён"
+    calibrationSummary.text=status+" · "+slot.name+": "+observed.report()+"\n"+accountCalibration.report(accountLauncher.pwa)
+   }
+  }
+  val calibrationClear=Button(this).apply{
+   text="Сбросить снимки"
+   contentDescription="Сбросить все три диагностических снимка калибровки"
+   setOnClickListener{
+    val results=AccountSwitchPolicy.Slot.values().map{accountCalibration.clear(it)}
+    calibrationSummary.text=(if(results.all{it})"Снимки сброшены" else "Не все снимки сброшены")+"\n"+accountCalibration.report(accountLauncher.pwa)
+   }
+  }
+  logs.addView(calibrationTitle);logs.addView(calibrationSummary)
+  logs.addView(calibrationButton);logs.addView(calibrationClear)
   logs.addView(Button(this).apply{
    text="Скопировать журнал сессии"
    setOnClickListener{copyReport("AutoClick Pro",trace.export())}
@@ -1263,7 +1298,8 @@ class OverlayService : Service() {
   }
   style(details);style(tabs)
   accountDiagTitle.setTextColor(ProTheme.amber)
-  listOf(accountCheck,accountProblems,accountFull).forEach{styleAccountButton(it)}
+  calibrationTitle.setTextColor(ProTheme.amber)
+  listOf(accountCheck,accountProblems,accountFull,calibrationButton,calibrationClear).forEach{styleAccountButton(it)}
   for(header in headers){
    header.gravity=Gravity.START or Gravity.CENTER_VERTICAL
    header.setPadding(dp(10),0,dp(8),0)

@@ -69,6 +69,31 @@ class AutomationAccessibility : AccessibilityService() {
  fun discover():Target?=foreground()?.key()?.takeIf{it.supported}
  internal fun observedBrowserPackage():String? = rootInActiveWindow?.packageName?.toString()?.takeIf(AccountSwitchPolicy::browserPackage)
  internal fun browserSwitchInFlight()=modelGestureInFlight || sendGestureInFlight || preparingSend || awaitingDelivery
+ /** A manual, bounded, read-only snapshot. Never mutates the selected ChatBinding or enables input. */
+ internal fun calibrateAccount(slot:AccountSwitchPolicy.Slot,pwa:String?):AccountCalibration{
+  fun reject(value:AccountCalibration.Result)=AccountCalibration.rejected(value)
+  val expected=AccountSwitchPolicy.target(slot,pwa) ?: return reject(AccountCalibration.Result.UNCONFIGURED)
+  if(OverlayService.automationRunning || browserSwitchInFlight() || modelSwitchPending)
+   return reject(AccountCalibration.Result.BUSY)
+  val root=rootInActiveWindow ?: return reject(AccountCalibration.Result.NO_WINDOW)
+  if(root.packageName?.toString()!=expected)return reject(AccountCalibration.Result.WRONG_WINDOW)
+  val identity=root.key()
+  val tree=nodes(root)
+  if(tree.isEmpty())return reject(AccountCalibration.Result.TREE_UNAVAILABLE)
+  val verified=slot==AccountSwitchPolicy.Slot.CHROME && trusted(root)
+  val address=if(verified)modelOrigin(root) else null
+  val matched=verified && address!=null && binding?.matches(identity,address)==true
+  val editors=tree.count{it.editor()}
+  val buttons=tree.count{it.isVisibleToUser && !it.isEditable && !it.isPassword && it.canClick()}
+  // Resource names are only counted, never exported or considered as origin proof.
+  val hints=tree.count{it.isVisibleToUser && it.packageName?.toString()==expected &&
+   it.viewIdResourceName?.substringAfterLast('/') in setOf("url_bar","mozac_browser_toolbar_url_view","mozac_browser_toolbar_edit_url_view")}
+  val sends=if(verified)tree.count{it.sendButton()} else 0
+  val finalRoot=rootInActiveWindow ?: return reject(AccountCalibration.Result.WINDOW_CHANGED)
+  if(finalRoot.key()!=identity || (verified && (!trusted(finalRoot) || address!=modelOrigin(finalRoot))))
+   return reject(AccountCalibration.Result.WINDOW_CHANGED)
+  return AccountCalibration.observe(slot,verified,matched,editors,buttons,hints,sends)
+ }
  internal fun cancelForBrowserSwitch(){
   unbind()
   clearSession()
