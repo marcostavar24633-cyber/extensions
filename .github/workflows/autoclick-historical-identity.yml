@@ -1,0 +1,67 @@
+name: Historical Android APK identity only
+on:
+  pull_request:
+    paths:
+      - '.github/workflows/autoclick-historical-identity.yml'
+permissions: {}
+jobs:
+  public-baseline:
+    if: github.repository == 'marcostavar24633-cyber/extensions' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Verify public historical APK on standard hosted runner (no signing)
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}/build-tools/35.0.0"
+          test -x "$sdk/aapt"
+          test -x "$sdk/apksigner"
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          python3 - "$tmp/historical.apk" <<'PY'
+          import hashlib, pathlib, sys, urllib.request, urllib.parse
+          url = 'https://github.com/marcostavar24633-cyber/extensions/releases/download/android-689/project-manager-pro-689.apk'
+          hosts = {'github.com', 'release-assets.githubusercontent.com', 'objects.githubusercontent.com'}
+          def allowed(url):
+              u = urllib.parse.urlparse(url)
+              return u.scheme == 'https' and u.hostname in hosts and u.username is None and u.password is None and u.port in (None, 443)
+          class Redirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self, req, fp, code, msg, headers, newurl):
+                  if not allowed(newurl):
+                      raise ValueError('redirect rejected')
+                  return super().redirect_request(req, fp, code, msg, headers, newurl)
+          try:
+              with urllib.request.build_opener(Redirect()).open(urllib.request.Request(url, headers={'User-Agent':'AutoClick-Baseline-QA'}), timeout=60) as res:
+                  if not allowed(res.geturl()):
+                      raise ValueError('origin rejected')
+                  data = res.read(10_000_001)
+              if not 0 < len(data) <= 10_000_000:
+                  raise ValueError('size rejected')
+              if hashlib.sha256(data).hexdigest() != 'd236ca11c42f74c0d11f78cd5a293af40764b34ba71d40ec7a73e41acf44d991':
+                  raise ValueError('digest rejected')
+              pathlib.Path(sys.argv[1]).write_bytes(data)
+          except Exception as exc:
+              raise SystemExit('Historical public APK download/check failed: ' + type(exc).__name__)
+          print('Historical APK SHA-256 verified')
+          PY
+          "$sdk/apksigner" verify --verbose --print-certs "$tmp/historical.apk" > "$tmp/sign.txt"
+          "$sdk/aapt" dump badging "$tmp/historical.apk" > "$tmp/app.txt"
+          python3 - "$tmp" <<'PY'
+          import pathlib, re, sys, hashlib
+          root = pathlib.Path(sys.argv[1])
+          cert = (root / 'sign.txt').read_text(encoding='utf-8')
+          signers = re.findall(r'^Number of signers:\s*(\d+)\s*$', cert, re.M)
+          hashes = re.findall(r'^Signer #(\d+) certificate SHA-256 digest:\s*([0-9a-fA-F]{64})\s*$', cert, re.M)
+          if signers != ['1'] or [(i, h.lower()) for i, h in hashes] != [('1', 'e345ad575302b506cf90987693f865fad74d2be83c56f2fad6ab487851546390')]:
+              raise SystemExit('Historical certificate or signer count mismatch')
+          app = (root / 'app.txt').read_text(encoding='utf-8')
+          package = re.search(r"^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'", app, re.M)
+          if not package or package.groups() != ('com.projectmanagerpro.compat', '689', '0.1.689'):
+              raise SystemExit('Historical package/version mismatch')
+          if hashlib.sha256((root / 'historical.apk').read_bytes()).hexdigest() != 'd236ca11c42f74c0d11f78cd5a293af40764b34ba71d40ec7a73e41acf44d991':
+              raise SystemExit('Historical file changed during inspection')
+          print('PASS: historical Android 689 exact package, version, SHA-256 and one certificate')
+          print('Certificate SHA256: e345ad575302b506cf90987693f865fad74d2be83c56f2fad6ab487851546390')
+          print('Original key restore: NOT VERIFIED; production release: BLOCKED')
+          PY
