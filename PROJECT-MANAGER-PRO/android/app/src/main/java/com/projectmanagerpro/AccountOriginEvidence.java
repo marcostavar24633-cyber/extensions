@@ -19,6 +19,7 @@ public enum AccountOriginEvidence {
         if(slot==AccountSwitchPolicy.Slot.FIREFOX)
             return (expected+":id/mozac_browser_toolbar_url_view").equals(resource)
                 || (expected+":id/mozac_browser_toolbar_edit_url_view").equals(resource);
+        // Chromium address resource is a diagnostic hint only, including Edge.
         return (expected+":id/url_bar").equals(resource);
     }
     private static boolean exact(String raw){

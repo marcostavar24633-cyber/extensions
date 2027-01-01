@@ -19,12 +19,14 @@ public class AccountOriginEvidenceTest {
   assertEquals(UNKNOWN,parse(null));assertEquals(UNKNOWN,parse("bad"));
  }
  @Test public void evidenceDoesNotGrantTrust(){
-  for(AccountSwitchPolicy.Slot slot:new AccountSwitchPolicy.Slot[]{AccountSwitchPolicy.Slot.PWA,AccountSwitchPolicy.Slot.FIREFOX}){
+  for(AccountSwitchPolicy.Slot slot:AccountSwitchPolicy.Slot.values()){
    AccountCalibration c=AccountCalibration.observe(slot,true,true,1,1,1,1).withOriginEvidence(EXACT_HTTPS);
    assertEquals(AccountCalibration.Result.ORIGIN_UNVERIFIED,c.result);assertEquals(0,c.sends);
   }
-  assertFalse(control(AccountSwitchPolicy.Slot.CHROME,"com.android.chrome","evil:id/url_bar"));
+  assertFalse(control(AccountSwitchPolicy.Slot.EDGE,"com.android.chrome","com.android.chrome:id/url_bar"));
+  assertFalse(control(AccountSwitchPolicy.Slot.EDGE,"com.microsoft.emmx","evil:id/url_bar"));
+  assertTrue(control(AccountSwitchPolicy.Slot.EDGE,"com.microsoft.emmx","com.microsoft.emmx:id/url_bar"));
   assertTrue(control(AccountSwitchPolicy.Slot.FIREFOX,"org.mozilla.firefox","org.mozilla.firefox:id/mozac_browser_toolbar_url_view"));
-  assertEquals(UNKNOWN,AccountCalibration.restore(AccountSwitchPolicy.Slot.CHROME,"OBSERVED",1,1,1,1).origin);
+  assertEquals(UNKNOWN,AccountCalibration.restore(AccountSwitchPolicy.Slot.EDGE,"ORIGIN_UNVERIFIED",1,1,1,0).origin);
  }
 }

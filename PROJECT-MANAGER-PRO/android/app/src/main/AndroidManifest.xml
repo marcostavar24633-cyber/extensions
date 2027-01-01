@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 <queries>
  <package android:name="com.android.chrome"/>
+ <package android:name="com.microsoft.emmx"/>
  <package android:name="org.mozilla.firefox"/>
  <package android:name="com.google.android.gm"/>
  <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>

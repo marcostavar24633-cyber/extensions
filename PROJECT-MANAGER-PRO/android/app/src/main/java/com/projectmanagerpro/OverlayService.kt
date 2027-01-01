@@ -280,7 +280,7 @@ class OverlayService : Service() {
    }
    renderAccounts()
   }
-  val accountSlots=listOf(AccountSwitchPolicy.Slot.PWA to "1 PWA",AccountSwitchPolicy.Slot.CHROME to "2 Chrome",AccountSwitchPolicy.Slot.FIREFOX to "3 Firefox")
+  val accountSlots=AccountSwitchPolicy.Slot.values().map{it to it.numberedLabel()}
   for((slot,label) in accountSlots){
    val button=Button(this).apply{
     text=label;isAllCaps=false;minHeight=dp(48);minimumHeight=dp(48);minWidth=0;minimumWidth=0
@@ -610,7 +610,7 @@ class OverlayService : Service() {
    val gesture=if(service==null)null else runCatching{service.browserSwitchInFlight()}.getOrNull()
    return AccountSwitchDiagnostics(
     accountLauncher.availability(AccountSwitchPolicy.Slot.PWA),
-    accountLauncher.availability(AccountSwitchPolicy.Slot.CHROME),
+    accountLauncher.availability(AccountSwitchPolicy.Slot.EDGE),
     accountLauncher.availability(AccountSwitchPolicy.Slot.FIREFOX),
     observed,service!=null,Settings.canDrawOverlays(this),binding,gesture,running,
     AutomationAccessibility.manualBindingRequired,accountEvent)
