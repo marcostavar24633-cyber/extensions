@@ -11,3 +11,6 @@ Existing native trust is intentionally unchanged: Chrome requires the visible, u
 - Compile, Android unit/lint and existing emulator regression once owner authorizes APK-generating CI.
 - Realme: install the validated compatible release only after approval. Three independent authenticated sessions are owner-managed. Check manual launcher, PWA selection, absent app, collapse/restore, repeated switches, pending send/model gesture refusal, no stale binding, no automatic send/replay, and explicit Chrome rebind. Confirm Firefox/PWA cannot execute until origin and calibration gates are implemented and tested.
 - No APK build, signing, release, or changed applicationId in this source-only stage.
+
+## Diagnostic and visual package
+The account controls use the existing graphite surfaces with a dedicated amber accent, 48dp touch targets, and accessible labels. In Diagnostics, check all account launcher capabilities, copy problems, or copy a complete redacted report. Availability is resolved launcher only; neither foreground package nor availability proves an authenticated account or trusted origin. No chat text, URLs, package identifiers, credentials or automatic actions are included in these new reports. PWA/Firefox automation remains gated.

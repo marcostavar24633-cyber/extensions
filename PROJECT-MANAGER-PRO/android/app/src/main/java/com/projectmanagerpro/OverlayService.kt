@@ -188,14 +188,27 @@ class OverlayService : Service() {
   }
   var editing=false
   val accountLauncher=AccountLauncher(this)
+  fun accountSurface(selected:Boolean=false)=android.graphics.drawable.RippleDrawable(
+   android.content.res.ColorStateList.valueOf(0x33e8bd72),
+   ProTheme.box(if(selected)ProTheme.amber else ProTheme.raised,dp(10),if(selected)null else ProTheme.line),
+   ProTheme.box(-1,dp(10)))
+  fun styleAccountButton(button:Button,selected:Boolean=false){
+   button.backgroundTintList=null;button.stateListAnimator=null
+   button.background=accountSurface(selected)
+   button.setTextColor(if(selected)ProTheme.ink else ProTheme.amber)
+   button.minHeight=dp(48);button.minimumHeight=dp(48)
+   button.minWidth=0;button.minimumWidth=0;button.isAllCaps=false
+   button.textSize=12f;button.setPadding(dp(4),0,dp(4),0)
+  }
   val accountHeader=Button(this).apply{
    text="Аккаунты ▾";isAllCaps=false;minHeight=dp(48);minimumHeight=dp(48)
-   setTextColor(ProTheme.accent);background=buttonSurface(ProTheme.raised)
+   styleAccountButton(this)
   }
   val accountRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
   val accountStatus=TextView(this).apply{setTextColor(ProTheme.muted);textSize=11f}
   val slotButtons=mutableMapOf<AccountSwitchPolicy.Slot,Button>()
   var accountMessage="Открытие приложений вручную"
+  var accountEvent=AccountSwitchDiagnostics.Event.IDLE
   var requestedSlot:AccountSwitchPolicy.Slot?=null
   fun renderAccounts(){
    val active=AutomationAccessibility.instance?.observedBrowserPackage()
@@ -203,8 +216,7 @@ class OverlayService : Service() {
     val observed=AccountSwitchPolicy.observed(slot,accountLauncher.pwa,active)
     if(button.isSelected!=observed){
      button.isSelected=observed
-     button.background=buttonSurface(if(observed)ProTheme.accent else ProTheme.raised)
-     button.setTextColor(if(observed)ProTheme.ink else ProTheme.text)
+     styleAccountButton(button,observed)
     }
    }
    val observed=requestedSlot?.let{AccountSwitchPolicy.observed(it,accountLauncher.pwa,active)}==true
@@ -219,8 +231,13 @@ class OverlayService : Service() {
   }
   accountHeader.setOnClickListener{accountLauncher.expanded=!accountLauncher.expanded;displayAccounts()}
   fun choosePwa(anchor:View){
-   val entries=accountLauncher.candidates()
+   val entries=runCatching{accountLauncher.candidates()}.getOrElse{
+    accountEvent=AccountSwitchDiagnostics.Event.PWA_QUERY_FAILED
+    accountMessage="Не удалось проверить PWA · повторите выбор вручную"
+    requestedSlot=null;renderAccounts();return
+   }
    if(entries.isEmpty()){
+    accountEvent=AccountSwitchDiagnostics.Event.PWA_MISSING
     accountMessage="Нет доступного WebAPK · установите PWA отдельного браузера"
     requestedSlot=null;renderAccounts();return
    }
@@ -229,12 +246,13 @@ class OverlayService : Service() {
    menu.setOnMenuItemClickListener{item->
     val selected=entries.getOrNull(item.itemId-1) ?: return@setOnMenuItemClickListener false
     accountLauncher.pwa=selected.first
+    accountEvent=AccountSwitchDiagnostics.Event.PWA_SELECTED
     requestedSlot=null;accountMessage="PWA выбрана · нажмите кнопку для открытия";renderAccounts();true
    }
    menu.show()
   }
   fun openAccount(slot:AccountSwitchPolicy.Slot,anchor:View){
-   if(editing){accountMessage="Завершите редактирование";requestedSlot=null;renderAccounts();return}
+   if(editing){accountEvent=AccountSwitchDiagnostics.Event.EDITING;accountMessage="Завершите редактирование";requestedSlot=null;renderAccounts();return}
    if(slot==AccountSwitchPolicy.Slot.PWA && accountLauncher.pwa==null){choosePwa(anchor);return}
    val service=AutomationAccessibility.instance
    val inFlight=service?.browserSwitchInFlight()==true
@@ -245,11 +263,14 @@ class OverlayService : Service() {
    service?.cancelForBrowserSwitch()
    requestedSlot=null
    if(inFlight){
+    accountEvent=AccountSwitchDiagnostics.Event.BLOCKED_IN_FLIGHT
     accountMessage="Проверьте предыдущую отправку или жест, затем нажмите снова"
    }else if(accountLauncher.launch(slot)){
     requestedSlot=slot
+    accountEvent=AccountSwitchDiagnostics.Event.LAUNCH_REQUESTED
     accountMessage="Открытие запрошено · подтвердите приложение и чат"
    }else{
+    accountEvent=AccountSwitchDiagnostics.Event.LAUNCH_REFUSED
     accountMessage="Приложение недоступно · проверьте установку"
    }
    renderAccounts()
@@ -259,7 +280,7 @@ class OverlayService : Service() {
    val button=Button(this).apply{
     text=label;isAllCaps=false;minHeight=dp(48);minimumHeight=dp(48);minWidth=0;minimumWidth=0
     textSize=12f;setPadding(dp(2),0,dp(2),0);contentDescription="Открыть "+label
-    background=buttonSurface(ProTheme.raised);setTextColor(ProTheme.text)
+    styleAccountButton(this)
     setOnClickListener{openAccount(slot,this)}
     if(slot==AccountSwitchPolicy.Slot.PWA)setOnLongClickListener{choosePwa(this);true}
    }
@@ -539,6 +560,38 @@ class OverlayService : Service() {
    logTitle.text=message+" · "+header
    Toast.makeText(this,message+" · "+header,Toast.LENGTH_LONG).show()
   }
+  // Deliberately separate account diagnostics: no legacy text/URLs/identifiers, no gestures or network.
+  val accountDiagTitle=TextView(this).apply{text="Аккаунты · диагностика";textSize=13f}
+  val accountDiagSummary=TextView(this).apply{text="Не проверено";textSize=12f}
+  fun accountSnapshot():AccountSwitchDiagnostics {
+   val service=AutomationAccessibility.instance
+   val foreground=runCatching{service?.observedBrowserPackage()}.getOrNull()
+   val observed=AccountSwitchPolicy.Slot.values().firstOrNull{AccountSwitchPolicy.observed(it,accountLauncher.pwa,foreground)}
+   val binding=if(service==null)null else runCatching{service.bindingActive()}.getOrNull()
+   val gesture=if(service==null)null else runCatching{service.browserSwitchInFlight()}.getOrNull()
+   return AccountSwitchDiagnostics(
+    accountLauncher.availability(AccountSwitchPolicy.Slot.PWA),
+    accountLauncher.availability(AccountSwitchPolicy.Slot.CHROME),
+    accountLauncher.availability(AccountSwitchPolicy.Slot.FIREFOX),
+    observed,service!=null,Settings.canDrawOverlays(this),binding,gesture,running,
+    AutomationAccessibility.manualBindingRequired,accountEvent)
+  }
+  fun inspectAccounts():AccountSwitchDiagnostics{
+   val snapshot=accountSnapshot()
+   accountDiagSummary.text=snapshot.summary()
+   return snapshot
+  }
+  val accountCheck=Button(this).apply{text="Проверить всё";contentDescription="Проверить все функции переключения аккаунтов без действий";setOnClickListener{inspectAccounts()}}
+  val accountProblems=Button(this).apply{text="Проблемы";contentDescription="Копировать проблемы переключения аккаунтов";setOnClickListener{copyReport("UNIQUE ACCOUNT SWITCH",inspectAccounts().problems())}}
+  val accountFull=Button(this).apply{text="Полный отчёт";contentDescription="Копировать полный обезличенный отчёт переключения аккаунтов";setOnClickListener{copyReport("UNIQUE ACCOUNT SWITCH", "AutoClick Pro "+installedVersion+"\n"+inspectAccounts().report())}}
+  logs.addView(accountDiagTitle)
+  logs.addView(accountCheck)
+  logs.addView(accountDiagSummary)
+  logs.addView(LinearLayout(this).apply{
+   orientation=LinearLayout.HORIZONTAL
+   addView(accountProblems,LinearLayout.LayoutParams(0,dp(48),1f))
+   addView(accountFull,LinearLayout.LayoutParams(0,dp(48),1f))
+  })
   logs.addView(Button(this).apply{
    text="Скопировать журнал сессии"
    setOnClickListener{copyReport("AutoClick Pro",trace.export())}
@@ -1174,6 +1227,8 @@ class OverlayService : Service() {
    if(view is ViewGroup)for(i in 0 until view.childCount)style(view.getChildAt(i))
   }
   style(details);style(tabs)
+  accountDiagTitle.setTextColor(ProTheme.amber)
+  listOf(accountCheck,accountProblems,accountFull).forEach{styleAccountButton(it)}
   for(header in headers){
    header.gravity=Gravity.START or Gravity.CENTER_VERTICAL
    header.setPadding(dp(10),0,dp(8),0)
@@ -1211,6 +1266,7 @@ class OverlayService : Service() {
      engine?.stop("Браузер изменился · сессия остановлена")
      AutomationAccessibility.manualBindingRequired=true
      service?.cancelForBrowserSwitch()
+     accountEvent=AccountSwitchDiagnostics.Event.BROWSER_CHANGED
      requestedSlot=null;accountMessage="Браузер изменился · привяжите чат вручную"
     }
     renderAccounts()

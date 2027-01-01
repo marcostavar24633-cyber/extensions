@@ -19,6 +19,15 @@ internal class AccountLauncher(private val context:Context) {
    .map{it.activityInfo.packageName to it.loadLabel(context.packageManager).toString().take(80)}
    .distinctBy{it.first}.sortedBy{it.second.lowercase()}
  }
+ /** Read-only availability check. A resolved launcher does not prove installation session or origin. */
+ fun availability(slot:AccountSwitchPolicy.Slot):AccountSwitchDiagnostics.Availability {
+  val pkg=AccountSwitchPolicy.target(slot,pwa) ?: return AccountSwitchDiagnostics.Availability.UNCONFIGURED
+  return try {
+   val intent=context.packageManager.getLaunchIntentForPackage(pkg)
+   if(intent?.component?.packageName==pkg)AccountSwitchDiagnostics.Availability.AVAILABLE
+   else AccountSwitchDiagnostics.Availability.UNAVAILABLE
+  }catch(_:RuntimeException){AccountSwitchDiagnostics.Availability.UNKNOWN}
+ }
  fun launch(slot:AccountSwitchPolicy.Slot):Boolean {
   val pkg=AccountSwitchPolicy.target(slot,pwa) ?: return false
   return try {
