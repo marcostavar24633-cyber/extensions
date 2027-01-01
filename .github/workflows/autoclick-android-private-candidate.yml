@@ -35,7 +35,7 @@ jobs:
       APK_VERSION_CODE: '715'
       APK_VERSION_NAME: 0.1.715
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Verify APK metadata parser without secrets
@@ -116,7 +116,7 @@ jobs:
       BASELINE_ASSET_ID: '983060299'
       BASELINE_SHA256: 06abe696f27056e6ddcdcde98693ea5e384a76ea3189e29c8641dafc222bf85a
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
       - name: Require reviewed exact main and Android trees
