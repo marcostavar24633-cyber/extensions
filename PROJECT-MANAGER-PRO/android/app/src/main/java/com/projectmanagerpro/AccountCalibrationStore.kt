@@ -7,6 +7,8 @@ internal class AccountCalibrationStore(context:Context){
  private val prefs=context.getSharedPreferences("account_calibration",Context.MODE_PRIVATE)
  fun save(slot:AccountSwitchPolicy.Slot,expected:String,result:AccountCalibration):Boolean{
   if(!result.recordable() || AccountSwitchPolicy.target(slot,expected)!=expected)return false
+  // Reject incompatible observations before storing. Slot keys remain independent.
+  if(AccountCalibration.restore(slot,result.result.name,result.editors,result.clickables,result.addressHints,result.sends)==null)return false
   val key=slot.name+"."
   return runCatching{
    prefs.edit().putString(key+"pkg",expected).putString(key+"result",result.result.name)

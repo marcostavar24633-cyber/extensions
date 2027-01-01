@@ -21,13 +21,9 @@ public final class AccountCalibration {
     }
     public static AccountCalibration observe(AccountSwitchPolicy.Slot slot, boolean verifiedOrigin, boolean bound,
       int editors,int clickables,int addressHints,int sends){
-        Result r;
-        // Never accept origin/binding claims from non-Chrome probes.
-        if(slot!=AccountSwitchPolicy.Slot.CHROME || !verifiedOrigin)r=Result.ORIGIN_UNVERIFIED;
-        else if(!bound)r=Result.BIND_REQUIRED;
-        else if(editors!=1 || sends!=1)r=Result.EDITOR_UNCERTAIN;
-        else r=Result.OBSERVED;
-        return new AccountCalibration(r,editors,clickables,addressHints,slot==AccountSwitchPolicy.Slot.CHROME && verifiedOrigin?sends:0);
+        // PWA, Edge and Firefox observations are diagnostic only. The legacy native
+        // Chrome binding path is separate; never reuse it or infer trust from these flags.
+        return new AccountCalibration(Result.ORIGIN_UNVERIFIED,editors,clickables,addressHints,0);
     }
     public boolean recordable(){
         return result==Result.ORIGIN_UNVERIFIED || result==Result.BIND_REQUIRED ||
@@ -36,10 +32,8 @@ public final class AccountCalibration {
     public static AccountCalibration restore(AccountSwitchPolicy.Slot slot,String name,int editors,int clickables,int hints,int sends){
         try {
             Result r=Result.valueOf(name);
-            if(slot!=AccountSwitchPolicy.Slot.CHROME && (r!=Result.ORIGIN_UNVERIFIED || sends!=0))return null;
+            if(r!=Result.ORIGIN_UNVERIFIED || sends!=0)return null;
             if(editors<0||editors>5000||clickables<0||clickables>5000||hints<0||hints>5000||sends<0||sends>5000)return null;
-            if(r==Result.OBSERVED && (editors!=1||sends!=1))return null;
-            if(r==Result.EDITOR_UNCERTAIN && editors==1 && sends==1)return null;
             AccountCalibration value=new AccountCalibration(r,editors,clickables,hints,sends);
             return value.recordable()?value:null;
         }catch(RuntimeException e){return null;}

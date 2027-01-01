@@ -3,6 +3,7 @@ on:
   push:
     branches:
       - codex/android-manual-account-switch-01jan
+      - codex/android-edge-account-slot-01jan
 permissions:
   contents: read
 jobs:

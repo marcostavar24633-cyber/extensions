@@ -5,17 +5,17 @@ import static com.projectmanagerpro.AccountSwitchDiagnostics.Availability.*;
 import static com.projectmanagerpro.AccountSwitchDiagnostics.Event.*;
 public class AccountSwitchDiagnosticsTest {
  @Test public void allLaunchersAvailableIsNotAccountOrAutomationProof(){
-  AccountSwitchDiagnostics d=new AccountSwitchDiagnostics(AVAILABLE,AVAILABLE,AVAILABLE,AccountSwitchPolicy.Slot.CHROME,true,true,true,false,false,false,LAUNCH_REQUESTED);
+  AccountSwitchDiagnostics d=new AccountSwitchDiagnostics(AVAILABLE,AVAILABLE,AVAILABLE,AccountSwitchPolicy.Slot.EDGE,true,true,true,false,false,false,LAUNCH_REQUESTED);
   assertTrue(d.summary().contains("3/3"));
-  assertTrue(d.report().contains("Активное приложение: CHROME"));
+  assertTrue(d.report().contains("Активное приложение: EDGE"));
   assertTrue(d.problems().contains("автоматизация и калибровка не подтверждены"));
-  assertFalse(d.report().contains("com.android.chrome"));
+  assertFalse(d.report().contains("com.microsoft.emmx"));
  }
  @Test public void missingUnknownAndBlockedAreSeparate(){
   AccountSwitchDiagnostics d=new AccountSwitchDiagnostics(UNCONFIGURED,UNAVAILABLE,UNKNOWN,null,false,false,null,null,false,true,BLOCKED_IN_FLIGHT);
   String p=d.problems();
   assertTrue(p.contains("PWA: не настроено"));
-  assertTrue(p.contains("Chrome: недоступно"));
+  assertTrue(p.contains("Edge: недоступно"));
   assertTrue(p.contains("Firefox: не проверено"));
   assertTrue(p.contains("Accessibility не подключена"));
   assertTrue(p.contains("Нет разрешения поверх окон"));

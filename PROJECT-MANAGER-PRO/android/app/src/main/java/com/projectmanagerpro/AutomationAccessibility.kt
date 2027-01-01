@@ -80,9 +80,7 @@ class AutomationAccessibility : AccessibilityService() {
   val identity=root.key()
   val tree=nodes(root)
   if(tree.isEmpty())return reject(AccountCalibration.Result.TREE_UNAVAILABLE)
-  val verified=slot==AccountSwitchPolicy.Slot.CHROME && trusted(root)
-  val address=if(verified)modelOrigin(root) else null
-  val matched=verified && address!=null && binding?.matches(identity,address)==true
+  // All three launcher slots are read-only; the existing native Chrome trust path is separate.
   val editors=tree.count{it.editor()}
   val buttons=tree.count{it.isVisibleToUser && !it.isEditable && !it.isPassword && it.canClick()}
   // Only fixed classifications leave this probe; no text or URL is saved or exported.
@@ -97,14 +95,13 @@ class AutomationAccessibility : AccessibilityService() {
   }
   val evidence=originEvidence(tree)
   val hints=evidence.first
-  val sends=if(verified)tree.count{it.sendButton()} else 0
   val finalRoot=rootInActiveWindow ?: return reject(AccountCalibration.Result.WINDOW_CHANGED)
-  if(finalRoot.key()!=identity || (verified && (!trusted(finalRoot) || address!=modelOrigin(finalRoot))))
+  if(finalRoot.key()!=identity)
    return reject(AccountCalibration.Result.WINDOW_CHANGED)
   val finalTree=nodes(finalRoot)
   if(finalTree.isEmpty() || originEvidence(finalTree)!=evidence)
    return reject(AccountCalibration.Result.WINDOW_CHANGED)
-  return AccountCalibration.observe(slot,verified,matched,editors,buttons,hints,sends)
+  return AccountCalibration.observe(slot,false,false,editors,buttons,hints,0)
    .withOriginEvidence(evidence.second)
  }
  internal fun cancelForBrowserSwitch(){

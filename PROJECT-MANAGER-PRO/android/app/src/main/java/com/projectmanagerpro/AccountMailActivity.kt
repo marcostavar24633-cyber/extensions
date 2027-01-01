@@ -16,7 +16,7 @@ class AccountMailActivity: Activity(){
   window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
   val mail=AccountMailStore(this)
   val slots=AccountSwitchPolicy.Slot.values()
-  val labels=mapOf(AccountSwitchPolicy.Slot.PWA to "1 · PWA",AccountSwitchPolicy.Slot.CHROME to "2 · Chrome",AccountSwitchPolicy.Slot.FIREFOX to "3 · Firefox")
+  val labels=slots.associateWith{it.numberedLabel()}
   val column=LinearLayout(this).apply{
    orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(14),dp(16),dp(16));setBackgroundColor(ProTheme.bg)
    isFocusableInTouchMode=true
