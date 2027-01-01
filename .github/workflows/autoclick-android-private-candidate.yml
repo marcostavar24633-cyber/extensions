@@ -41,7 +41,7 @@ jobs:
       - name: Verify APK metadata parser without secrets
         working-directory: .github/scripts
         run: python3 -m unittest -v test_verify_migration_apk.py
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
           java-version: '17'
@@ -155,7 +155,7 @@ jobs:
           while read -r n; do
             [[ -z "$n" ]] || (( APK_VERSION_CODE > n ))
           done < <(sed -nE 's/^(android-migration-|autoclick-pro-|project-manager-pro-)([0-9]+)([.]apk)?$/\2/p' "$RUNNER_TEMP/private-release-names" | sort -nu)
-      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
           java-version: '17'
